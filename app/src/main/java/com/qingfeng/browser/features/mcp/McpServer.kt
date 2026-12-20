@@ -50,6 +50,12 @@ object McpServer {
         _status.value = _status.value.copy(message = L("正在启动…"), addresses = lanAddresses())
         AppScope.launch(Dispatchers.IO) {
             try {
+                // 未设置令牌时自动生成一个，避免调试接口在局域网内裸奔。
+                if (App.settings.value.mcpToken.isBlank()) {
+                    val t = (1..4).map { java.util.UUID.randomUUID().toString().take(4) }.joinToString("")
+                    SettingsStore.update { it.copy(mcpToken = t) }
+                    log(L("已自动生成访问令牌，请在局域网调试时使用"))
+                }
                 val port = App.settings.value.mcpPort.coerceIn(1024, 65535)
                 val ss = ServerSocket()
                 ss.reuseAddress = true

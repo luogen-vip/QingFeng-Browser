@@ -64,7 +64,9 @@ object Notifications {
     }
 
     fun builder(ctx: Context, channel: String): NotificationCompat.Builder =
-        NotificationCompat.Builder(ctx, channel).setSmallIcon(ctx.applicationInfo.icon)
+        // 状态栏小图标必须是单色透明 drawable，不能直接用桌面自适应图标，
+        // 否则部分系统会拒绝 startForeground 并直接杀掉进程。
+        NotificationCompat.Builder(ctx, channel).setSmallIcon(com.qingfeng.browser.R.drawable.ic_stat_qf)
             .setColor(0xFF2F6BFF.toInt())
             .setAutoCancel(true)
 }

@@ -75,6 +75,7 @@ object Downloads {
 
     private val extras = ConcurrentHashMap<Long, TaskExtra>()
     private val confirming = ConcurrentHashMap<Long, Boolean>()
+    private val confirmQueue = ArrayDeque<ConfirmRequest>()
 
     /** 由 Service 注入：中断某个任务正在进行的连接 */
     internal var canceller: ((Long) -> Unit)? = null
@@ -223,25 +224,39 @@ object Downloads {
         mimeType: String?,
         referer: String?,
         suggestedName: String? = null,
+        skipConfirm: Boolean = false,
     ): Long {
         val base = suggestedName?.takeIf { it.isNotBlank() } ?: guessFileName(url, contentDisposition, mimeType)
         val name = freeName(Files.root(ctx), base)
         val mime = if (mimeType.isNullOrBlank()) mimeOf(name) else mimeType
         val cookies = cookieHeader(url)
-        val id = TaskStore.insert(url, name, mime, referer ?: "", 0, cookies, "", DownloadTask.STATUS_WAITING)
+        val tree = if (skipConfirm) App.settings.value.downloadDir else ""
+        val id = TaskStore.insert(url, name, mime, referer ?: "", 0, cookies, tree, DownloadTask.STATUS_WAITING)
         val now = System.currentTimeMillis()
         val t = DownloadTask(id, url, name, "", mime, 0, 0, DownloadTask.STATUS_WAITING, "", referer ?: "", now, 0, 0)
-        confirming[id] = true
-        addTask(t, TaskExtra(cookies, ""))
-        _confirm.value = ConfirmRequest(id, url, userAgent, contentDisposition, mimeType, referer)
+        addTask(t, TaskExtra(cookies, tree, userAgent ?: ""))
+        if (skipConfirm) {
+            startService()
+        } else {
+            confirming[id] = true
+            enqueueConfirm(ConfirmRequest(id, url, userAgent, contentDisposition, mimeType, referer, tree.ifBlank { null }))
+        }
         return id
+    }
+
+    private fun enqueueConfirm(req: ConfirmRequest) {
+        if (_confirm.value == null) _confirm.value = req else confirmQueue.addLast(req)
+    }
+
+    private fun nextConfirm() {
+        _confirm.value = confirmQueue.removeFirstOrNull()
     }
 
     /** 用户在确认框中点击了下载 */
     fun confirmDownload(req: ConfirmRequest, fileName: String, tree: String?) {
         if (_confirm.value?.id != req.id) return
         _confirm.value = null
-        val treeUri = tree?.takeIf { it.isNotEmpty() } ?: ""
+        val treeUri = tree?.takeIf { it.isNotEmpty() } ?: App.settings.value.downloadDir
         synchronized(lock) {
             confirming.remove(req.id)
             if (task(req.id) == null) return
@@ -253,11 +268,17 @@ object Downloads {
             edit(req.id) { it.copy(fileName = finalName, mime = if (req.mimeType.isNullOrBlank()) mimeOf(finalName) else it.mime) }
         }
         startService()
+        nextConfirm()
     }
 
     /** 用户取消了确认框 */
     fun rejectDownload(id: Long) {
-        if (_confirm.value?.id == id) _confirm.value = null
+        if (_confirm.value?.id == id) {
+            _confirm.value = null
+            nextConfirm()
+        } else {
+            confirmQueue.removeAll { it.id == id }
+        }
         removeTask(id)
     }
 
@@ -266,10 +287,11 @@ object Downloads {
         val name = freeName(Files.root(ctx), guessFileName(url, null, "image/jpeg"))
         val mime = mimeOf(name)
         val cookies = cookieHeader(url)
-        val id = TaskStore.insert(url, name, mime, referer ?: "", 1, cookies, "", DownloadTask.STATUS_WAITING)
+        val tree = App.settings.value.downloadDir
+        val id = TaskStore.insert(url, name, mime, referer ?: "", 1, cookies, tree, DownloadTask.STATUS_WAITING)
         val now = System.currentTimeMillis()
         val t = DownloadTask(id, url, name, "", mime, 0, 0, DownloadTask.STATUS_WAITING, "", referer ?: "", now, 0, 1)
-        addTask(t, TaskExtra(cookies, ""))
+        addTask(t, TaskExtra(cookies, tree, userAgent ?: ""))
         startService()
         return id
     }

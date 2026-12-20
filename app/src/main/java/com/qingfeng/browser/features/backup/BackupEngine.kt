@@ -86,15 +86,17 @@ object BackupEngine {
         val cols = part.columns
         val rows = ArrayList<JsonArray>()
         var skipped = 0
+        val secretCol = if (part == Part.PASSWORDS) "secret" else "value"
         App.db.q("SELECT ${cols.joinToString(",")} FROM ${part.table}").use { c ->
             while (c.moveToNext()) {
-                // 密码表中保存的是 Keystore 密文；表单数据表中保存的是明文，无需解密
-                val si = c.getColumnIndexOrThrow("secret")
-                val plain = if (part == Part.PASSWORDS) PasswordStore.decryptSecret(c.getString(si)) else c.getString(si)
+                // 密码表中保存的是 Keystore 密文；表单数据表中保存的是明文 value，无需解密。
+                val si = c.getColumnIndexOrThrow(secretCol)
+                val raw = c.getString(si)
+                val plain = if (part == Part.PASSWORDS) PasswordStore.decryptSecret(raw) else raw
                 if (plain.isEmpty()) { skipped++; continue }
                 rows.add(JsonArray(cols.map { col ->
                     val i = c.getColumnIndexOrThrow(col)
-                    if (col == "secret") JsonPrimitive(plain)
+                    if (col == secretCol) JsonPrimitive(plain)
                     else if (c.getType(i) == android.database.Cursor.FIELD_TYPE_INTEGER) JsonPrimitive(c.getLong(i))
                     else JsonPrimitive(c.getString(i) ?: "")
                 }))

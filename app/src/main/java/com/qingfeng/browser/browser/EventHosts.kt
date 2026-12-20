@@ -1,9 +1,12 @@
 package com.qingfeng.browser.browser
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Message
 import android.view.View
 import android.webkit.WebView
@@ -32,9 +35,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.Notifications
@@ -90,6 +95,30 @@ fun EventHosts(tab: Tab) {
     val ctxMenu by UiEvents.contextMenu.collectAsState()
     val chooser by UiEvents.chooser.collectAsState()
     val pending by Tabs.pendingDownload.collectAsState()
+    val context = LocalContext.current
+    var pendingPerm by remember { mutableStateOf<UiEvents.PermReq?>(null) }
+    var pendingRemember by remember { mutableStateOf(false) }
+    val runtimePermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        val p = pendingPerm
+        pendingPerm = null
+        if (p != null) {
+            val granted = result.values.all { it }
+            resolvePerm(p, if (granted) "allow" else "deny", pendingRemember)
+        }
+    }
+
+    fun askPerm(p: UiEvents.PermReq, rememberChoice: Boolean) {
+        val needed = runtimePermissions(p).filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (needed.isEmpty()) {
+            resolvePerm(p, "allow", rememberChoice)
+        } else {
+            pendingPerm = p
+            pendingRemember = rememberChoice
+            runtimePermLauncher.launch(needed.toTypedArray())
+        }
+    }
 
     js?.let { d ->
         var value by remember(d) { mutableStateOf(d.defaultValue ?: "") }
@@ -121,10 +150,10 @@ fun EventHosts(tab: Tab) {
                     Row(Modifier.fillMaxWidth()) {
                         QButton(L("拒绝"), { resolvePerm(p, "deny", true) }, Modifier.weight(1f), style = BtnStyle.Outline)
                         Spacer(Modifier.width(10.dp))
-                        QButton(L("允许"), { resolvePerm(p, "allow", true) }, Modifier.weight(1f), style = BtnStyle.Primary)
+                        QButton(L("允许"), { askPerm(p, true) }, Modifier.weight(1f), style = BtnStyle.Primary)
                     }
                     Spacer(Modifier.height(10.dp))
-                    QButton(L("仅允许这一次"), { resolvePerm(p, "allow", false) }, Modifier.fillMaxWidth(), style = BtnStyle.Text)
+                    QButton(L("仅允许这一次"), { askPerm(p, false) }, Modifier.fillMaxWidth(), style = BtnStyle.Text)
                 }
             },
         ) {
@@ -214,7 +243,7 @@ fun EventHosts(tab: Tab) {
             title = L("下载文件"),
             message = name + "\n" + hostOf(d.url),
             confirmText = L("下载"),
-            onConfirm = { Tabs.pendingDownload.value = null; Downloads.submit(d.url, d.ua, d.disposition, d.mime, d.referer) },
+            onConfirm = { Tabs.pendingDownload.value = null; Downloads.submit(d.url, d.ua, d.disposition, d.mime, d.referer, skipConfirm = true) },
             onDismiss = { Tabs.pendingDownload.value = null },
         )
     }
@@ -231,6 +260,25 @@ private fun AppIcon(e: UiEvents.ExternalReq) {
         if (bmp != null) Image(bmp.asImageBitmap(), null, modifier = Modifier.size(40.dp).clip(CircleShape))
         else Icon("mobile", tint = c.primary, size = 22.dp)
     }
+}
+
+private fun runtimePermissions(p: UiEvents.PermReq): List<String> {
+    val out = ArrayList<String>()
+    when (p.kind) {
+        "location" -> {
+            out.add(Manifest.permission.ACCESS_FINE_LOCATION)
+            out.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+        "camera" -> {
+            out.add(Manifest.permission.CAMERA)
+            if (p.request?.resources?.contains(android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE) == true) {
+                out.add(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+        "microphone" -> out.add(Manifest.permission.RECORD_AUDIO)
+        "notifications" -> if (Build.VERSION.SDK_INT >= 33) out.add(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    return out
 }
 
 private fun resolvePerm(p: UiEvents.PermReq, value: String, remember: Boolean) {

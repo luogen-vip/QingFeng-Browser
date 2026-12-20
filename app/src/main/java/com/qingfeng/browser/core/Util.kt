@@ -79,10 +79,10 @@ fun fmtSize(bytes: Long): String {
     return String.format(Locale.US, if (v >= 100) "%.0f %s" else "%.1f %s", v, units[i])
 }
 
-private val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-private val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+private fun timeFmt() = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+private fun dateFmt() = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
 
-fun fmtTime(ms: Long): String = timeFmt.format(Date(ms))
+fun fmtTime(ms: Long): String = timeFmt().format(Date(ms))
 
 /** 历史记录日期分组标签 */
 fun fmtDay(ms: Long): String {
@@ -93,7 +93,7 @@ fun fmtDay(ms: Long): String {
     return when {
         ms >= today -> L("今天")
         ms >= today - 86400000L -> L("昨天")
-        else -> dateFmt.format(Date(ms))
+        else -> dateFmt().format(Date(ms))
     }
 }
 
@@ -240,16 +240,17 @@ fun queryParam(url: String, key: String): String? = try {
 fun normalizeInput(input: String): String {
     val s = input.trim()
     if (s.isEmpty()) return ""
-    if (s.startsWith("http://") || s.startsWith("https://") || s.startsWith("file://") ||
-        s.startsWith("about:") || s.startsWith("javascript:") || s.startsWith("data:")
-    ) return s
-    if (s.startsWith("localhost") || Regex("^[\\w.-]+(:\\d+)?(/.*)?$").matches(s) &&
-        s.contains('.') && !s.contains(' ')
-    ) {
-        val host = s.substringBefore('/').substringBefore(':')
-        if (Regex("^(\\d{1,3}\\.){3}\\d{1,3}$").matches(host) || host.contains('.') && !host.startsWith('.') && !host.endsWith('.')) {
-            return if (s.startsWith("localhost")) "http://$s" else "https://$s"
-        }
+    if (s.startsWith("search:")) return s
+    if (s.startsWith("http://") || s.startsWith("https://") || s.startsWith("file://") || s.startsWith("about:")) return s
+    // 地址栏不再直接执行 javascript:/data:，避免被粘贴的脚本当作页面执行。
+    if (s.startsWith("javascript:", true) || s.startsWith("data:", true)) return "search:$s"
+    val head = s.substringBefore('/').substringBefore('?')
+    val hostPart = head.substringBefore(':')
+    val local = hostPart.equals("localhost", true) || hostPart == "127.0.0.1" || hostPart == "[::1]"
+    val dotted = hostPart.contains('.') && head.matches(Regex("^[A-Za-z0-9._-]+(:\\d+)?$"))
+    if (local || dotted) {
+        if (hostPart.isBlank() || hostPart.startsWith('.') || hostPart.endsWith('.')) return "search:$s"
+        return (if (local) "http://" else "https://") + s
     }
     return "search:$s"
 }

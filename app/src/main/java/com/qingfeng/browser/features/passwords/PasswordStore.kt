@@ -129,10 +129,10 @@ object PasswordStore {
     /** 全部登录信息（按站点分组排序） */
     fun list(): List<SavedLogin> {
         val c = cache
-        if (c != null) return c
+        if (c != null) return c.toList()
         synchronized(lock) {
-            cache?.let { return it }
-            return reload()
+            cache?.let { return it.toList() }
+            return reload().toList()
         }
     }
 

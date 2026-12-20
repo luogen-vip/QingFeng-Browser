@@ -49,7 +49,13 @@ fun ReaderSheet(tabId: Int, onDismiss: () -> Unit) {
     Sheet(onDismiss = onDismiss) {
         SheetHeader(L("屏幕朗读"), onDismiss)
         Column(Modifier.padding(horizontal = 16.dp)) {
-            QText(st.title, color = c.sub, fontSize = 12.sp, maxLines = 1)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                QText(st.title, color = c.sub, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                QText(
+                    if (st.playing) L("正在朗读") else L("已暂停"),
+                    color = if (st.playing) c.primary else c.sub, fontSize = 12.sp,
+                )
+            }
             Spacer(Modifier.height(10.dp))
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.field).padding(14.dp),

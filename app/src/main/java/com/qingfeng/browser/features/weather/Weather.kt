@@ -4,7 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.AppScope
@@ -14,7 +17,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 import okhttp3.Request
 import org.json.JSONObject
 import java.util.Locale
@@ -90,7 +95,7 @@ object Weather {
             var lon: Double? = null
             var useLoc = false
             if (s.weatherUseLocation && hasPermission()) {
-                val loc = lastLocation()
+                val loc = locate()
                 if (loc != null) {
                     lat = loc.latitude; lon = loc.longitude; useLoc = true
                 }
@@ -124,6 +129,46 @@ object Weather {
     /** 超过 30 分钟未刷新时后台刷新（不显示加载状态） */
     fun refreshQuietly() {
         if (System.currentTimeMillis() - _state.value.updated >= REFRESH_INTERVAL) refresh()
+    }
+
+    /** 优先用刚缓存的定位；没有缓存时请求一次当前定位，避免首次打开永远显示“无法定位”。 */
+    private suspend fun locate(): Location? {
+        val last = withContext(Dispatchers.IO) { lastLocation() }
+        if (last != null && System.currentTimeMillis() - last.time < 10 * 60_000L) return last
+        val lm = App.ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return last
+        return suspendCancellableCoroutine { cont ->
+            val handler = Handler(Looper.getMainLooper())
+            var finished = false
+            lateinit var listener: LocationListener
+            fun finish(loc: Location?) {
+                if (finished) return
+                finished = true
+                try { lm.removeUpdates(listener) } catch (_: Exception) { }
+                handler.removeCallbacksAndMessages(null)
+                if (cont.isActive) cont.resume(loc ?: last)
+            }
+            listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) = finish(location)
+                @Deprecated("Deprecated in Java")
+                override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) { }
+                override fun onProviderEnabled(provider: String) { }
+                override fun onProviderDisabled(provider: String) { }
+            }
+            try {
+                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    @Suppress("DEPRECATION")
+                    lm.requestSingleUpdate(LocationManager.NETWORK_PROVIDER, listener, Looper.getMainLooper())
+                }
+                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    @Suppress("DEPRECATION")
+                    lm.requestSingleUpdate(LocationManager.GPS_PROVIDER, listener, Looper.getMainLooper())
+                }
+                handler.postDelayed({ finish(last) }, 5000)
+            } catch (_: Exception) {
+                finish(last)
+            }
+            cont.invokeOnCancellation { finish(last) }
+        }
     }
 
     private fun lastLocation(): Location? {
@@ -230,17 +275,50 @@ object Weather {
 
     /** 反向地理编码：城市名，失败返回 null */
     private fun reverseGeocode(lat: Double, lon: Double): String? {
-        val url = "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=$lat&longitude=$lon&localLanguage=zh"
+        // BigDataCloud 使用 localityLanguage 控制返回语言；之前的 localLanguage=zh 并不会生效。
+        val url = "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=$lat&longitude=$lon&localityLanguage=zh"
         return try {
             val o = JSONObject(get(url) ?: return null)
-            val city = o.optString("city")
+            val city = o.optString("city").ifBlank { o.optString("locality") }
             val sub = o.optString("principalSubdivision")
+            val country = o.optString("countryCode")
+            val cn = country.equals("CN", true)
+            val chinese = (city + sub).any { it.code in 0x4E00..0x9FFF }
+            if (cn && !chinese) {
+                // 少数网络/系统语言环境下接口仍返回拼音，改用 Nominatim 的中文结果。
+                nominatim(lat, lon)?.let { return it }
+            }
             when {
+                cn && city.isNotBlank() && sub.isNotBlank() -> {
+                    val a = sub.removeSuffix("省").removeSuffix("市").removeSuffix("自治区")
+                    val b = city.removeSuffix("市").removeSuffix("地区")
+                    if (b.startsWith(a)) b else a + b
+                }
                 city.isNotBlank() && sub.isNotBlank() && !city.startsWith(sub) -> "$city, $sub"
                 city.isNotBlank() -> city
                 sub.isNotBlank() -> sub
                 else -> o.optString("locality").ifBlank { null }
             }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun nominatim(lat: Double, lon: Double): String? {
+        return try {
+            val url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=$lat&lon=$lon&accept-language=zh-CN"
+            val o = JSONObject(get(url) ?: return null)
+            val a = o.optJSONObject("address") ?: return null
+        val city = listOf("city", "town", "county", "village", "municipality")
+            .map { a.optString(it) }.firstOrNull { it.isNotBlank() } ?: ""
+        val state = a.optString("state")
+        val text = when {
+            state.isNotBlank() && city.isNotBlank() && !city.startsWith(state.removeSuffix("省").removeSuffix("市")) ->
+                state.removeSuffix("省").removeSuffix("市") + city.removeSuffix("市")
+            city.isNotBlank() -> city.removeSuffix("市")
+            else -> a.optString("display_name")
+        }
+            text.takeIf { it.any { ch -> ch.code in 0x4E00..0x9FFF } }
         } catch (_: Exception) {
             null
         }

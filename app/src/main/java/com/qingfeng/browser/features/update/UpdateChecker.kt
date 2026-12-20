@@ -122,6 +122,7 @@ object UpdateChecker {
         val id = Downloads.submit(
             info.apkUrl, Http.DESKTOP_UA, null, "application/vnd.android.package-archive",
             "https://github.com/${App.settings.value.updateRepo}", suggestedName = "qingfeng-${info.tag}.apk",
+            skipConfirm = true,
         )
         if (id > 0) com.qingfeng.browser.core.Toasts.show(L("正在后台下载更新，完成后点击通知即可安装"))
         else com.qingfeng.browser.core.Toasts.show(L("无法开始下载"))

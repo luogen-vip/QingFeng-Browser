@@ -57,10 +57,11 @@ object History {
         db.tx {
             val n = db.update(
                 "history",
-                ContentValues().apply { put("time", t); put("title", title); put("visits", 0) },
+                ContentValues().apply { put("time", t); put("title", title) },
                 "url=?", arrayOf(url),
             )
             if (n > 0) {
+                // 直接在旧值上递增；之前先置 0 再加 1 会让 visits 永远停在 1。
                 db.exec("UPDATE history SET visits=visits+1 WHERE url=?", arrayOf(url))
             } else {
                 db.insert(

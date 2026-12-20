@@ -214,8 +214,8 @@ internal class RuleEngine private constructor(
                 val neg = o.startsWith("~")
                 val name = if (neg) o.substring(1) else o
                 when (name) {
-                    "third-party", "3p" -> third = if (neg) 1 else -1
-                    "first-party", "1p" -> third = if (neg) -1 else 1
+                    "third-party", "3p" -> third = if (neg) -1 else 1
+                    "first-party", "1p" -> third = if (neg) 1 else -1
                     "script" -> types = types or T_SCRIPT
                     "image" -> types = types or T_IMAGE
                     "stylesheet" -> types = types or T_CSS

@@ -77,13 +77,20 @@ object Tabs {
     }
 
     private fun trimWebViews() {
-        val alive = all().filter { (it.main.webView != null) }
-        if (alive.size <= 12) return
-        val victims = alive.filter { it.id != currentId.value }.sortedBy { lastUsed[it.id] ?: 0L }
-        for (t in victims.take(alive.size - 10)) {
-            for (p in t.allPages()) {
-                if ((p.webView == null)) continue
-                try { p.webView!!.stopLoading(); p.webView!!.destroy() } catch (_: Exception) { }
+        val aliveTabs = all().filter { t -> t.allPages().any { it.webView != null } }
+        if (aliveTabs.size <= 12) return
+        val victims = aliveTabs.filter { it.id != currentId.value }.sortedBy { lastUsed[it.id] ?: 0L }
+        for (t in victims.take(aliveTabs.size - 10)) {
+            for ((index, p) in t.allPages().withIndex()) {
+                if (p.webView == null) continue
+                val wv = p.webView!!
+                // 先保存内核状态，再销毁并置空；否则切回标签时会复用一个已 destroy 的 WebView。
+                val key = "w${t.id}_$index"
+                saveWebViewState(com.qingfeng.browser.core.App.ctx, p, key)
+                try { wv.stopLoading(); wv.destroy() } catch (_: Exception) { }
+                p.webView = null
+                p.pendingRestore = key
+                p.loading = false
             }
         }
     }
@@ -109,18 +116,51 @@ object Tabs {
         tab.showHome = false
         if (split) tab.splitActive = true
         page.errorPage = null
+        page.errorLoading = false
         page.url = url
-        if (url.startsWith("file://")) {
-            wv.loadUrl(url)
-        } else {
-            wv.loadUrl(url)
-        }
+        page.loading = true
+        page.progress = 0.03f
+        wv.loadUrl(url)
+    }
+
+    /** 地址栏提交：有分屏且刚从“分屏”入口进入时加载到右侧，否则加载当前面板。 */
+    fun loadActive(tab: Tab, url: String) {
+        val toSplit = tab.splitActive && tab.split != null
+        load(tab, url, split = toSplit)
+        if (toSplit) tab.splitActive = false
+    }
+
+    /** 从外部（搜索键/分享）进入：纯文本走搜索，网址直接打开。 */
+    fun openInput(input: String) {
+        val clean = input.trim()
+        if (clean.isEmpty()) return
+        val n = com.qingfeng.browser.core.normalizeInput(clean)
+        val target = if (n.startsWith("search:")) {
+            val term = n.removePrefix("search:")
+            com.qingfeng.browser.core.App.settings.value.engine().url.replace("{q}", android.net.Uri.encode(term))
+        } else n
+        openUrl(target)
+    }
+
+    /** 重试当前出错页面（错误页上的“重新加载”与工具栏刷新共用）。 */
+    fun retry(page: PageState) {
+        val target = page.failedUrl.ifBlank { page.url }
+        if (target.isBlank() || page.webView == null) return
+        page.errorPage = null
+        page.errorLoading = false
+        page.loading = true
+        page.progress = 0.03f
+        page.webView!!.loadUrl(target)
     }
 
     /** 打开地址；按设置决定是否新建标签 */
     fun openUrl(url: String, newTab: Boolean = false, incognito: Boolean? = null) {
-        val clean = url.trim()
+        var clean = url.trim()
         if (clean.isEmpty()) return
+        if (clean.startsWith("search:")) {
+            val term = clean.removePrefix("search:")
+            clean = com.qingfeng.browser.core.App.settings.value.engine().url.replace("{q}", android.net.Uri.encode(term))
+        }
         val cur = current
         if (newTab || cur == null || (incognito != null && incognito != cur.incognito)) {
             newTab(clean, incognito ?: incognitoMode.value)
@@ -129,14 +169,16 @@ object Tabs {
         }
     }
 
-    fun closeTab(id: Int) {
+    fun closeTab(id: Int, keepEmpty: Boolean = true) {
         val tab = byId(id) ?: return
         val flow = listFlow(tab.incognito)
         val list = flow.value
         val idx = list.indexOfFirst { it.id == id }
         if (idx < 0) return
+        Tabs.pendingProceed.remove(id)
         for (p in tab.allPages()) {
-            try { if ((p.webView != null)) { p.webView!!.stopLoading(); p.webView!!.destroy() } } catch (_: Exception) { }
+            try { p.webView?.let { it.stopLoading(); it.destroy() } } catch (_: Exception) { }
+            p.webView = null
         }
         val remaining = list.filter { it.id != id }
         flow.value = remaining
@@ -145,14 +187,16 @@ object Tabs {
             currentId.value = next?.id ?: -1
         }
         if (tab.incognito && incognito.value.isEmpty()) IncognitoCleaner.cleanup()
-        if (currentId.value == -1 && !tab.incognito) {
+        if (currentId.value == -1 && !tab.incognito && keepEmpty) {
             // 普通标签全部关闭：回到普通模式新建一个
             incognitoMode.value = false
             if (normal.value.isEmpty()) newTab()
         }
         if (currentId.value == -1 && tab.incognito && incognitoMode.value) {
             incognitoMode.value = false
-            if (normal.value.isEmpty()) newTab() else currentId.value = normal.value.last().id
+            if (normal.value.isEmpty()) {
+                if (keepEmpty) newTab()
+            } else currentId.value = normal.value.last().id
         }
         scheduleSave()
     }
@@ -167,20 +211,20 @@ object Tabs {
     fun setIncognitoMode(on: Boolean) {
         if (on == incognitoMode.value) return
         incognitoMode.value = on
-        val list = currentList()
-        currentId.value = list.lastOrNull()?.id ?: newTab(incognito = true).id
-        if (!on && currentId.value == -1) currentId.value = normal.value.lastOrNull()?.id ?: newTab().id
+        val list = if (on) incognito.value else normal.value
+        currentId.value = list.lastOrNull()?.id ?: newTab(incognito = on).id
     }
 
     fun closeAllIncognito() {
-        for (t in incognito.value.toList()) closeTab(t.id)
+        for (t in incognito.value.toList()) closeTab(t.id, keepEmpty = false)
         incognitoMode.value = false
-        currentId.value = normal.value.lastOrNull()?.id ?: newTab().id
+        currentId.value = normal.value.lastOrNull()?.id ?: -1
         scheduleSave()
     }
 
     fun closeAllNormal() {
-        for (t in normal.value.toList()) closeTab(t.id)
+        for (t in normal.value.toList()) closeTab(t.id, keepEmpty = false)
+        if (currentId.value == -1) currentId.value = incognito.value.lastOrNull()?.id ?: -1
     }
 
     fun postAction(id: Int, block: (PageState) -> Unit) {
@@ -228,12 +272,12 @@ object Tabs {
     private fun webStateDir(ctx: Context): File = File(ctx.cacheDir, "web_state").apply { mkdirs() }
 
     fun saveState() {
-        if (incognitoMode.value) return
         val ctx = com.qingfeng.browser.core.App.ctx
-        com.qingfeng.browser.core.AppScope.launch(Dispatchers.IO) { writeState(ctx) }
+        // WebView.saveState 必须在主线程调用；状态很小，序列化完再交给 IO 写文件。
+        com.qingfeng.browser.core.AppScope.launch(Dispatchers.Main) { writeState(ctx) }
     }
 
-    private fun writeState(ctx: Context) {
+    private suspend fun writeState(ctx: Context) {
         try {
             val arr = JSONArray()
             for (t in normal.value) {
@@ -246,8 +290,7 @@ object Tabs {
                 t.split?.let { saveWebViewState(ctx, it, "w${t.id}_1") }
             }
             val root = JSONObject().put("current", currentId.value).put("seq", seq).put("tabs", arr)
-            val f = stateFile(ctx)
-            f.writeText(root.toString())
+            withContext(Dispatchers.IO) { stateFile(ctx).writeText(root.toString()) }
         } catch (_: Exception) { }
     }
 
@@ -269,11 +312,14 @@ object Tabs {
             val f = stateFile(ctx)
             if (!f.exists()) return
             val root = JSONObject(f.readText())
-            seq = root.optInt("seq", 0)
+            val savedSeq = root.optInt("seq", 0)
             val arr = root.optJSONArray("tabs") ?: return
+            val idMap = HashMap<Int, Int>()
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
+                val oldId = o.optInt("id")
                 val tab = Tab(++seq, false)
+                idMap[oldId] = tab.id
                 tab.main.url = o.optString("url")
                 tab.main.title = o.optString("title")
                 tab.showHome = o.optBoolean("home", true)
@@ -282,12 +328,14 @@ object Tabs {
                     tab.split!!.url = o.optString("splitUrl")
                     tab.splitActive = o.optBoolean("splitActive", false)
                 }
-                tab.main.pendingRestore = "w${o.optInt("id")}_0"
-                tab.split?.pendingRestore = "w${o.optInt("id")}_1"
+                tab.main.pendingRestore = "w${oldId}_0"
+                tab.split?.pendingRestore = "w${oldId}_1"
                 normal.value = normal.value + tab
             }
-            val cur = root.optInt("current", -1)
-            currentId.value = if (byId(cur) != null) cur else normal.value.lastOrNull()?.id ?: -1
+            seq = maxOf(seq, savedSeq)
+            val savedCurrent = root.optInt("current", -1)
+            val mapped = idMap[savedCurrent]
+            currentId.value = if (mapped != null && byId(mapped) != null) mapped else normal.value.lastOrNull()?.id ?: -1
             if (normal.value.isEmpty()) newTab()
         } catch (_: Exception) {
         }
@@ -311,12 +359,15 @@ object Tabs {
     /** 页面状态切换（前进后退刷新）后由界面调用 */
     fun nav(tab: Tab, what: String) {
         val page = tab.page
-        if ((page.webView == null) || tab.showHome) return
+        if (tab.showHome) return
         when (what) {
-            "back" -> if (page.canBack) page.webView!!.goBack()
-            "forward" -> if (page.canForward) page.webView!!.goForward()
-            "reload" -> if (page.loading) page.webView!!.stopLoading() else page.webView!!.reload()
-            "stop" -> page.webView!!.stopLoading()
+            // 先停止当前请求，避免返回后旧页面加载完成又把页面覆盖回来。
+            "back" -> if (page.canBack) { page.webView?.stopLoading(); page.webView?.goBack() }
+            "forward" -> if (page.canForward) { page.webView?.stopLoading(); page.webView?.goForward() }
+            "reload" -> if (page.errorPage != null) retry(page)
+            else if (page.loading) page.webView?.stopLoading()
+            else page.webView?.reload()
+            "stop" -> page.webView?.stopLoading()
         }
     }
 
@@ -325,7 +376,7 @@ object Tabs {
 
     fun detach(page: PageState) {
         try {
-            val wv = page.webView!!
+            val wv = page.webView ?: return
             (wv.parent as? android.view.ViewGroup)?.removeView(wv)
         } catch (_: Exception) { }
     }
@@ -333,7 +384,7 @@ object Tabs {
     /** 把当前标签页的面板视图挂到容器 */
     fun attachCurrent(container: android.view.ViewGroup) {
         val tab = current ?: return
-        val key = "${tab.id}|${tab.split != null}|${tab.showHome}"
+        val key = "${tab.id}|${tab.split != null}|${tab.splitActive}|${System.identityHashCode(tab.main.webView)}|${System.identityHashCode(tab.split?.webView)}|${tab.showHome}"
         if (container.getTag(0x7f0f0001) == key) return
         container.setTag(0x7f0f0001, key)
         container.removeAllViews()
@@ -361,13 +412,20 @@ object Tabs {
         page.pendingRestore = null
         try {
             val f = File(webStateDir(com.qingfeng.browser.core.App.ctx), key)
-            if (!f.exists() || f.length() == 0L) return
+            if (!f.exists() || f.length() == 0L) {
+                if (page.url.isNotBlank()) page.webView!!.loadUrl(page.url)
+                return
+            }
             val parcel = android.os.Parcel.obtain()
             val bytes = f.readBytes()
             parcel.unmarshall(bytes, 0, bytes.size)
             parcel.setDataPosition(0)
-            val b = parcel.readBundle(javaClass.classLoader) ?: return
+            val b = parcel.readBundle(javaClass.classLoader)
             parcel.recycle()
+            if (b == null) {
+                if (page.url.isNotBlank()) page.webView!!.loadUrl(page.url)
+                return
+            }
             val rs = page.webView!!.restoreState(b)
             if (rs == null) {
                 if (page.url.isNotBlank()) page.webView!!.loadUrl(page.url)
@@ -397,7 +455,8 @@ object Tabs {
     /** 关闭分屏面板 */
     fun closeSplit(tab: Tab) {
         val p = tab.split ?: return
-        try { if ((p.webView != null)) { p.webView!!.stopLoading(); p.webView!!.destroy() } } catch (_: Exception) { }
+        try { p.webView?.let { it.stopLoading(); it.destroy() } } catch (_: Exception) { }
+        p.webView = null
         tab.split = null
         tab.splitActive = false
         scheduleSave()

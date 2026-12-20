@@ -83,15 +83,18 @@ fun BrowserMenuSheet(tab: Tab) {
             MenuEntry("share", L("分享网页"), { shareText(App.ctx, page.url) }, show = hasPage),
             MenuEntry("copy", L("复制链接"), { copyToClipboard(App.ctx, page.url) }, show = hasPage),
             MenuEntry("open_in_new", L("新标签打开"), { Tabs.newTab(page.url) }, show = hasPage),
-            MenuEntry(if (Bookmarks.isBookmarked(page.url)) "star_filled" else "star", L("收藏书签"), { bookmarkDialog = true }, show = hasPage),
+            MenuEntry(if (Bookmarks.isBookmarked(page.url)) "star_filled" else "star", L("收藏书签"), { bookmarkDialog = true }, show = hasPage, keepOpen = true),
             MenuEntry("bookmark", L("书签"), { Router.push("bookmarks") }),
             MenuEntry("history", L("历史记录"), { Router.push("history") }),
             MenuEntry("download", L("下载管理"), { Router.push("downloads") }),
             MenuEntry("find", L("页内查找"), { BrowserUi.finding.value = true }, show = hasPage),
-            MenuEntry("text_size", L("文字大小"), { textSize = true }),
+            MenuEntry("arrow_up", L("回到顶部"), { tab.page.webView?.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'})", null) }, show = hasPage),
+            MenuEntry("text_size", L("文字大小"), { textSize = true }, keepOpen = true),
             MenuEntry("desktop", if (settings.desktopMode) L("切换为手机模式") else L("切换为电脑模式"), {
-                SettingsStore.update { it.copy(desktopMode = !it.desktopMode) }
+                val next = !settings.desktopMode
+                SettingsStore.update { it.copy(desktopMode = next, userAgentMode = if (next) "desktop" else "mobile") }
                 Engine.applyRuntimeSettings()
+                Toasts.show(if (next) L("已切换为电脑模式") else L("已切换为手机模式"))
             }),
             MenuEntry("adblock", if (settings.blockAds) L("广告拦截：开") else L("广告拦截：关"), {
                 SettingsStore.update { it.copy(blockAds = !it.blockAds) }
@@ -115,7 +118,7 @@ fun BrowserMenuSheet(tab: Tab) {
                 tab.readerActive = true
                 com.qingfeng.browser.features.reader.Reader.start(tab.id)
             }, show = hasPage),
-            MenuEntry("info", L("网页信息与权限"), { siteInfo = true }, show = hasPage),
+            MenuEntry("info", L("网页信息与权限"), { siteInfo = true }, show = hasPage, keepOpen = true),
             MenuEntry("settings", L("设置"), { Router.push("settings") }),
         ),
     )
@@ -150,7 +153,12 @@ fun BrowserMenuSheet(tab: Tab) {
                 com.qingfeng.browser.ui.QButton(L("完成"), { textSize = false }, style = com.qingfeng.browser.ui.BtnStyle.Primary)
             },
         ) {
-            QSlider(zoom, { z -> zoom = z; SettingsStore.update { it.copy(textZoom = (z * 100).toInt()) } }, valueRange = 0.5f..3f)
+            QSlider(
+                zoom,
+                { z -> zoom = z },
+                valueRange = 0.5f..3f,
+                onValueChangeFinished = { SettingsStore.update { it.copy(textZoom = (zoom * 100).toInt()) } },
+            )
             Spacer(Modifier.height(8.dp))
             QText(L("青枫浏览器 网页文字大小预览 1234567890"), fontSize = (15 * zoom).sp)
         }
@@ -185,12 +193,75 @@ private fun saveMhtml(tab: Tab) {
 }
 
 private fun exportPdf(tab: Tab) {
-    try {
-        val pm = App.ctx.getSystemService(Context.PRINT_SERVICE) as PrintManager
-        val jobName = (tab.page.title.ifBlank { tab.page.host() }).take(60)
-        pm.print(jobName, tab.page.webView!!.createPrintDocumentAdapter(jobName), PrintAttributes.Builder().build())
-    } catch (e: Exception) {
-        Toasts.show(L("无法导出 PDF") + ": " + e.message)
+    val page = tab.page
+    val wv = page.webView
+    if (wv == null) {
+        Toasts.show(L("当前页面无法导出"))
+        return
+    }
+    val title = page.title.ifBlank { page.host() }.replace(Regex("[\\/:*?\"<>|]"), "_").take(60).ifBlank { "page" }
+    Toasts.show(L("正在生成 PDF…"))
+    // 直接使用系统 PrintManager 在部分设备上会把宿主 Activity 一起结束；
+    // 这里改为把网页内容绘制成本地 PDF，生成后直接进入下载管理，可立即打开。
+    AppScope.launch(Dispatchers.IO) {
+        val dir = File(com.qingfeng.browser.core.Files.tmp(App.ctx), "pdf").apply { mkdirs() }
+        val target = File(dir, "$title-${System.currentTimeMillis()}.pdf")
+        // WebView 的 capturePicture 必须在主线程调用；临时切到软件层，避免硬件层导致空白。
+        val picture = withContext(Dispatchers.Main) {
+            val old = wv.layerType
+            try {
+                wv.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
+                wv.capturePicture()
+            } catch (_: Exception) {
+                null
+            } finally {
+                try { wv.setLayerType(old, null) } catch (_: Exception) { }
+            }
+        }
+        if (picture == null || picture.width <= 0 || picture.height <= 0) {
+            withContext(Dispatchers.Main) { Toasts.show(L("当前页面暂时无法生成 PDF")) }
+            return@launch
+        }
+        try {
+            val pdf = android.graphics.pdf.PdfDocument()
+            val pageW = 595
+            val pageH = 842
+            val margin = 20f
+            val usableW = pageW - margin * 2
+            val usableH = pageH - margin * 2
+            val scale = usableW / picture.width.toFloat()
+            val totalH = picture.height * scale
+            var top = 0f
+            var index = 1
+            while (top < totalH && index <= 200) {
+                val info = android.graphics.pdf.PdfDocument.PageInfo.Builder(pageW, pageH, index).create()
+                val p = pdf.startPage(info)
+                val canvas = p.canvas
+                canvas.drawColor(android.graphics.Color.WHITE)
+                canvas.save()
+                canvas.translate(margin, margin - top)
+                canvas.scale(scale, scale)
+                picture.draw(canvas)
+                canvas.restore()
+                pdf.finishPage(p)
+                top += usableH
+                index++
+            }
+            target.outputStream().use { pdf.writeTo(it) }
+            pdf.close()
+            withContext(Dispatchers.Main) {
+                if (target.length() > 0) {
+                    Downloads.saveLocalFile(target, target.name, "application/pdf")
+                    Toasts.show(L("PDF 已保存，可在下载管理中打开"))
+                    Router.push("downloads")
+                } else {
+                    Toasts.show(L("导出 PDF 失败"))
+                }
+            }
+        } catch (e: Exception) {
+            target.delete()
+            withContext(Dispatchers.Main) { Toasts.show(L("无法导出 PDF") + ": " + (e.message ?: "")) }
+        }
     }
 }
 

@@ -82,12 +82,15 @@ fun Avatar(name: String, path: String, size: Dp, modifier: Modifier = Modifier) 
 
 /** 头像文件操作 */
 object AvatarStore {
-    fun exists(ctx: Context): Boolean = File(avatarPath(ctx)).let { it.isFile && it.length() > 0 }
+    fun exists(ctx: Context): Boolean {
+        val p = com.qingfeng.browser.core.SettingsStore.settings.value.profileAvatar
+        return p.isNotBlank() && File(p).let { it.isFile && it.length() > 0 }
+    }
 
     fun avatarPath(ctx: Context): String = com.qingfeng.browser.core.Files.avatar(ctx).absolutePath
 
-    /** 把选中的图片缩小后保存为头像，成功返回 true。 */
-    fun saveFromUri(ctx: Context, uri: Uri): Boolean {
+    /** 把选中的图片缩小后保存为头像，成功返回新文件路径。 */
+    fun saveFromUri(ctx: Context, uri: Uri): String? {
         val bytes = ctx.contentResolver.openInputStream(uri)?.use { s ->
             val out = java.io.ByteArrayOutputStream()
             val buf = ByteArray(64 * 1024)
@@ -98,23 +101,36 @@ object AvatarStore {
                 out.write(buf, 0, n)
             }
             out.toByteArray()
-        } ?: return false
-        val bmp = decodeScaled(bytes, 512) ?: return false
-        val target = File(avatarPath(ctx))
-        target.parentFile?.mkdirs()
+        } ?: return null
+        val bmp = decodeScaled(bytes, 512) ?: return null
+        val base = File(avatarPath(ctx))
+        base.parentFile?.mkdirs()
+        // 每次换头像使用新文件名：路径变化才会触发首页/个人页立即重新加载，
+        // 否则文件被覆盖但 Compose 的 produceState 认为 key 没变，看起来像“必须重启才生效”。
+        val target = File(base.parentFile, "avatar_${System.currentTimeMillis()}.png")
         val tmp = File(target.absolutePath + ".tmp")
         val ok = tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        if (!ok || !tmp.renameTo(target)) { tmp.delete(); return false }
-        return true
+        if (!ok || !tmp.renameTo(target)) { tmp.delete(); return null }
+        base.parentFile?.listFiles()?.forEach { f ->
+            if (f != target && f.name.startsWith("avatar") && (f.name.endsWith(".png") || f.name.endsWith(".tmp"))) f.delete()
+        }
+        return target.absolutePath
     }
 
-    fun remove(ctx: Context): Boolean = File(avatarPath(ctx)).delete()
+    fun remove(ctx: Context): Boolean {
+        val dir = File(avatarPath(ctx)).parentFile
+        var ok = false
+        dir?.listFiles()?.forEach { f ->
+            if (f.name.startsWith("avatar") && (f.name.endsWith(".png") || f.name.endsWith(".tmp"))) ok = f.delete() || ok
+        }
+        return ok
+    }
 
     /** 保存头像并更新设置；失败时给出提示。 */
     fun apply(ctx: Context, uri: Uri) {
-        val ok = try { saveFromUri(ctx, uri) } catch (_: Exception) { false }
-        if (ok) {
-            com.qingfeng.browser.core.SettingsStore.update { it.copy(profileAvatar = avatarPath(ctx)) }
+        val path = try { saveFromUri(ctx, uri) } catch (_: Exception) { null }
+        if (path != null) {
+            com.qingfeng.browser.core.SettingsStore.update { it.copy(profileAvatar = path) }
             Toasts.show(L("头像已更新"))
         } else {
             Toasts.show(L("无法读取这张图片，请换一张"))

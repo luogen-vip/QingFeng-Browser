@@ -11,6 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -290,20 +292,26 @@ fun QSlider(
             .fillMaxWidth()
             .height(44.dp)
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .draggable(
-                orientation = Orientation.Horizontal,
-                state = rememberDraggableState { delta -> onValueChange(posToValue(fractionOf(valueRange, value) * widthPx + delta)) },
-                onDragStarted = { },
-                onDragStopped = { onValueChangeFinished?.invoke() },
-            )
             .pointerInput(valueRange) {
-                detectTapGestures { offset ->
-                    onValueChange(posToValue(offset.x))
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // 手指按下就跳到对应位置，之后跟手移动；不再从滑块当前位置做增量累加。
+                    onValueChange(posToValue(down.position.x))
+                    var pressed = true
+                    while (pressed) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.pressed) {
+                            onValueChange(posToValue(change.position.x))
+                            change.consume()
+                        } else {
+                            pressed = false
+                        }
+                    }
                     onValueChangeFinished?.invoke()
                 }
             },
     ) {
-        widthPx = size.width.coerceAtLeast(1f)
         val y = size.height / 2
         val f = fractionOf(valueRange, value)
         val x = size.width * f

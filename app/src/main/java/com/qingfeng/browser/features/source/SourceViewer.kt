@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +49,7 @@ import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.QTextField
 import com.qingfeng.browser.ui.Segmented
 import com.qingfeng.browser.ui.theme.colors
+import com.qingfeng.browser.ui.tap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -67,6 +69,7 @@ fun SourceViewerScreen(args: Map<String, String>) {
     var text by remember { mutableStateOf("") }
     var finalUrl by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
+    var wrap by remember { mutableStateOf(true) }
     var matchIndex by remember { mutableIntStateOf(-1) }
     val listState = rememberLazyListState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -118,6 +121,10 @@ fun SourceViewerScreen(args: Map<String, String>) {
 
     Column(Modifier.fillMaxSize()) {
         ActionBar(L("网页源码"), onBack = { Router.pop() }) {
+            QText(
+                if (wrap) L("换行：开") else L("换行：关"), fontSize = 12.sp, color = c.primary,
+                modifier = Modifier.tap { wrap = !wrap }.padding(horizontal = 4.dp, vertical = 8.dp),
+            )
             QIconButton("share", { shareText(com.qingfeng.browser.core.App.ctx, text.take(500_000), L("分享源码")) })
             QIconButton("copy", { copyToClipboard(com.qingfeng.browser.core.App.ctx, text.take(500_000), L("源码")) })
         }
@@ -154,9 +161,14 @@ fun SourceViewerScreen(args: Map<String, String>) {
                 itemsIndexed(lines) { i, line ->
                     val hit = matches.isNotEmpty() && matches[matchIndex] == i
                     val bg = if (hit) c.chip else if (i % 2 == 1) c.card.copy(alpha = 0.5f) else c.card
-                    Row(Modifier.fillMaxWidth().background(bg).horizontalScroll(rememberScrollState())) {
+                    val rowMod = if (wrap) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    Row(rowMod.background(bg)) {
                         QText("${i + 1}", Modifier.width(52.dp).padding(end = 8.dp), color = c.sub, fontSize = 12.sp, align = androidx.compose.ui.text.style.TextAlign.End)
-                        BasicText(line.ifEmpty { " " }, style = TextStyle(color = c.text, fontSize = 13.sp, fontFamily = FontFamily.Monospace))
+                        BasicText(
+                            line.ifEmpty { " " },
+                            modifier = if (wrap) Modifier.weight(1f).padding(end = 8.dp) else Modifier,
+                            style = TextStyle(color = c.text, fontSize = 13.sp, fontFamily = FontFamily.Monospace),
+                        )
                     }
                 }
                 item { Spacer(Modifier.height(24.dp)) }

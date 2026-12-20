@@ -97,6 +97,21 @@ class DownloadService : Service() {
             foreground = true
         } catch (e: Exception) {
             Log.w("DownloadService", "startForeground failed", e)
+            // 某些系统会拒绝自定义小图标或前台服务类型。再退一步使用系统图标；
+            // 如果仍然失败就主动停止，避免 startForegroundService 超时把整个进程杀掉。
+            try {
+                val fallback = androidx.core.app.NotificationCompat.Builder(this, com.qingfeng.browser.core.Notifications.CH_DOWNLOAD)
+                    .setSmallIcon(android.R.drawable.stat_sys_download)
+                    .setContentTitle(getString(com.qingfeng.browser.R.string.app_name))
+                    .setContentText("正在下载")
+                    .setOngoing(true)
+                    .build()
+                startForeground(Downloads.NOTIF_PROGRESS, fallback)
+                foreground = true
+            } catch (e2: Exception) {
+                Log.w("DownloadService", "fallback startForeground failed", e2)
+                stopSelf()
+            }
         }
     }
 

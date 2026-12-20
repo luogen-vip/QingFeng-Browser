@@ -1,5 +1,6 @@
 package com.qingfeng.browser.browser
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,8 +19,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -33,8 +36,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.L
+import com.qingfeng.browser.core.Router
 import com.qingfeng.browser.core.SettingsStore
 import com.qingfeng.browser.features.bookmarks.Bookmarks
+import com.qingfeng.browser.features.profile.Avatar
+import com.qingfeng.browser.ui.AppIcon
 import com.qingfeng.browser.ui.Card
 import com.qingfeng.browser.ui.ChoiceDialog
 import com.qingfeng.browser.ui.ConfirmDialog
@@ -75,10 +81,30 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
     val settings by App.settings.collectAsState()
     val c = colors()
     val bookmarksVersion by Bookmarks.changed.collectAsState()
-    val history = remember(tab.id, bookmarksVersion) { SearchHistory.all(10) }
+    var historyVersion by remember { mutableIntStateOf(0) }
+    val history = remember(tab.id, historyVersion) { SearchHistory.all(10) }
     var editing by rememberSaveable("home-edit") { mutableStateOf(false) }
     var addDialog by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<com.qingfeng.browser.core.QuickSite?>(null) }
+
+    // 编辑快捷网站时，系统返回应该先退出编辑态，而不是直接退出应用。
+    BackHandler(enabled = editing) { editing = false }
+
+    val name = settings.profileName.ifBlank { L("朋友") }
+    var hour by remember { mutableIntStateOf(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(60_000)
+            hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        }
+    }
+    val greeting = when (hour) {
+        in 5..10 -> L("早上好")
+        in 11..12 -> L("中午好")
+        in 13..17 -> L("下午好")
+        in 18..22 -> L("晚上好")
+        else -> L("夜深了")
+    }
 
     Column(
         Modifier
@@ -86,8 +112,23 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp),
     ) {
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(18.dp))
+        // 个人问候：头像、昵称与时间问候都来自本地设置，修改后立即生效。
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).tap { Router.push("profile") }.padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Avatar(name, settings.profileAvatar, 44.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                QText("$greeting，$name", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Spacer(Modifier.height(3.dp))
+                QText(L("干净、快速的浏览体验"), color = c.sub, fontSize = 12.sp, maxLines = 1)
+            }
+            Icon("chevron_right", tint = c.sub, size = 18.dp)
+        }
         if (tab.incognito) {
+            Spacer(Modifier.height(8.dp))
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -100,19 +141,21 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                 Spacer(Modifier.width(10.dp))
                 QText(L("无痕模式：不会保存历史记录、搜索记录与表单数据"), fontSize = 13.sp, modifier = Modifier.weight(1f))
             }
-            Spacer(Modifier.height(20.dp))
         }
+        Spacer(Modifier.height(22.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    Modifier.size(72.dp).clip(CircleShape).background(c.primary),
-                    contentAlignment = Alignment.Center,
-                ) { com.qingfeng.browser.ui.AppLogo(size = 72.dp) }
+                AppIcon(size = 72.dp)
                 Spacer(Modifier.height(10.dp))
                 QText(L("青枫浏览器"), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-        Spacer(Modifier.height(22.dp))
+        val searchTopSpace = when (settings.homeSearchBoxPosition) {
+            "center" -> 54.dp
+            "bottom" -> 110.dp
+            else -> 22.dp
+        }
+        Spacer(Modifier.height(searchTopSpace))
 
         // 搜索框
         Row(
@@ -137,11 +180,17 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
         Spacer(Modifier.height(10.dp))
         // 搜索历史
         if (history.isNotEmpty()) {
-            FlowChips(history, onClear = { SearchHistory.clear(); editing = editing }) { term ->
+            FlowChips(history, onClear = { SearchHistory.clear(); historyVersion++ }) { term ->
                 SearchHistory.add(term)
                 onOpen(settings.engine().url.replace("{q}", android.net.Uri.encode(term)))
             }
             Spacer(Modifier.height(8.dp))
+        }
+
+        // 天气放在快捷网站之前，打开首页就能看到，而不是藏在页面最底部。
+        if (settings.showWeather) {
+            com.qingfeng.browser.features.weather.WeatherCard(onRefresh = { com.qingfeng.browser.features.weather.Weather.refresh() })
+            Spacer(Modifier.height(10.dp))
         }
 
         if (settings.homepageMode == "grid") {
@@ -213,11 +262,6 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
             Spacer(Modifier.height(10.dp))
         }
 
-        // 天气
-        if (settings.showWeather) {
-            com.qingfeng.browser.features.weather.WeatherCard(onRefresh = { })
-            Spacer(Modifier.height(10.dp))
-        }
         // RSS
         if (settings.rssEnabled) {
             com.qingfeng.browser.features.rss.RssEntry(onClick = { com.qingfeng.browser.core.Router.push("rss") })
@@ -300,9 +344,9 @@ fun FlowChips(items: List<String>, onClear: (() -> Unit)? = null, onClick: (Stri
                 Modifier.clip(RoundedCornerShape(8.dp)).tap { onClear() }.padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon("trash", tint = c.sub, size = 14.dp)
+                Icon("trash", tint = c.primary, size = 14.dp)
                 Spacer(Modifier.width(4.dp))
-                QText(L("清除"), fontSize = 13.sp, color = c.sub)
+                QText(L("清除"), fontSize = 13.sp, color = c.primary)
             }
         }
     }

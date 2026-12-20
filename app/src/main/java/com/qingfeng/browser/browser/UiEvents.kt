@@ -8,6 +8,7 @@ import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import kotlinx.coroutines.flow.MutableStateFlow
+import java.util.ArrayDeque
 
 /**
  * 网页运行过程中需要用户决定的事件。内核只负责发布，界面层（BrowserScreen）负责展示。
@@ -52,6 +53,16 @@ object UiEvents {
     class WarningReq(val tabId: Int, val kind: String, val url: String, val detail: String, val onProceed: (() -> Unit)?)
 
     val jsDialog = MutableStateFlow<JsDialogReq?>(null)
+    private val jsQueue = ArrayDeque<JsDialogReq>()
+
+    /** 多个弹窗排队展示，避免后来的弹窗覆盖前一个并让页面永久卡住。 */
+    fun postJs(req: JsDialogReq) {
+        if (jsDialog.value == null) jsDialog.value = req else jsQueue.addLast(req)
+    }
+
+    private fun nextJs() {
+        jsDialog.value = if (jsQueue.isEmpty()) null else jsQueue.removeFirst()
+    }
     val permission = MutableStateFlow<PermReq?>(null)
     val external = MutableStateFlow<ExternalReq?>(null)
     val contextMenu = MutableStateFlow<ContextReq?>(null)
@@ -63,7 +74,7 @@ object UiEvents {
             contextMenu.value != null || warning.value != null || chooser.value != null
 
     fun dismissAll() {
-        resolveJs(false)
+        while (jsDialog.value != null) resolveJs(false)
         permission.value?.let { r ->
             r.geo?.invoke(r.url, false, false)
             r.request?.deny()
@@ -86,5 +97,6 @@ object UiEvents {
             "confirm" -> if (ok) d.result?.confirm() else d.result?.cancel()
             "prompt" -> if (ok) d.prompt?.confirm(text ?: "") else d.prompt?.cancel()
         }
+        nextJs()
     }
 }

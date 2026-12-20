@@ -237,6 +237,11 @@ object Userscripts {
                         val text = String(if (bytes.size > 5_000_000) bytes.copyOf(5_000_000) else bytes, Charsets.UTF_8)
                         f.writeText(text)
                         requireCache[url] = text
+                        // 避免脚本反复更换 @require 地址导致内存无限增长
+                        while (requireCache.size > 32) {
+                            val oldest = requireCache.keys.firstOrNull() ?: break
+                            requireCache.remove(oldest)
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -337,4 +342,7 @@ object Userscripts {
 
     /** 判断 URL 上是否有用户脚本（用于 GM 桥权限检查） */
     fun hasScriptFor(url: String): Boolean = scriptsFor(url).isNotEmpty()
+
+    /** 只允许确实匹配当前网址的那个脚本调用 GM 桥 */
+    fun scriptAllowed(id: Long, url: String): Boolean = scriptsFor(url).any { it.id == id }
 }

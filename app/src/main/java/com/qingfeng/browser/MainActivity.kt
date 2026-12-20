@@ -39,6 +39,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -148,7 +149,7 @@ class MainActivity : ComponentActivity() {
             }
             Intent.ACTION_WEB_SEARCH -> {
                 val q = intent.getStringExtra("query").orEmpty()
-                if (q.isNotBlank()) { Router.clear(); Tabs.openUrl("search:" + q) }
+                if (q.isNotBlank()) { Router.clear(); Tabs.openInput(q) }
                 return
             }
         }
@@ -187,7 +188,11 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         App.foreground.value = true
         if (Build.VERSION.SDK_INT >= 33 && !Notifications.granted(this) && !isFinishing) {
-            notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            val sp = getSharedPreferences("permissions", MODE_PRIVATE)
+            if (!sp.getBoolean("notif_asked", false)) {
+                sp.edit().putBoolean("notif_asked", true).apply()
+                notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
         UpdateChecker.autoCheck()
         checkMobileData()
@@ -195,7 +200,7 @@ class MainActivity : ComponentActivity() {
             pendingShareText = null
             val m = Regex("https?://\\S+").find(text)
             Router.clear()
-            if (m != null) Tabs.openUrl(m.value) else Tabs.openUrl("search:" + text)
+            if (m != null) Tabs.openUrl(m.value) else Tabs.openInput(text)
         }
     }
 
@@ -330,9 +335,12 @@ private fun SubPageHost(stack: List<Router.Page>) {
     val top = stack.lastOrNull() ?: return
     @Suppress("UNCHECKED_CAST")
     val page = Router.registry[top.name] ?: return
+    // 保留每个二级页面的滚动位置：从设置项进入子页再返回时，仍停留在刚才的位置。
+    val stateHolder = rememberSaveableStateHolder()
+    val key = "${stack.size}:${top.name}:${top.args.hashCode()}"
     AnimatedVisibility(visible = true, enter = slideInHorizontally(tween(220)) { it } + fadeIn(), exit = fadeOut()) {
         Box(Modifier.fillMaxSize().background(com.qingfeng.browser.ui.theme.colors().bg)) {
-            page(top.args)
+            stateHolder.SaveableStateProvider(key) { page(top.args) }
         }
     }
     BackHandler { Router.pop() }

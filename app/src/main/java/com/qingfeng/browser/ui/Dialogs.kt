@@ -8,9 +8,11 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -19,7 +21,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -29,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,16 +42,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.ui.theme.colors
+import kotlin.math.roundToInt
 
 /** 居中弹窗（替代系统/浏览器默认弹窗） */
 @Composable
@@ -62,21 +71,29 @@ fun QDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnClickOutside = dismissOnClickOutside, usePlatformDefaultWidth = false),
     ) {
-        Column(
-            modifier
-                .padding(horizontal = 32.dp)
-                .clip(RoundedCornerShape(DIALOG_RADIUS))
-                .background(c.card)
-                .padding(top = 22.dp, bottom = 14.dp, start = 22.dp, end = 22.dp),
-        ) {
-            QText(
-                title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, align = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(14.dp))
-            Column(Modifier.fillMaxWidth(), content = content)
-            Spacer(Modifier.height(20.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { buttons() }
+        BoxWithConstraints(Modifier.fillMaxWidth().imePadding(), contentAlignment = Alignment.Center) {
+            // 长内容（例如很长的 URL）不能把按钮顶到屏幕外：内容区限高并可滚动。
+            val maxContent = maxHeight * 0.86f
+            Column(
+                modifier
+                    .padding(horizontal = 32.dp)
+                    .heightIn(max = maxContent)
+                    .clip(RoundedCornerShape(DIALOG_RADIUS))
+                    .background(c.card)
+                    .padding(top = 22.dp, bottom = 14.dp, start = 22.dp, end = 22.dp),
+            ) {
+                QText(
+                    title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, align = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(14.dp))
+                Column(
+                    Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    content = content,
+                )
+                Spacer(Modifier.height(20.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { buttons() }
+            }
         }
     }
 }
@@ -93,6 +110,7 @@ fun Sheet(
     AnimatedVisibility(visible = true, enter = fadeIn(), exit = fadeOut()) {
         Box(Modifier.fillMaxSize().background(c.scrim).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() })
     }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = true,
@@ -102,21 +120,40 @@ fun Sheet(
         ) {
             Column(
                 modifier
+                    .offset { IntOffset(0, dragOffset.roundToInt()) }
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
                     .background(c.bar)
                     .navigationBarsPadding()
-                    .then(modifier),
+                    .imePadding(),
             ) {
                 if (showHandle) {
                     Box(
                         Modifier
-                            .padding(top = 8.dp, bottom = 2.dp)
-                            .size(width = 36.dp, height = 4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(c.divider)
-                            .align(Alignment.CenterHorizontally),
-                    )
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .pointerInput(Unit) {
+                                detectVerticalDragGestures(
+                                    onVerticalDrag = { change, amount ->
+                                        change.consume()
+                                        dragOffset = (dragOffset + amount).coerceAtLeast(0f)
+                                    },
+                                    onDragEnd = {
+                                        if (dragOffset > 80f) onDismiss()
+                                        dragOffset = 0f
+                                    },
+                                    onDragCancel = { dragOffset = 0f },
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(width = 36.dp, height = 4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(c.divider),
+                        )
+                    }
                 }
                 content()
             }
@@ -252,6 +289,8 @@ data class MenuEntry(
     val show: Boolean = true,
     val danger: Boolean = false,
     val trailing: String = "",
+    /** 打开二级弹窗时保持面板不动，避免面板先被移除导致弹窗状态丢失。 */
+    val keepOpen: Boolean = false,
 )
 
 /** 居中列表菜单（长按网页、更多操作等） */
@@ -312,18 +351,28 @@ fun ToolSheet(
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
                     row.forEach { item ->
                         Column(
-                            Modifier.weight(1f).tap { onDismiss(); item.onClick() }.padding(vertical = 14.dp),
+                            Modifier
+                                .weight(1f)
+                                .height(86.dp)
+                                .tap {
+                                    if (!item.keepOpen) onDismiss()
+                                    item.onClick()
+                                }
+                                .padding(horizontal = 2.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
                         ) {
                             Box(
-                                Modifier.size(50.dp).clip(RoundedCornerShape(14.dp)).background(c.field),
+                                Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(c.field),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(item.icon, tint = if (item.danger) c.danger else c.primary, size = 24.dp)
+                                // 工具格保持中性色，仅危险操作使用红色，避免整片按钮发蓝。
+                                Icon(item.icon, tint = if (item.danger) c.danger else c.icon, size = 23.dp)
                             }
                             Spacer(Modifier.height(6.dp))
                             QText(
-                                item.label, color = c.sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                item.label, color = if (item.danger) c.danger else c.text, fontSize = 12.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth(), align = TextAlign.Center,
                             )
                         }

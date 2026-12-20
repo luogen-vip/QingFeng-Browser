@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,6 +52,7 @@ import com.qingfeng.browser.ui.SettingRow
 import com.qingfeng.browser.ui.SwitchRow
 import com.qingfeng.browser.ui.theme.colors
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlin.math.roundToInt
 import java.io.File
 
 private fun upd(block: (Settings) -> Settings) = SettingsStore.update(block)
@@ -118,16 +120,19 @@ fun SettingsScreen() {
                 )
                 Divider()
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    var zoomSlider by remember(s.textZoom) { mutableFloatStateOf(s.textZoom.toFloat()) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         QText(L("网页文字大小"), fontSize = 15.sp, modifier = Modifier.weight(1f))
-                        QText("${s.textZoom}%", color = c.primary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        QText("${zoomSlider.roundToInt()}%", color = c.primary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     }
                     QSlider(
-                        value = s.textZoom.toFloat(), onValueChange = { v -> upd { it.copy(textZoom = ((v / 5).toInt() * 5).coerceIn(50, 300)) } },
+                        value = zoomSlider,
+                        onValueChange = { v -> zoomSlider = ((v / 5f).roundToInt() * 5).coerceIn(50, 300).toFloat() },
                         valueRange = 50f..300f,
+                        onValueChangeFinished = { upd { it.copy(textZoom = zoomSlider.roundToInt()) } },
                     )
                     Box(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(c.field).padding(14.dp)) {
-                        QText(L("青枫浏览器，轻快上网"), fontSize = (15 * s.textZoom / 100f).sp, color = c.text, maxLines = 2)
+                        QText(L("青枫浏览器，轻快上网"), fontSize = (15 * zoomSlider / 100f).sp, color = c.text, maxLines = 2)
                     }
                 }
                 Divider()
@@ -272,8 +277,6 @@ fun SettingsScreen() {
                 SwitchRow(L("网页视频悬浮窗"), s.videoFloating, { v -> upd { it.copy(videoFloating = v) } })
                 Divider()
                 SettingRow(L("字体"), onClick = { Router.push("fonts") }, leading = { Icon("font", tint = c.primary, size = 22.dp) })
-                Divider()
-                SwitchRow(L("剪贴板同步"), s.clipboardSyncEnabled, { v -> upd { it.copy(clipboardSyncEnabled = v) } })
                 Divider()
                 SettingRow(L("恢复默认设置"), onClick = { resetAsk = true }, leading = { Icon("reset", tint = c.primary, size = 22.dp) })
             }

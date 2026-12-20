@@ -29,8 +29,8 @@ object UserScriptGm {
     val SHIM_JS = """
 (function(){
   if(window.__qfGm) return;
-  var pending={},seq=0,menu={},listeners={},lseq=0;
-  function send(type,data){ try{ (window.QF&&window.QF.postMessage||function(){ })(JSON.stringify({type:type,data:data})); }catch(e){} }
+  var pending={},seq=0,menu={},lseq=0;
+  function send(type,data,scriptId){ try{ (window.QF&&window.QF.postMessage||function(){ })(JSON.stringify({type:type,data:data,script:scriptId})); }catch(e){} }
   function parseHeaders(s){
     var o={};
     if(!s) return o;
@@ -43,6 +43,7 @@ object UserScriptGm {
   }
   window.__qfGm=function(id,key){
     var P='__qfGM_'+key+'_';
+    var listeners=[];
     function raw(k){ try{ return localStorage.getItem(P+k); }catch(e){ return null; } }
     function put(k,v){ try{ localStorage.setItem(P+k,v); }catch(e){} }
     function del(k){ try{ localStorage.removeItem(P+k); }catch(e){} }
@@ -51,7 +52,7 @@ object UserScriptGm {
       var old=get(k); var s;
       try{ s=JSON.stringify({v:v}); }catch(e){ return; }
       put(k,s);
-      var ls=listeners[id]||[];
+      var ls=listeners;
       for(var i=0;i<ls.length;i++){ if(ls[i].k===k){ try{ ls[i].cb(k,old,v,false); }catch(e){} } }
     }
     function list(){ var out=[]; try{ for(var i=0;i<localStorage.length;i++){ var k=localStorage.key(i); if(k&&k.indexOf(P)===0) out.push(k.substring(P.length)); } }catch(e){} return out; }
@@ -62,15 +63,15 @@ object UserScriptGm {
       GM_deleteValue:function(k){ del(k); },
       GM_listValues:list,
       GM_addStyle:function(css){ try{ var s=document.createElement('style'); s.textContent=String(css||''); (document.head||document.documentElement).appendChild(s); return s; }catch(e){ return null; } },
-      GM_openInTab:function(url,opt){ send('gmOpen',{url:String(url||'')}); return {closed:false,close:function(){}}; },
-      GM_setClipboard:function(text){ send('gmClipboard',{text:String(text==null?'':text)}); },
+      GM_openInTab:function(url,opt){ send('gmOpen',{url:String(url||'')},id); return {closed:false,close:function(){}}; },
+      GM_setClipboard:function(text){ send('gmClipboard',{text:String(text==null?'':text)},id); },
       GM_notification:function(text,title,image,onclick){
         var o=(text&&typeof text==='object')?text:{text:text,title:title,image:image,onclick:onclick};
-        var p=send('gmNotify',{title:String(o.title||''),text:String(o.text||''),url:String(o.url||location.href)});
+        var p=send('gmNotify',{title:String(o.title||''),text:String(o.text||''),url:String(o.url||location.href)},id);
         if(o.onclick){ var id='n'+(++seq); pending[id]=o.onclick; }
       },
-      GM_addValueChangeListener:function(k,cb){ var id='l'+(++lseq); (listeners[id]=listeners[id]||[]).push({id:lseq,k:String(k),cb:cb}); return lseq; },
-      GM_removeValueChangeListener:function(i){ var ls=listeners[id]||[]; for(var j=0;j<ls.length;j++){ if(ls[j].id===i){ ls.splice(j,1); break; } } },
+      GM_addValueChangeListener:function(k,cb){ var lid=++lseq; listeners.push({id:lid,k:String(k),cb:cb}); return lid; },
+      GM_removeValueChangeListener:function(i){ for(var j=0;j<listeners.length;j++){ if(listeners[j].id===i){ listeners.splice(j,1); break; } } },
       GM_registerMenuCommand:function(name,cb){ menu[name]=cb; return name; },
       GM_unregisterMenuCommand:function(name){ delete menu[name]; },
       GM_xmlhttpRequest:function(d){
@@ -80,9 +81,9 @@ object UserScriptGm {
         var body=null;
         if(typeof d.data==='string') body=d.data;
         else if(d.data&&typeof d.data==='object'){ try{ body=JSON.stringify(d.data); }catch(e){ body=null; } }
-        var ctl={abort:function(){ delete pending[rid]; send('gmAbort',{id:rid}); }};
+        var ctl={abort:function(){ delete pending[rid]; send('gmAbort',{id:rid},id); }};
         pending[rid]=d;
-        send('gmRequest',{id:rid,url:String(d.url||''),method:String(d.method||'GET').toUpperCase(),headers:headers,body:body,timeout:(d.timeout||30000)});
+        send('gmRequest',{id:rid,url:String(d.url||''),method:String(d.method||'GET').toUpperCase(),headers:headers,body:body,timeout:(d.timeout||30000)},id);
         return ctl;
       }
     };
@@ -115,7 +116,7 @@ object UserScriptGm {
         for ((n, s) in list.withIndex()) {
             val key = (s.namespace.ifBlank { "" } + "/" + s.name).replace(Regex("[^\\w\\-./ ]"), "_")
             sb.append("(function(){\n")
-            sb.append("var GM=window.__qfGm(").append(n).append(',').append(jsString(key)).append(");\n")
+            sb.append("var GM=window.__qfGm(").append(s.id).append(',').append(jsString(key)).append(");\n")
             val names = listOf(
                 "GM_setValue", "GM_getValue", "GM_deleteValue", "GM_listValues", "GM_addStyle", "GM_openInTab",
                 "GM_setClipboard", "GM_notification", "GM_addValueChangeListener", "GM_removeValueChangeListener",
@@ -151,7 +152,7 @@ object UserScriptGm {
     private fun handle(msg: com.qingfeng.browser.core.WebMsg) {
         if (msg.incognito) return
         val allowed = msg.type in setOf("gmClipboard", "gmNotify", "gmOpen", "gmRequest", "gmAbort") &&
-            Userscripts.hasScriptFor(msg.url)
+            msg.script >= 0 && Userscripts.scriptAllowed(msg.script, msg.url)
         if (!allowed) return
         val data = try {
             JSONObject(msg.data)

@@ -161,7 +161,16 @@ object AdBlocker {
         AppScope.launch(Dispatchers.IO) {
             try {
                 val day = dayKey()
-                App.db.exec("INSERT INTO ad_stats(day,blocked) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET blocked=blocked+?", arrayOf(day, n, n))
+                // ON CONFLICT DO UPDATE 需要 SQLite 3.24（Android 9+）；改用 update + insert 兼容旧系统。
+                App.db.tx {
+                    val cv = android.content.ContentValues().apply { put("blocked", n) }
+                    val updated = App.db.update("ad_stats", cv, "day=?", arrayOf(day))
+                    if (updated == 0) {
+                        App.db.insert("ad_stats", android.content.ContentValues().apply {
+                            put("day", day); put("blocked", n)
+                        })
+                    }
+                }
             } catch (_: Exception) {
                 pending.addAndGet(n)
             }

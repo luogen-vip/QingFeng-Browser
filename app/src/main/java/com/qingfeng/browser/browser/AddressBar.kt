@@ -68,7 +68,7 @@ fun AddressInput(tab: Tab, initial: String, onDismiss: () -> Unit) {
             if (!tab.incognito) SearchHistory.add(term)
             settings.engine().url.replace("{q}", Uri.encode(term))
         } else n
-        Tabs.load(tab, url)
+        Tabs.loadActive(tab, url)
         onDismiss()
     }
 
