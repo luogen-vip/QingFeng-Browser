@@ -425,8 +425,9 @@ document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e
 .card{background:#fff;border-radius:20px;padding:36px 28px;width:min(86vw,420px);text-align:center;box-shadow:0 6px 24px rgba(20,40,80,.08)}
 .ic{width:72px;height:72px;border-radius:50%;background:#FFF1F0;color:#E5484D;font-size:40px;line-height:72px;margin:0 auto 18px}
 h1{font-size:20px;margin:0 0 10px}p{color:#858B96;font-size:14px;line-height:1.7;margin:0 0 8px;word-break:break-all}
-.u{font-size:12px;color:#A5ABB5;margin-bottom:22px}.btn{display:block;margin:12px auto 0;width:200px;height:44px;line-height:44px;border-radius:22px;background:#2F6BFF;color:#fff;text-decoration:none;font-size:15px}
-.btn.o{background:#fff;color:#2F6BFF;border:1px solid #2F6BFF}.btn.warn{background:#fff;color:#E5484D;border:1px solid #E5484D}</style></head>
+.u{font-size:12px;color:#A5ABB5;margin-bottom:22px}*{-webkit-tap-highlight-color:transparent}
+.btn{display:flex;align-items:center;justify-content:center;box-sizing:border-box;margin:12px auto 0;width:min(200px,72vw);min-height:44px;padding:8px 14px;border-radius:22px;background:#2F6BFF;color:#fff;text-decoration:none;font-size:15px;line-height:1.35;text-align:center;word-break:normal;overflow-wrap:break-word}
+.btn:active{opacity:.86}.btn.o{background:#fff;color:#2F6BFF;border:1px solid #2F6BFF}.btn.warn{background:#fff;color:#E5484D;border:1px solid #E5484D}</style></head>
 <body><div class="card"><div class="ic">${if (kind == "ssl") "⚠" else if (kind == "malware") "⛔" else "!"}</div><h1>$title</h1><p>$msg</p><p class="u">$safeUrl</p>
 <a class="btn" href="javascript:void(0)" onclick="QFError.reload()">${L("重新加载")}</a><a class="btn o" href="javascript:void(0)" onclick="QFError.home()">${L("返回首页")}</a>$proceedBtn</div></body></html>"""
     }
@@ -648,6 +649,13 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
         val host = error.url.let { hostOf(it) }
         if (SslBypass.hosts.contains(host)) {
             handler.proceed()
+            return
+        }
+        // 子资源（favicon、统计脚本、图片等）证书错误不能把整个页面替换成错误页；
+        // 浏览器只阻断该子资源，主页面继续显示。否则会出现“页面正常却突然提示证书错误”。
+        val current = view.url
+        if (!current.isNullOrBlank() && error.url != current) {
+            handler.cancel()
             return
         }
         handler.cancel()

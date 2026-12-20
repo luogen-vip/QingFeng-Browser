@@ -88,7 +88,22 @@ fun BrowserMenuSheet(tab: Tab) {
             MenuEntry("history", L("历史记录"), { Router.push("history") }),
             MenuEntry("download", L("下载管理"), { Router.push("downloads") }),
             MenuEntry("find", L("页内查找"), { BrowserUi.finding.value = true }, show = hasPage),
-            MenuEntry("arrow_up", L("回到顶部"), { tab.page.webView?.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'})", null) }, show = hasPage),
+            MenuEntry("arrow_up", L("回到顶部"), {
+                val wv = tab.page.webView
+                if (wv != null) {
+                    // 文字放大后页面可能是内部容器在滚动，单靠 window.scrollTo 会停在半路。
+                    val js = "(function(){try{window.scrollTo(0,0);" +
+                        "document.documentElement.scrollTop=0;document.body.scrollTop=0;" +
+                        "var es=document.querySelectorAll('body *');for(var i=0;i<es.length;i++){var e=es[i];" +
+                        "if(e.scrollTop>0)e.scrollTop=0;}}catch(e){}})()"
+                    wv.scrollTo(0, 0)
+                    wv.evaluateJavascript(js, null)
+                    wv.postDelayed({
+                        wv.scrollTo(0, 0)
+                        wv.evaluateJavascript(js, null)
+                    }, 120)
+                }
+            }, show = hasPage),
             MenuEntry("text_size", L("文字大小"), { textSize = true }, keepOpen = true),
             MenuEntry("desktop", if (settings.desktopMode) L("切换为手机模式") else L("切换为电脑模式"), {
                 val next = !settings.desktopMode
@@ -189,8 +204,10 @@ private fun saveMhtml(tab: Tab) {
             while (!target.exists() && waited < 8000) { Thread.sleep(200); waited += 200 }
             Thread.sleep(400)
             if (target.exists() && target.length() > 0) {
-                Downloads.saveLocalFile(target, target.name, "multipart/related")
-                withContext(Dispatchers.Main) { Toasts.show(L("已保存为 MHTML 文件")) }
+                val id = Downloads.saveLocalFile(target, target.name, "multipart/related")
+                withContext(Dispatchers.Main) {
+                    Toasts.show(if (id > 0) L("已保存为 MHTML 文件") else L("文件已保存，但下载记录写入失败"))
+                }
             } else {
                 withContext(Dispatchers.Main) { Toasts.show(L("保存失败")) }
             }
@@ -260,9 +277,9 @@ private fun exportPdf(tab: Tab) {
             withContext(Dispatchers.Main) {
                 if (target.length() > 0) {
                     val id = Downloads.saveLocalFile(target, target.name, "application/pdf")
-                    val saved = if (id > 0) Downloads.task(id)?.filePath else null
-                    Toasts.show(L("PDF 已保存"))
-                    if (saved != null) Router.push("preview", mapOf("path" to saved)) else Router.push("downloads")
+                    val saved = (if (id > 0) Downloads.task(id)?.filePath else null) ?: target.absolutePath
+                    Toasts.show(if (id > 0) L("PDF 已保存") else L("PDF 已生成，但下载记录写入失败"))
+                    Router.push("preview", mapOf("path" to saved))
                 } else {
                     Toasts.show(L("导出 PDF 失败"))
                 }

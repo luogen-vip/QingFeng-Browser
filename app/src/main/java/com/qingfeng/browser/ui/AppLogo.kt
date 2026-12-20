@@ -4,8 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -21,22 +20,33 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+
+/** 应用图标缓存：同步读取一次，避免首页/标签页先闪一下旧的手绘 Logo。 */
+object AppIconCache {
+    @Volatile private var bitmap: ImageBitmap? = null
+    @Volatile private var loaded = false
+
+    fun get(ctx: android.content.Context): ImageBitmap? {
+        if (loaded) return bitmap
+        synchronized(this) {
+            if (!loaded) {
+                bitmap = try {
+                    ctx.packageManager.getApplicationIcon(ctx.packageName)
+                        .toBitmap(192, 192).asImageBitmap()
+                } catch (_: Exception) { null }
+                loaded = true
+            }
+            return bitmap
+        }
+    }
+}
 
 /** 与手机桌面完全一致的应用图标（直接读取系统为包名返回的 launcher icon）。 */
 @Composable
 fun AppIcon(modifier: Modifier = Modifier, size: Dp = 48.dp) {
     val ctx = LocalContext.current
-    val bmp by produceState<ImageBitmap?>(null, ctx.packageName) {
-        value = withContext(Dispatchers.IO) {
-            try {
-                ctx.packageManager.getApplicationIcon(ctx.packageName)
-                    .toBitmap(192, 192).asImageBitmap()
-            } catch (_: Exception) { null }
-        }
-    }
-    val img = bmp
+    // 图标很小，直接同步取缓存即可；不再先渲染旧 AppLogo 再异步替换，避免返回首页时闪图。
+    val img = remember(ctx.packageName) { AppIconCache.get(ctx) }
     if (img != null) {
         Image(img, null, modifier.size(size), contentScale = ContentScale.Fit)
     } else {

@@ -44,8 +44,9 @@ object AboutModule {
 
     fun repoUrl(settings: Settings): String = "https://github.com/" + settings.updateRepo.trim().trimStart('/')
 
-    fun openInTab(url: String) {
-        Tabs.openUrl(url)
+    fun openInTab(url: String, newTab: Boolean = false) {
+        // 默认在当前标签打开；反馈提交等需要保留原网页的场景显式新开标签。
+        Tabs.openUrl(url, newTab = newTab)
         Router.clear()
     }
 }
@@ -84,7 +85,7 @@ fun AboutScreen() {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
-                    com.qingfeng.browser.ui.AppLogo(size = 80.dp)
+                    com.qingfeng.browser.ui.AppIcon(size = 80.dp)
                 }
                 Spacer(Modifier.height(14.dp))
                 QText(L("青枫浏览器"), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)

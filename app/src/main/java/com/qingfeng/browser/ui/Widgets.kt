@@ -292,23 +292,25 @@ fun QSlider(
             .fillMaxWidth()
             .height(44.dp)
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .pointerInput(valueRange) {
+            // 不要用 valueRange 作为 pointerInput key：设置页每次重组都会新建范围对象，
+            // 手势协程被中途取消后会出现“第一次能拖、松手后再也拖不动”的现象。
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    // 手指按下就跳到对应位置，之后跟手移动；不再从滑块当前位置做增量累加。
+                    // 按下就跳到对应位置，之后跟手移动；不再从滑块当前位置做增量累加。
                     onValueChange(posToValue(down.position.x))
-                    var pressed = true
-                    while (pressed) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (change.pressed) {
+                    down.consume()
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
                             onValueChange(posToValue(change.position.x))
                             change.consume()
-                        } else {
-                            pressed = false
                         }
+                    } finally {
+                        onValueChangeFinished?.invoke()
                     }
-                    onValueChangeFinished?.invoke()
                 }
             },
     ) {

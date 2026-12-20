@@ -25,6 +25,8 @@ data class ReaderState(
     val playing: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
+    /** 当前语速；放在状态里，暂停时切换也能立即刷新高亮并影响下一句。 */
+    val speed: Float = 1.0f,
 )
 
 /**
@@ -76,11 +78,14 @@ object Reader {
     fun init(context: Context) {
         ctx = context.applicationContext
         speed = context.getSharedPreferences("reader", Context.MODE_PRIVATE).getFloat("speed", 1.0f)
+        _state.value = _state.value.copy(speed = speed)
     }
 
     fun setSpeed(v: Float) {
         speed = v
+        _state.value = _state.value.copy(speed = v)
         ctx?.getSharedPreferences("reader", Context.MODE_PRIVATE)?.edit()?.putFloat("speed", v)?.apply()
+        // 正在朗读时立即用新语速重读当前句；暂停时只更新状态，下一句自然生效。
         if (_state.value.playing) speak(_state.value.index)
     }
 
@@ -89,7 +94,7 @@ object Reader {
         initEngine()
         job?.cancel()
         tts?.stop()
-        _state.value = ReaderState(tabId = tabId, loading = true)
+        _state.value = ReaderState(tabId = tabId, loading = true, speed = speed)
         ReaderService.start(App.ctx)
         job = AppScope.launch {
             val raw = try {
@@ -109,7 +114,7 @@ object Reader {
                 _state.value = cur.copy(loading = false, title = title, error = L("这个页面没有可朗读的正文"))
                 return@launch
             }
-            _state.value = ReaderState(tabId = tabId, title = title, sentences = sentences, loading = false)
+            _state.value = ReaderState(tabId = tabId, title = title, sentences = sentences, loading = false, speed = speed)
             speak(0)
         }
     }
@@ -265,7 +270,7 @@ object Reader {
         }
         tts = null
         ttsReady = false
-        _state.value = ReaderState()
+        _state.value = ReaderState(speed = speed)
         ReaderService.finish(App.ctx)
     }
 

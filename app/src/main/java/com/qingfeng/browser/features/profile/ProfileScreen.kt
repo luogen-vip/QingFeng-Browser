@@ -93,13 +93,13 @@ fun ProfileScreen() {
         }
         item {
             SettingGroup(title = L("本地数据")) {
-                StatRow(L("书签"), stats?.bookmarks)
+                StatRow(L("书签"), stats?.bookmarks) { Router.push("bookmarks") }
                 Divider()
-                StatRow(L("历史记录"), stats?.history)
+                StatRow(L("历史记录"), stats?.history) { Router.push("history") }
                 Divider()
-                StatRow(L("已保存密码"), stats?.passwords)
+                StatRow(L("已保存密码"), stats?.passwords) { Router.push("passwords") }
                 Divider()
-                StatRow(L("用户脚本"), stats?.scripts)
+                StatRow(L("用户脚本"), stats?.scripts) { Router.push("userscripts") }
             }
         }
         item {
@@ -140,12 +140,18 @@ fun ProfileScreen() {
 }
 
 @Composable
-private fun StatRow(label: String, value: Int?) {
+private fun StatRow(label: String, value: Int?, onClick: (() -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth()
+            .then(if (onClick != null) Modifier.tap { onClick() } else Modifier)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         QText(label, Modifier.weight(1f), fontSize = 15.sp)
         QText(value?.toString() ?: "-", color = colors().sub, fontSize = 14.sp)
+        if (onClick != null) {
+            Spacer(Modifier.width(6.dp))
+            Icon("chevron_right", tint = colors().sub, size = 16.dp)
+        }
     }
 }

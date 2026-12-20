@@ -103,7 +103,7 @@ fun FeedbackScreen() {
     ModulePage(title = L("意见反馈")) {
         item {
             QText(
-                L("提交后会打开本项目的 GitHub 反馈页面，需要登录 GitHub 账号。如果不方便使用 GitHub，可以复制内容后发送到邮箱。"),
+                L("提交会在浏览器中打开本项目的 GitHub 新建 Issue 页面，需要登录 GitHub；也可以选择用系统邮件把反馈发送到开发者邮箱。"),
                 color = c.sub, fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
             )
@@ -137,22 +137,56 @@ fun FeedbackScreen() {
             }
         }
         item {
-            QButton(
-                L("提交"),
-                {
-                    when {
-                        content.trim().length < 5 -> Toasts.show(L("请至少输入 5 个字的问题描述"))
-                        else -> {
-                            val url = "https://github.com/" + settings.updateRepo.trim().trimStart('/') +
-                                "/issues/new?title=" + java.net.URLEncoder.encode(title(), "UTF-8") +
-                                "&body=" + java.net.URLEncoder.encode(body(), "UTF-8")
-                            AboutModule.openInTab(url)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                QButton(
+                    L("提交到 GitHub（需登录）"),
+                    {
+                        when {
+                            content.trim().length < 5 -> Toasts.show(L("请至少输入 5 个字的问题描述"))
+                            else -> {
+                                val url = "https://github.com/" + settings.updateRepo.trim().trimStart('/') +
+                                    "/issues/new?title=" + java.net.URLEncoder.encode(title(), "UTF-8") +
+                                    "&body=" + java.net.URLEncoder.encode(body(), "UTF-8")
+                                AboutModule.openInTab(url, newTab = true)
+                            }
                         }
-                    }
-                },
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                style = BtnStyle.Primary,
-            )
+                    },
+                    Modifier.fillMaxWidth(),
+                    style = BtnStyle.Primary,
+                )
+                QButton(
+                    L("发送到邮箱"),
+                    {
+                        when {
+                            content.trim().length < 5 -> Toasts.show(L("请至少输入 5 个字的问题描述"))
+                            else -> {
+                                val ok = try {
+                                    // mailto: 比 ACTION_SEND + message/rfc822 更可靠，直接列出邮件应用；
+                                    // 部分机型对 rfc822 的 MIME 匹配不完整，会出现“明明有邮箱却打不开”。
+                                    val intent = android.content.Intent(
+                                        android.content.Intent.ACTION_SENDTO,
+                                        android.net.Uri.parse("mailto:" + AboutModule.EMAIL),
+                                    ).apply {
+                                        putExtra(android.content.Intent.EXTRA_EMAIL, arrayOf(AboutModule.EMAIL))
+                                        putExtra(android.content.Intent.EXTRA_SUBJECT, title())
+                                        putExtra(android.content.Intent.EXTRA_TEXT, body())
+                                    }
+                                    ctx.startActivity(android.content.Intent.createChooser(intent, L("发送反馈")))
+                                    true
+                                } catch (_: Exception) {
+                                    false
+                                }
+                                if (!ok) {
+                                    copyToClipboard(ctx, body())
+                                    Toasts.show(L("没有找到邮件应用，内容已复制，可手动发送到 ") + AboutModule.EMAIL)
+                                }
+                            }
+                        }
+                    },
+                    Modifier.fillMaxWidth(),
+                    style = BtnStyle.Outline,
+                )
+            }
         }
         item {
             SettingGroup {

@@ -85,10 +85,15 @@ object Router {
         stack.value = stack.value + Page(name, args)
     }
 
-    /** 返回 true 表示已消费返回事件 */
+    private var lastPopAt = 0L
+
+    /** 返回 true 表示已消费返回事件。250ms 防抖，避免页面与宿主同时响应一次返回键导致连退两层。 */
     fun pop(): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastPopAt < 250) return false
         val s = stack.value
         if (s.isEmpty()) return false
+        lastPopAt = now
         stack.value = s.dropLast(1)
         return true
     }

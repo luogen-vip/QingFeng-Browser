@@ -73,7 +73,8 @@ fun QDialog(
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth().statusBarsPadding().imePadding(), contentAlignment = Alignment.Center) {
             // 长内容（例如很长的 URL）不能把按钮顶到屏幕外：内容区限高并可滚动。
-            val maxContent = maxHeight * 0.86f
+            // Dialog 的约束有时是 Infinity，直接乘 0.86 会得到非有限 Dp，heightIn 会抛异常导致闪退。
+            val maxContent = if (maxHeight.value.isFinite()) minOf(maxHeight * 0.86f, 560.dp) else 560.dp
             Column(
                 modifier
                     .padding(horizontal = 32.dp)

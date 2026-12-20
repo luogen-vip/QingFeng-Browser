@@ -70,28 +70,34 @@ object Tabs {
         val p = page ?: tab.page
         if ((p.webView == null)) {
             Engine.newWebView(tab, p)
+            lastUsed[tab.id] = System.currentTimeMillis()
             trimWebViews()
+            // 极端情况下（后台标签同时创建多个 WebView）刚创建的页面可能被回收，
+            // 这里兜底重建，避免 return p.webView!! 直接空指针崩溃。
+            if (p.webView == null) Engine.newWebView(tab, p)
         }
         lastUsed[tab.id] = System.currentTimeMillis()
         return p.webView!!
     }
 
     private fun trimWebViews() {
-        val aliveTabs = all().filter { t -> t.allPages().any { it.webView != null } }
-        if (aliveTabs.size <= 12) return
-        val victims = aliveTabs.filter { it.id != currentId.value }.sortedBy { lastUsed[it.id] ?: 0L }
-        for (t in victims.take(aliveTabs.size - 10)) {
-            for ((index, p) in t.allPages().withIndex()) {
-                if (p.webView == null) continue
-                val wv = p.webView!!
-                // 先保存内核状态，再销毁并置空；否则切回标签时会复用一个已 destroy 的 WebView。
-                val key = "w${t.id}_$index"
-                saveWebViewState(com.qingfeng.browser.core.App.ctx, p, key)
-                try { wv.stopLoading(); wv.destroy() } catch (_: Exception) { }
-                p.webView = null
-                p.pendingRestore = key
-                p.loading = false
-            }
+        // WebView 很吃内存；按“页面”而不是“标签”计数，分屏标签也不会绕过上限。
+        // 保留当前标签和最近使用的页面，其余保存状态后销毁，切回时再恢复。
+        val alive = all().flatMap { t -> t.allPages().map { p -> t to p } }.filter { it.second.webView != null }
+        if (alive.size <= 6) return
+        val victims = alive.filter { it.first.id != currentId.value }
+            .sortedBy { lastUsed[it.first.id] ?: 0L }
+        for ((t, p) in victims.take(alive.size - 6)) {
+            if (p.webView == null) continue
+            val wv = p.webView!!
+            val index = t.allPages().indexOf(p)
+            // 先保存内核状态，再销毁并置空；否则切回标签时会复用一个已 destroy 的 WebView。
+            val key = "w${t.id}_$index"
+            saveWebViewState(com.qingfeng.browser.core.App.ctx, p, key)
+            try { wv.stopLoading(); wv.destroy() } catch (_: Exception) { }
+            p.webView = null
+            p.pendingRestore = key
+            p.loading = false
         }
     }
 
@@ -165,7 +171,9 @@ object Tabs {
         if (newTab || cur == null || (incognito != null && incognito != cur.incognito)) {
             newTab(clean, incognito ?: incognitoMode.value)
         } else {
-            load(cur, clean)
+            // 如果当前标签开着分屏，要加载到正在显示的面板，否则会写进被遮住的主面板，
+            // 用户看到的就是“点了链接没反应”。
+            loadActive(cur, clean)
         }
     }
 
@@ -459,6 +467,14 @@ object Tabs {
         p.webView = null
         tab.split = null
         tab.splitActive = false
+        // 关闭右栏后必须显式恢复主面板；如果主面板本来在首页就回首页，否则重新挂载主页面，
+        // 不能留下一个空的 WebView 容器，否则会出现关闭分屏后白屏、之后搜索也白屏。
+        if (tab.main.url.isBlank()) {
+            tab.showHome = true
+        } else {
+            tab.showHome = false
+            if (tab.main.webView == null) ensureWebView(tab, tab.main)
+        }
         scheduleSave()
     }
 

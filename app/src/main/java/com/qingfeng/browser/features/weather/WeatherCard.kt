@@ -255,7 +255,7 @@ fun WeatherScreen(args: Map<String, String>) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 QText(L("数据来源：Open-Meteo（开放接口，每 30 分钟最多刷新一次）"), color = c.sub, fontSize = 12.sp)
                 Spacer(Modifier.height(4.dp))
-                QText("https://open-meteo.com", color = c.primary, fontSize = 12.sp, modifier = Modifier.tap { Tabs.openUrl("https://open-meteo.com", newTab = true); Router.clear() })
+                QText("https://open-meteo.com", color = c.primary, fontSize = 12.sp, modifier = Modifier.tap { Tabs.openUrl("https://open-meteo.com"); Router.clear() })
             }
             Spacer(Modifier.height(24.dp))
         }

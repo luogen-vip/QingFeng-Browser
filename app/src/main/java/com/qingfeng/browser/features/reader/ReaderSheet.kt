@@ -93,7 +93,7 @@ fun ReaderSheet(tabId: Int, onDismiss: () -> Unit) {
                 QText(L("语速"), color = c.sub, fontSize = 13.sp)
                 Spacer(Modifier.width(10.dp))
                 Reader.SPEEDS.forEach { s ->
-                    QChip(if (s == 1.0f) "1.0" else s.toString(), Reader.speed == s, { Reader.setSpeed(s) })
+                    QChip(if (s == 1.0f) "1.0" else s.toString(), st.speed == s, { Reader.setSpeed(s) })
                     Spacer(Modifier.width(6.dp))
                 }
                 Spacer(Modifier.weight(1f))

@@ -11,8 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,8 +27,6 @@ import androidx.compose.ui.unit.sp
 import com.qingfeng.browser.core.Toasts
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.ui.QText
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.File
 
 private val AVATAR_COLORS = listOf(
@@ -64,9 +61,8 @@ private fun loadAvatar(path: String, targetPx: Int): ImageBitmap? {
 fun Avatar(name: String, path: String, size: Dp, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
     val px = with(density) { size.toPx() }.toInt().coerceAtLeast(64)
-    val bmp by produceState<ImageBitmap?>(null, path, px) {
-        value = withContext(Dispatchers.IO) { loadAvatar(path, px) }
-    }
+    // 头像文件很小，同步解码一次；避免从网页返回首页时先闪一下姓名首字。
+    val bmp = remember(path, px) { loadAvatar(path, px) }
     val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: L("清")
     val idx = (name.trim().hashCode().let { if (it == Int.MIN_VALUE) 0 else kotlin.math.abs(it) }) % AVATAR_COLORS.size
     val base = modifier.size(size).clip(CircleShape)

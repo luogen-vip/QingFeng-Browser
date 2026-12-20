@@ -64,7 +64,7 @@ fun TabOverview(onDismiss: () -> Unit) {
     val mode by Tabs.incognitoMode.collectAsState()
     val currentId by Tabs.currentId.collectAsState()
     val c = colors()
-    var grid by remember { mutableStateOf(false) }
+    var grid by remember { mutableStateOf(com.qingfeng.browser.core.App.settings.value.tabOverviewGrid) }
     var confirmCloseAll by remember { mutableStateOf(false) }
     val tabs = if (mode) incognito else normal
 
@@ -74,7 +74,10 @@ fun TabOverview(onDismiss: () -> Unit) {
             Spacer(Modifier.width(8.dp))
             QText(tabs.size.toString(), fontSize = 13.sp, color = c.onPrimary, modifier = Modifier.clip(CircleShape).background(c.primary).padding(horizontal = 7.dp, vertical = 1.dp))
             Spacer(Modifier.weight(1f))
-            QIconButton(if (grid) "list" else "grid", { grid = !grid })
+            QIconButton(if (grid) "list" else "grid", {
+                grid = !grid
+                com.qingfeng.browser.core.SettingsStore.update { it.copy(tabOverviewGrid = grid) }
+            })
             QIconButton("incognito", { Tabs.setIncognitoMode(!mode) }, tint = if (mode) c.primary else c.icon)
             QIconButton("plus", { Tabs.newTab(incognito = mode); onDismiss() })
             QIconButton("trash", { confirmCloseAll = true }, enabled = tabs.isNotEmpty())
@@ -114,7 +117,7 @@ fun TabOverview(onDismiss: () -> Unit) {
                         }
                         Spacer(Modifier.height(20.dp))
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            if (t.showHome) com.qingfeng.browser.ui.AppLogo(size = 64.dp)
+                            if (t.showHome) com.qingfeng.browser.ui.AppIcon(size = 64.dp)
                             else SiteIcon(t.url, 64.dp, radius = 16.dp, placeholder = "file")
                         }
                         Spacer(Modifier.height(14.dp))
@@ -148,19 +151,22 @@ fun TabOverview(onDismiss: () -> Unit) {
 private fun TabGrid(tabs: List<Tab>, currentId: Int, onDismiss: () -> Unit) {
     val c = colors()
     val state = rememberLazyGridState()
-    var dragging by remember { mutableIntStateOf(-1) }
+    var draggingId by remember { mutableStateOf<Int?>(null) }
     var dragOffset by remember { mutableStateOf(Offset.Zero) }
     var moved by remember { mutableStateOf(false) }
 
+    fun currentTabs(): List<Tab> =
+        if (tabs.firstOrNull()?.incognito == true) Tabs.incognito.value else Tabs.normal.value
+
     fun move(from: Int, to: Int) {
-        if (from == to || from < 0 || to < 0 || from >= tabs.size || to >= tabs.size) return
-        val inc = tabs[0].incognito
+        val listNow = currentTabs()
+        if (from == to || from < 0 || to < 0 || from >= listNow.size || to >= listNow.size) return
+        val inc = listNow[0].incognito
         val flow = if (inc) Tabs.incognito else Tabs.normal
         val list = flow.value.toMutableList()
         val item = list.removeAt(from)
         list.add(to, item)
         flow.value = list
-        dragging = to
         Tabs.scheduleSave()
     }
 
@@ -172,29 +178,35 @@ private fun TabGrid(tabs: List<Tab>, currentId: Int, onDismiss: () -> Unit) {
             val active = t.id == currentId
             Box(
                 Modifier
-                    .zIndex(if (dragging == i) 1f else 0f)
-                    .graphicsLayer { translationX = if (dragging == i) dragOffset.x else 0f; translationY = if (dragging == i) dragOffset.y else 0f }
+                    .zIndex(if (draggingId == t.id) 1f else 0f)
+                    .graphicsLayer { translationX = if (draggingId == t.id) dragOffset.x else 0f; translationY = if (draggingId == t.id) dragOffset.y else 0f }
                     .aspectRatio(0.75f)
-                    .shadow(if (dragging == i) 8.dp else 0.dp, RoundedCornerShape(16.dp))
+                    .shadow(if (draggingId == t.id) 8.dp else 0.dp, RoundedCornerShape(16.dp))
                     .clip(RoundedCornerShape(16.dp))
                     .background(if (active) c.card else c.bg)
                     .border(if (active) 1.5.dp else 0.dp, c.primary, RoundedCornerShape(16.dp))
                     .tap { if (!moved) { Tabs.selectTab(t.id); onDismiss() } }
-                    .pointerInput(tabs.size) {
+                    .pointerInput(t.id, tabs.size) {
                         detectDragGesturesAfterLongPress(
-                            onDragStart = { dragging = i; moved = false; dragOffset = Offset.Zero },
+                            onDragStart = {
+                                draggingId = t.id
+                                moved = false
+                                dragOffset = Offset.Zero
+                            },
                             onDrag = { change, amount ->
                                 change.consume()
+                                val listNow = currentTabs()
+                                val from = listNow.indexOfFirst { it.id == draggingId }
+                                if (from < 0) return@detectDragGesturesAfterLongPress
                                 dragOffset += amount
                                 val info = state.layoutInfo
-                                val origin = info.visibleItemsInfo.firstOrNull { it.index == dragging } ?: return@detectDragGesturesAfterLongPress
+                                val origin = info.visibleItemsInfo.firstOrNull { it.index == from } ?: return@detectDragGesturesAfterLongPress
                                 val cx = origin.offset.x + origin.size.width / 2 + dragOffset.x
                                 val cy = origin.offset.y + origin.size.height / 2 + dragOffset.y
                                 val over = info.visibleItemsInfo.firstOrNull {
                                     cx >= it.offset.x && cx <= it.offset.x + it.size.width && cy >= it.offset.y && cy <= it.offset.y + it.size.height
                                 }
-                                if (over != null && over.index != dragging) {
-                                    val from = dragging
+                                if (over != null && over.index != from) {
                                     move(from, over.index)
                                     dragOffset = Offset(
                                         origin.offset.x - over.offset.x + dragOffset.x,
@@ -203,8 +215,8 @@ private fun TabGrid(tabs: List<Tab>, currentId: Int, onDismiss: () -> Unit) {
                                     moved = true
                                 }
                             },
-                            onDragEnd = { dragging = -1; dragOffset = Offset.Zero; AppScopeDelay { moved = false } },
-                            onDragCancel = { dragging = -1; dragOffset = Offset.Zero; moved = false },
+                            onDragEnd = { draggingId = null; dragOffset = Offset.Zero; AppScopeDelay { moved = false } },
+                            onDragCancel = { draggingId = null; dragOffset = Offset.Zero; moved = false },
                         )
                     }
                     .padding(12.dp),
@@ -215,7 +227,7 @@ private fun TabGrid(tabs: List<Tab>, currentId: Int, onDismiss: () -> Unit) {
                         Spacer(Modifier.weight(1f))
                         QIconButton("close", { Tabs.closeTab(t.id) }, size = 30.dp, iconSize = 16.dp)
                     }
-                    if (t.showHome) com.qingfeng.browser.ui.AppLogo(size = 44.dp) else SiteIcon(t.url, 44.dp, radius = 12.dp, placeholder = "file")
+                    if (t.showHome) com.qingfeng.browser.ui.AppIcon(size = 44.dp) else SiteIcon(t.url, 44.dp, radius = 12.dp, placeholder = "file")
                     Spacer(Modifier.height(8.dp))
                     Text2(if (t.showHome) L("首页") else t.title.ifBlank { t.url }, c.text)
                     Text2(if (t.showHome) "" else t.url, c.sub)

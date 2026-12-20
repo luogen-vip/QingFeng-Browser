@@ -343,7 +343,7 @@ private fun SubPageHost(stack: List<Router.Page>) {
             stateHolder.SaveableStateProvider(key) { page(top.args) }
         }
     }
-    BackHandler { Router.pop() }
+    // 返回统一由页面自身的 BackHandler/ModulePage 处理；这里再注册会导致一次返回退两层。
 }
 
 @Composable

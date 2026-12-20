@@ -47,7 +47,7 @@ data class Settings(
     val startupPolicy: String = "restore",       // restore 恢复上次页面 | home 打开新标签页
     val newLinkBehavior: String = "current",     // current | foreground | background
     val homepageMode: String = "grid",           // blank | grid
-    val homeSearchBoxPosition: String = "top",   // top | center | bottom
+    val homeSearchBoxPosition: String = "center", // top | center | bottom
     val quickSites: List<QuickSite> = listOf(
         QuickSite("百度", "https://www.baidu.com"),
         QuickSite("哔哩哔哩", "https://www.bilibili.com"),
@@ -114,6 +114,8 @@ data class Settings(
     // ---- 个人 ----
     val profileName: String = "",
     val profileAvatar: String = "",
+    // 标签页总览是否使用宫格（true）或单卡左右滑动（false）
+    val tabOverviewGrid: Boolean = false,
 ) {
     fun engine(): SearchEngine = searchEngines.firstOrNull { it.key == defaultEngine } ?: SearchEngine.BAIDU
     fun toolbarEnabled(key: String): Boolean = toolbarItems.firstOrNull { it.key == key }?.enabled ?: false
@@ -133,6 +135,12 @@ object SettingsStore {
                 _settings.value = json.decodeFromString(Settings.serializer(), raw)
             } catch (_: Exception) {
             }
+        }
+        // 1.0.3 起首页搜索框默认居中；老用户只迁移一次，之后仍可自行在设置里改。
+        if (!sp.getBoolean("homeSearchCenterMigrated", false)) {
+            _settings.value = _settings.value.copy(homeSearchBoxPosition = "center")
+            sp.edit().putBoolean("homeSearchCenterMigrated", true)
+                .putString("json", json.encodeToString(_settings.value)).apply()
         }
     }
 

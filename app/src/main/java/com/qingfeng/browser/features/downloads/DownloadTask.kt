@@ -53,17 +53,37 @@ private fun Cursor.int(col: String): Int = getColumnIndex(col).let { if (it < 0)
 
 /** downloads 表的读写。所有 SQL 均使用显式列名。 */
 internal object TaskStore {
-    /** 给旧库补上后来增加的列 */
+    @Volatile private var schemaReady = false
+
+    /** 给旧库补上后来增加的列；只补真正缺失的列，并把失败暴露到日志。 */
+    @Synchronized
     fun migrate() {
-        for (col in listOf("cookies TEXT NOT NULL DEFAULT ''", "tree TEXT NOT NULL DEFAULT ''", "ua TEXT NOT NULL DEFAULT ''")) {
+        if (schemaReady) return
+        val existing = HashSet<String>()
+        try {
+            App.db.q("PRAGMA table_info(downloads)").use { c ->
+                while (c.moveToNext()) existing.add(c.getString(c.getColumnIndexOrThrow("name")))
+            }
+        } catch (_: Exception) {
+        }
+        for ((name, ddl) in listOf(
+            "cookies" to "cookies TEXT NOT NULL DEFAULT ''",
+            "tree" to "tree TEXT NOT NULL DEFAULT ''",
+            "ua" to "ua TEXT NOT NULL DEFAULT ''",
+        )) {
+            if (name in existing) continue
             try {
-                App.db.exec("ALTER TABLE downloads ADD COLUMN $col")
-            } catch (_: Exception) {
+                App.db.exec("ALTER TABLE downloads ADD COLUMN $ddl")
+                existing.add(name)
+            } catch (e: Exception) {
+                android.util.Log.w("TaskStore", "add downloads.$name failed", e)
             }
         }
+        schemaReady = "tree" in existing && "cookies" in existing && "ua" in existing
     }
 
     fun all(): List<Pair<DownloadTask, TaskExtra>> {
+        migrate()
         val out = ArrayList<Pair<DownloadTask, TaskExtra>>()
         try {
             App.db.q("SELECT $COLS FROM downloads ORDER BY id DESC").use { c ->
@@ -78,13 +98,19 @@ internal object TaskStore {
         url: String, fileName: String, mime: String, referer: String, source: Int, cookies: String, tree: String,
         status: Int, filePath: String = "", total: Long = 0, received: Long = 0, finishTime: Long = 0, error: String = "",
     ): Long {
+        migrate()
         val v = ContentValues().apply {
             put("url", url); put("fileName", fileName); put("filePath", filePath); put("mime", mime)
             put("totalBytes", total); put("receivedBytes", received); put("status", status); put("error", error)
             put("referer", referer); put("createTime", System.currentTimeMillis()); put("finishTime", finishTime)
             put("source", source); put("cookies", cookies); put("tree", tree)
         }
-        return App.db.insert("downloads", v)
+        return try {
+            App.db.insert("downloads", v)
+        } catch (e: Exception) {
+            android.util.Log.e("TaskStore", "insert download failed", e)
+            -1L
+        }
     }
 
     fun setUserAgent(id: Long, ua: String) {

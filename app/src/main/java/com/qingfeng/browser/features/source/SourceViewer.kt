@@ -69,6 +69,7 @@ fun SourceViewerScreen(args: Map<String, String>) {
     var text by remember { mutableStateOf("") }
     var finalUrl by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
+    var matches by remember { mutableStateOf<List<Int>>(emptyList()) }
     var wrap by remember { mutableStateOf(true) }
     var matchIndex by remember { mutableIntStateOf(-1) }
     val listState = rememberLazyListState()
@@ -114,10 +115,27 @@ fun SourceViewerScreen(args: Map<String, String>) {
     BackHandler { Router.pop() }
 
     val lines = remember(text) { text.split("\n") }
-    val matches = remember(lines, search) {
-        if (search.isEmpty()) emptyList() else lines.withIndex().filter { it.value.contains(search, ignoreCase = true) }.map { it.index }
+    // 源码可能有几万行，搜索必须在后台做，并且限制命中数量；否则每输入一个字符都会卡死/被系统杀掉。
+    LaunchedEffect(lines, search) {
+        if (search.isBlank()) {
+            matches = emptyList()
+            matchIndex = -1
+            return@LaunchedEffect
+        }
+        val key = search
+        val result = withContext(Dispatchers.Default) {
+            val out = ArrayList<Int>(256)
+            for (i in lines.indices) {
+                if (lines[i].contains(key, ignoreCase = true)) {
+                    out.add(i)
+                    if (out.size >= 5000) break
+                }
+            }
+            out
+        }
+        matches = result
+        matchIndex = if (result.isEmpty()) -1 else 0
     }
-    LaunchedEffect(matches) { matchIndex = if (matches.isEmpty()) -1 else 0 }
 
     Column(Modifier.fillMaxSize()) {
         ActionBar(L("网页源码"), onBack = { Router.pop() }) {

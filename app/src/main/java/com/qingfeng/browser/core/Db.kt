@@ -12,7 +12,7 @@ import android.database.sqlite.SQLiteOpenHelper
 class Db(ctx: Context) : SQLiteOpenHelper(ctx, "qf_browser.db", null, VERSION) {
 
     companion object {
-        const val VERSION = 1
+        const val VERSION = 2
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -25,7 +25,12 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "qf_browser.db", null, VERSION) {
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // 预留：后续版本在此做增量迁移
+        // v1.0.1 的 downloads 表没有 cookies/tree/ua；老用户升级时补齐，否则下载/导出 PDF 会因 SQL 报错闪退。
+        if (oldVersion < 2) {
+            for (col in listOf("cookies TEXT NOT NULL DEFAULT ''", "tree TEXT NOT NULL DEFAULT ''", "ua TEXT NOT NULL DEFAULT ''")) {
+                try { db.execSQL("ALTER TABLE downloads ADD COLUMN $col") } catch (_: Exception) { }
+            }
+        }
     }
 
     fun q(sql: String, args: Array<String>? = null): Cursor =
@@ -129,7 +134,10 @@ object Tables {
             referer TEXT NOT NULL DEFAULT '',
             createTime INTEGER NOT NULL DEFAULT 0,
             finishTime INTEGER NOT NULL DEFAULT 0,
-            source INTEGER NOT NULL DEFAULT 0)""",
+            source INTEGER NOT NULL DEFAULT 0,
+            cookies TEXT NOT NULL DEFAULT '',
+            tree TEXT NOT NULL DEFAULT '',
+            ua TEXT NOT NULL DEFAULT '')""",
         "CREATE INDEX idx_dl_status ON downloads(status, createTime DESC)",
         // RSS 源
         "CREATE TABLE rss_sources(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, url TEXT NOT NULL UNIQUE ON CONFLICT REPLACE, ord INTEGER NOT NULL DEFAULT 0)",

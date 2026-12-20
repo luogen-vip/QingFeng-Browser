@@ -232,6 +232,10 @@ object Downloads {
         val cookies = cookieHeader(url)
         val tree = if (skipConfirm) App.settings.value.downloadDir else ""
         val id = TaskStore.insert(url, name, mime, referer ?: "", 0, cookies, tree, DownloadTask.STATUS_WAITING)
+        if (id <= 0) {
+            Toasts.show(L("无法创建下载任务，请重试"))
+            return -1
+        }
         val now = System.currentTimeMillis()
         val t = DownloadTask(id, url, name, "", mime, 0, 0, DownloadTask.STATUS_WAITING, "", referer ?: "", now, 0, 0)
         addTask(t, TaskExtra(cookies, tree, userAgent ?: ""))
@@ -289,6 +293,10 @@ object Downloads {
         val cookies = cookieHeader(url)
         val tree = App.settings.value.downloadDir
         val id = TaskStore.insert(url, name, mime, referer ?: "", 1, cookies, tree, DownloadTask.STATUS_WAITING)
+        if (id <= 0) {
+            Toasts.show(L("无法保存图片，请重试"))
+            return -1
+        }
         val now = System.currentTimeMillis()
         val t = DownloadTask(id, url, name, "", mime, 0, 0, DownloadTask.STATUS_WAITING, "", referer ?: "", now, 0, 1)
         addTask(t, TaskExtra(cookies, tree, userAgent ?: ""))
@@ -320,6 +328,7 @@ object Downloads {
         val now = System.currentTimeMillis()
         val id = TaskStore.insert(target.toURI().toString(), target.name, mime, "", 2, "", "", DownloadTask.STATUS_DONE,
             filePath = target.absolutePath, total = len, received = len, finishTime = now)
+        if (id <= 0) return -1
         addTask(DownloadTask(id, target.toURI().toString(), target.name, target.absolutePath, mime, len, len,
             DownloadTask.STATUS_DONE, "", "", now, now, 2), TaskExtra("", ""))
         return id
