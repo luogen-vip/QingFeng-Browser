@@ -160,7 +160,7 @@ fun BrowserMenuSheet(tab: Tab) {
 
 private fun saveMhtml(tab: Tab) {
     val page = tab.page
-    if (!(page.webView!! != null)) return
+    if ((page.webView == null)) return
     val dir = File(com.qingfeng.browser.core.Files.tmp(App.ctx), "mhtml").apply { mkdirs() }
     val base = (page.title.ifBlank { page.host() }).replace(Regex("[\\\\/:*?\"<>|]"), "_").take(60).ifBlank { "page" }
     val target = File(dir, "$base.mhtml")

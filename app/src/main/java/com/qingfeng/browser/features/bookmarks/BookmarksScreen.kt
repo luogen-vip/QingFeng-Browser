@@ -238,7 +238,7 @@ private fun BookmarkRow(
             Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(if (b.isFolder == 1) colors().primary.copy(alpha = 0.12f) else colors().field),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(if (b.isFolder == 1) "folder" else "globe", tint = if (b.isFolder == 1) colors().primary else colors().sub, size = 20.dp)
+            if (b.isFolder == 1) Icon("folder", tint = colors().primary, size = 20.dp) else com.qingfeng.browser.browser.SiteIcon(b.url, 20.dp, radius = 5.dp)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

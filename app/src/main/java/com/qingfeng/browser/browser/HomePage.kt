@@ -107,7 +107,7 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                 Box(
                     Modifier.size(72.dp).clip(CircleShape).background(c.primary),
                     contentAlignment = Alignment.Center,
-                ) { Icon("globe", tint = c.onPrimary, size = 40.dp, strokeWidth = 1.5.dp) }
+                ) { com.qingfeng.browser.ui.AppLogo(size = 72.dp) }
                 Spacer(Modifier.height(10.dp))
                 QText(L("青枫浏览器"), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             }

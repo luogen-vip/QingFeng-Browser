@@ -114,7 +114,7 @@ fun TabOverview(onDismiss: () -> Unit) {
                         }
                         Spacer(Modifier.height(20.dp))
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            if (t.showHome) Icon("home", tint = c.primary, size = 56.dp, strokeWidth = 1.4.dp)
+                            if (t.showHome) com.qingfeng.browser.ui.AppLogo(size = 64.dp)
                             else SiteIcon(t.url, 64.dp, radius = 16.dp, placeholder = "file")
                         }
                         Spacer(Modifier.height(14.dp))
@@ -215,7 +215,7 @@ private fun TabGrid(tabs: List<Tab>, currentId: Int, onDismiss: () -> Unit) {
                         Spacer(Modifier.weight(1f))
                         QIconButton("close", { Tabs.closeTab(t.id) }, size = 30.dp, iconSize = 16.dp)
                     }
-                    if (t.showHome) Icon("home", tint = c.primary, size = 40.dp) else SiteIcon(t.url, 44.dp, radius = 12.dp, placeholder = "file")
+                    if (t.showHome) com.qingfeng.browser.ui.AppLogo(size = 44.dp) else SiteIcon(t.url, 44.dp, radius = 12.dp, placeholder = "file")
                     Spacer(Modifier.height(8.dp))
                     Text2(if (t.showHome) L("首页") else t.title.ifBlank { t.url }, c.text)
                     Text2(if (t.showHome) "" else t.url, c.sub)

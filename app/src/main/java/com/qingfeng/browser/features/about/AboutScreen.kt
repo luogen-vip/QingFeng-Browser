@@ -83,8 +83,8 @@ fun AboutScreen() {
                 Modifier.fillMaxWidth().padding(top = 30.dp, bottom = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(Modifier.size(84.dp).clip(CircleShape).background(c.primary), contentAlignment = Alignment.Center) {
-                    Icon("globe", tint = c.onPrimary, size = 44.dp, strokeWidth = 1.5.dp)
+                Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
+                    com.qingfeng.browser.ui.AppLogo(size = 80.dp)
                 }
                 Spacer(Modifier.height(14.dp))
                 QText(L("青枫浏览器"), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)

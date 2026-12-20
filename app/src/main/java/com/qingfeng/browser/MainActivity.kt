@@ -299,6 +299,7 @@ private fun AppRoot() {
         SubPageHost(stack)
         ToastHost()
         if (fs != -1) FullscreenVideo(fs)
+        com.qingfeng.browser.features.downloads.DownloadConfirmHost()
         if (MainActivity.mobileDialog.value) {
             var never by remember { mutableStateOf(false) }
             com.qingfeng.browser.ui.QDialog(

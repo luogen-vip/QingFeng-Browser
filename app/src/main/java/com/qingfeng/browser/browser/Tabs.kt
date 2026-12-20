@@ -68,7 +68,7 @@ object Tabs {
     /** 确保标签页的 WebView 已创建 */
     fun ensureWebView(tab: Tab, page: PageState? = null): WebView {
         val p = page ?: tab.page
-        if (!(p.webView!! != null)) {
+        if ((p.webView == null)) {
             Engine.newWebView(tab, p)
             trimWebViews()
         }
@@ -77,12 +77,12 @@ object Tabs {
     }
 
     private fun trimWebViews() {
-        val alive = all().filter { (it.main.webView!! != null) }
+        val alive = all().filter { (it.main.webView != null) }
         if (alive.size <= 12) return
         val victims = alive.filter { it.id != currentId.value }.sortedBy { lastUsed[it.id] ?: 0L }
         for (t in victims.take(alive.size - 10)) {
             for (p in t.allPages()) {
-                if (!(p.webView!! != null)) continue
+                if ((p.webView == null)) continue
                 try { p.webView!!.stopLoading(); p.webView!!.destroy() } catch (_: Exception) { }
             }
         }
@@ -136,7 +136,7 @@ object Tabs {
         val idx = list.indexOfFirst { it.id == id }
         if (idx < 0) return
         for (p in tab.allPages()) {
-            try { if ((p.webView!! != null)) { p.webView!!.stopLoading(); p.webView!!.destroy() } } catch (_: Exception) { }
+            try { if ((p.webView != null)) { p.webView!!.stopLoading(); p.webView!!.destroy() } } catch (_: Exception) { }
         }
         val remaining = list.filter { it.id != id }
         flow.value = remaining
@@ -190,18 +190,18 @@ object Tabs {
 
     /** 查找 */
     fun find(tab: Tab, query: String) {
-        if (!(tab.page.webView!! != null)) return
+        if ((tab.page.webView == null)) return
         if (query.isEmpty()) { tab.page.webView!!.clearMatches(); tab.page.findActive = false; tab.page.findCount = 0; return }
         tab.page.webView!!.findAllAsync(query)
     }
 
     fun findNext(tab: Tab, forward: Boolean) {
-        if ((tab.page.webView!! != null)) tab.page.webView!!.findNext(forward)
+        if ((tab.page.webView != null)) tab.page.webView!!.findNext(forward)
     }
 
     suspend fun evalJs(tabId: Int, js: String): String? = withContext(Dispatchers.Main) {
         val t = byId(tabId) ?: return@withContext null
-        if (!(t.page.webView!! != null) || t.showHome) return@withContext null
+        if ((t.page.webView == null) || t.showHome) return@withContext null
         evalOn(t.page.webView!!, js)
     }
 
@@ -213,7 +213,7 @@ object Tabs {
 
     fun withWebView(tabId: Int, block: (WebView) -> Unit) {
         val t = byId(tabId) ?: return
-        if (!(t.page.webView!! != null)) return
+        if ((t.page.webView == null)) return
         try { block(t.page.webView!!) } catch (_: Exception) { }
     }
 
@@ -252,7 +252,7 @@ object Tabs {
     }
 
     private fun saveWebViewState(ctx: Context, p: PageState, name: String) {
-        if (!(p.webView!! != null) || p.errorPage != null) return
+        if ((p.webView == null) || p.errorPage != null) return
         try {
             val b = Bundle()
             val saved = p.webView!!.saveState(b) ?: return
@@ -311,7 +311,7 @@ object Tabs {
     /** 页面状态切换（前进后退刷新）后由界面调用 */
     fun nav(tab: Tab, what: String) {
         val page = tab.page
-        if (!(page.webView!! != null) || tab.showHome) return
+        if ((page.webView == null) || tab.showHome) return
         when (what) {
             "back" -> if (page.canBack) page.webView!!.goBack()
             "forward" -> if (page.canForward) page.webView!!.goForward()
@@ -397,7 +397,7 @@ object Tabs {
     /** 关闭分屏面板 */
     fun closeSplit(tab: Tab) {
         val p = tab.split ?: return
-        try { if ((p.webView!! != null)) { p.webView!!.stopLoading(); p.webView!!.destroy() } } catch (_: Exception) { }
+        try { if ((p.webView != null)) { p.webView!!.stopLoading(); p.webView!!.destroy() } } catch (_: Exception) { }
         tab.split = null
         tab.splitActive = false
         scheduleSave()

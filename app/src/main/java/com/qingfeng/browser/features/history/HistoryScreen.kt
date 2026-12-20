@@ -166,7 +166,7 @@ private fun HistoryRow(h: HistoryItem, timeMs: Long, onMore: () -> Unit) {
             Modifier.size(36.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(colors().field),
             contentAlignment = Alignment.Center,
         ) {
-            Icon("globe", tint = colors().sub, size = 20.dp)
+            com.qingfeng.browser.browser.SiteIcon(h.url, 20.dp, radius = 5.dp)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

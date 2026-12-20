@@ -307,7 +307,7 @@ object Engine {
         val runtimeKey = "${s.webFont}|${s.forceZoom}|${s.webDarkMode}"
         for (t in Tabs.all()) for (p in t.allPages()) {
             if (p.reloadKey.isEmpty()) p.reloadKey = runtimeKey
-            if (!(p.webView!! != null)) continue
+            if (p.webView == null) continue
             p.webView!!.settings.textZoom = s.textZoom
             p.webView!!.settings.loadsImagesAutomatically = s.loadImages
             p.webView!!.settings.blockNetworkImage = !s.loadImages

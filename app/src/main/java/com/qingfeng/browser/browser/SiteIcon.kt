@@ -51,27 +51,46 @@ object SiteIcon {
         AppScope.launch(Dispatchers.IO) {
             try {
                 val origin = com.qingfeng.browser.core.originOf(url) ?: return@launch
-                var bytes: ByteArray? = null
-                // 1) 页面中声明的图标
-                val html = fetch("$origin/")?.toString(Charsets.UTF_8)?.take(60000)
+                val candidates = ArrayList<String>()
+                // 1) 页面中声明的图标（优先大尺寸的 apple-touch-icon）
+                val html = fetch("$origin/")?.toString(Charsets.UTF_8)?.take(120000)
                 if (html != null) {
-                    val m = Regex("<link[^>]+rel=[\"'][^\"']*(?:icon|apple-touch-icon)[^\"']*[\"'][^>]*>", RegexOption.IGNORE_CASE).findAll(html).firstOrNull()
-                    if (m != null) {
-                        val h = Regex("href=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).find(m.value)?.groupValues?.get(1)
-                        if (!h.isNullOrBlank()) {
-                            val abs = when {
-                                h.startsWith("http") -> h
-                                h.startsWith("//") -> "https:$h"
-                                else -> origin + (if (h.startsWith("/")) "" else "/") + h
-                            }
-                            bytes = fetch(abs)
-                        }
+                    val links = Regex("<link[^>]+>", RegexOption.IGNORE_CASE).findAll(html).toList()
+                    val apple = ArrayList<String>()
+                    val icons = ArrayList<String>()
+                    for (m in links) {
+                        val tag = m.value
+                        if (!Regex("rel=[\"'][^\"']*(icon|apple-touch-icon)", RegexOption.IGNORE_CASE).containsMatchIn(tag)) continue
+                        val h = Regex("href=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1) ?: continue
+                        val abs = try { java.net.URI("$origin/").resolve(h).toString() } catch (_: Exception) { null } ?: continue
+                        if (abs.endsWith(".svg", true) || abs.endsWith(".ico", true)) icons.add(abs) else apple.add(abs)
                     }
+                    candidates.addAll(apple)
+                    candidates.addAll(icons)
                 }
-                if (bytes == null) bytes = fetch("$origin/favicon.ico")
-                if (bytes != null && bytes.size > 100) {
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@launch
-                    f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                // 2) 常见的默认位置
+                for (path in listOf("/favicon.ico", "/favicon.png", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png")) {
+                    candidates.add(if (path.startsWith("http")) path else origin + path)
+                }
+                var best: android.graphics.Bitmap? = null
+                var tries = 0
+                for (c in candidates) {
+                    if (tries >= 6) break
+                    tries++
+                    val bytes = fetch(c) ?: continue
+                    if (bytes.size < 100) continue
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+                    if (bmp.width < 8) continue
+                    if (best == null || bmp.width * bmp.height > best.width * best.height) best = bmp
+                    if (best.width >= 96) break
+                }
+                if (best != null) {
+                    // 限制尺寸，避免占用内存
+                    val out = if (best.width > 256 || best.height > 256) {
+                        val k = 256f / maxOf(best.width, best.height)
+                        android.graphics.Bitmap.createScaledBitmap(best, (best.width * k).toInt().coerceAtLeast(1), (best.height * k).toInt().coerceAtLeast(1), true)
+                    } else best
+                    f.outputStream().use { out.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
                     withContext(Dispatchers.Main) { onDone() }
                 } else failed.add(host)
             } catch (_: Exception) { failed.add(host) }

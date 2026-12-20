@@ -104,7 +104,7 @@ fun BrowserScreen() {
         if (finding) { BrowserUi.finding.value = false; Tabs.find(tab, ""); return@BackHandler }
         if (UiEvents.anyOpen()) { UiEvents.dismissAll(); return@BackHandler }
         if (tab.readerActive) { tab.readerActive = false; com.qingfeng.browser.features.reader.Reader.stop(); return@BackHandler }
-        if (!tab.showHome && tab.page.canBack && (tab.page.webView!! != null)) { tab.page.webView!!.goBack() }
+        if (!tab.showHome && tab.page.canBack && (tab.page.webView != null)) { tab.page.webView!!.goBack() }
         else if (!tab.showHome) {
             // 关闭分屏面板或回到首页
             if (tab.splitActive) { tab.splitActive = false } else if (tab.split != null) { Tabs.closeSplit(tab) } else tab.showHome = true
@@ -228,7 +228,7 @@ private fun WebArea(tab: Tab, pullEnabled: Boolean, pull: Float, refreshing: Boo
                         layout.onPull = { BrowserUi.pullOffset.value = it }
                         layout.onRefresh = {
                             BrowserUi.pullRefreshing.value = true
-                            for (p in tab.allPages()) if ((p.webView!! != null)) p.webView!!.reload()
+                            for (p in tab.allPages()) if ((p.webView != null)) p.webView!!.reload()
                         }
                         BrowserUi.pullContainer = layout
                     }
@@ -244,7 +244,7 @@ private fun WebArea(tab: Tab, pullEnabled: Boolean, pull: Float, refreshing: Boo
         }
         // 分屏右侧为空时提示输入
         val other = tab.otherPage
-        if (tab.split != null && other != null && other.url.isBlank() && (other.webView!! != null).not()) {
+        if (tab.split != null && other != null && other.url.isBlank() && (other.webView != null).not()) {
             Box(Modifier.fillMaxSize().tap { tab.splitActive = !tab.splitActive }, contentAlignment = Alignment.Center) {
                 QText(L("点击输入网址"), color = c.sub)
             }
