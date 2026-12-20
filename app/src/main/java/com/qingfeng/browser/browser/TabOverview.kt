@@ -1,0 +1,237 @@
+package com.qingfeng.browser.browser
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import com.qingfeng.browser.core.L
+import com.qingfeng.browser.ui.ConfirmDialog
+import com.qingfeng.browser.ui.Icon
+import com.qingfeng.browser.ui.QIconButton
+import com.qingfeng.browser.ui.QText
+import com.qingfeng.browser.ui.theme.colors
+import com.qingfeng.browser.ui.tap
+import kotlin.math.roundToInt
+
+/** 标签卡片总览：左右滑动切换、卡片关闭、宫格拖拽排序 */
+@Composable
+fun TabOverview(onDismiss: () -> Unit) {
+    val normal by Tabs.normal.collectAsState()
+    val incognito by Tabs.incognito.collectAsState()
+    val mode by Tabs.incognitoMode.collectAsState()
+    val currentId by Tabs.currentId.collectAsState()
+    val c = colors()
+    var grid by remember { mutableStateOf(false) }
+    var confirmCloseAll by remember { mutableStateOf(false) }
+    val tabs = if (mode) incognito else normal
+
+    Column(Modifier.fillMaxSize().background(c.bar).statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            QText(if (mode) L("无痕标签") else L("标签页"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(8.dp))
+            QText(tabs.size.toString(), fontSize = 13.sp, color = c.onPrimary, modifier = Modifier.clip(CircleShape).background(c.primary).padding(horizontal = 7.dp, vertical = 1.dp))
+            Spacer(Modifier.weight(1f))
+            QIconButton(if (grid) "list" else "grid", { grid = !grid })
+            QIconButton("incognito", { Tabs.setIncognitoMode(!mode) }, tint = if (mode) c.primary else c.icon)
+            QIconButton("plus", { Tabs.newTab(incognito = mode); onDismiss() })
+            QIconButton("trash", { confirmCloseAll = true }, enabled = tabs.isNotEmpty())
+        }
+        if (mode) {
+            QText(L("无痕标签与普通标签完全隔离，关闭全部无痕标签后将清除相关 Cookie 与缓存"), color = c.sub, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        }
+        Box(Modifier.weight(1f)) {
+            if (tabs.isEmpty()) {
+                com.qingfeng.browser.ui.EmptyView(L("暂无标签页"), icon = "tabs")
+            } else if (grid) {
+                TabGrid(tabs, currentId, onDismiss)
+            } else {
+                val pager = rememberPagerState(pageCount = { tabs.size })
+                LaunchedEffect(currentId, tabs.size) {
+                    val idx = tabs.indexOfFirst { it.id == currentId }
+                    if (idx >= 0 && idx != pager.currentPage) pager.scrollToPage(idx)
+                }
+                HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), pageSpacing = 12.dp) { i ->
+                    val t = tabs.getOrNull(i) ?: return@HorizontalPager
+                    val active = t.id == currentId
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 36.dp, vertical = 20.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (active) c.card else c.bg)
+                            .border(if (active) 1.5.dp else 0.dp, c.primary, RoundedCornerShape(18.dp))
+                            .tap { Tabs.selectTab(t.id); onDismiss() }
+                            .padding(16.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SiteIcon(if (t.showHome) "" else t.url, 22.dp, radius = 6.dp)
+                            Spacer(Modifier.width(8.dp))
+                            QText(if (t.showHome) L("首页") else t.url, fontSize = 11.sp, color = c.sub, maxLines = 1, modifier = Modifier.weight(1f))
+                            QIconButton("close", { Tabs.closeTab(t.id) }, size = 32.dp, iconSize = 18.dp)
+                        }
+                        Spacer(Modifier.height(20.dp))
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            if (t.showHome) Icon("home", tint = c.primary, size = 56.dp, strokeWidth = 1.4.dp)
+                            else SiteIcon(t.url, 64.dp, radius = 16.dp, placeholder = "file")
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        QText(
+                            if (t.showHome) L("青枫浏览器") else t.title.ifBlank { t.url },
+                            fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, align = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(), overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        QText(L("点击卡片切换标签"), fontSize = 11.sp, color = c.sub, modifier = Modifier.fillMaxWidth(), align = TextAlign.Center)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.navigationBarsPadding().height(8.dp))
+    }
+
+    if (confirmCloseAll) {
+        ConfirmDialog(
+            title = if (mode) L("关闭全部无痕标签？") else L("关闭全部标签？"),
+            message = if (mode) L("将清除无痕浏览产生的 Cookie 与缓存，不留任何记录") else L("将关闭所有已打开的标签页"),
+            danger = true, confirmText = L("全部关闭"),
+            onConfirm = { confirmCloseAll = false; if (mode) Tabs.closeAllIncognito() else { Tabs.closeAllNormal() }; onDismiss() },
+            onDismiss = { confirmCloseAll = false },
+        )
+    }
+}
+
+/** 宫格视图，长按拖拽排序 */
+@Composable
+private fun TabGrid(tabs: List<Tab>, currentId: Int, onDismiss: () -> Unit) {
+    val c = colors()
+    val state = rememberLazyGridState()
+    var dragging by remember { mutableIntStateOf(-1) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    var moved by remember { mutableStateOf(false) }
+
+    fun move(from: Int, to: Int) {
+        if (from == to || from < 0 || to < 0 || from >= tabs.size || to >= tabs.size) return
+        val inc = tabs[0].incognito
+        val flow = if (inc) Tabs.incognito else Tabs.normal
+        val list = flow.value.toMutableList()
+        val item = list.removeAt(from)
+        list.add(to, item)
+        flow.value = list
+        dragging = to
+        Tabs.scheduleSave()
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2), state = state, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        itemsIndexed(tabs, key = { _, t -> t.id }) { i, t ->
+            val active = t.id == currentId
+            Box(
+                Modifier
+                    .zIndex(if (dragging == i) 1f else 0f)
+                    .graphicsLayer { translationX = if (dragging == i) dragOffset.x else 0f; translationY = if (dragging == i) dragOffset.y else 0f }
+                    .aspectRatio(0.75f)
+                    .shadow(if (dragging == i) 8.dp else 0.dp, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (active) c.card else c.bg)
+                    .border(if (active) 1.5.dp else 0.dp, c.primary, RoundedCornerShape(16.dp))
+                    .tap { if (!moved) { Tabs.selectTab(t.id); onDismiss() } }
+                    .pointerInput(tabs.size) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { dragging = i; moved = false; dragOffset = Offset.Zero },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                dragOffset += amount
+                                val info = state.layoutInfo
+                                val origin = info.visibleItemsInfo.firstOrNull { it.index == dragging } ?: return@detectDragGesturesAfterLongPress
+                                val cx = origin.offset.x + origin.size.width / 2 + dragOffset.x
+                                val cy = origin.offset.y + origin.size.height / 2 + dragOffset.y
+                                val over = info.visibleItemsInfo.firstOrNull {
+                                    cx >= it.offset.x && cx <= it.offset.x + it.size.width && cy >= it.offset.y && cy <= it.offset.y + it.size.height
+                                }
+                                if (over != null && over.index != dragging) {
+                                    val from = dragging
+                                    move(from, over.index)
+                                    dragOffset = Offset(
+                                        origin.offset.x - over.offset.x + dragOffset.x,
+                                        origin.offset.y - over.offset.y + dragOffset.y,
+                                    )
+                                    moved = true
+                                }
+                            },
+                            onDragEnd = { dragging = -1; dragOffset = Offset.Zero; AppScopeDelay { moved = false } },
+                            onDragCancel = { dragging = -1; dragOffset = Offset.Zero; moved = false },
+                        )
+                    }
+                    .padding(12.dp),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(if (active) c.primary else c.divider))
+                        Spacer(Modifier.weight(1f))
+                        QIconButton("close", { Tabs.closeTab(t.id) }, size = 30.dp, iconSize = 16.dp)
+                    }
+                    if (t.showHome) Icon("home", tint = c.primary, size = 40.dp) else SiteIcon(t.url, 44.dp, radius = 12.dp, placeholder = "file")
+                    Spacer(Modifier.height(8.dp))
+                    Text2(if (t.showHome) L("首页") else t.title.ifBlank { t.url }, c.text)
+                    Text2(if (t.showHome) "" else t.url, c.sub)
+                    Spacer(Modifier.weight(1f))
+                    Icon("drag", tint = c.sub, size = 18.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Text2(s: String, color: androidx.compose.ui.graphics.Color) {
+    if (s.isNotEmpty()) QText(s, fontSize = 12.sp, color = color, maxLines = 1, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+}
+
+private fun AppScopeDelay(block: () -> Unit) {
+    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ block() }, 80)
+}

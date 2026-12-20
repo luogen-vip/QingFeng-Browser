@@ -1,0 +1,342 @@
+package com.qingfeng.browser.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.qingfeng.browser.core.L
+import com.qingfeng.browser.ui.theme.colors
+
+/** 居中弹窗（替代系统/浏览器默认弹窗） */
+@Composable
+fun QDialog(
+    onDismiss: () -> Unit,
+    title: String,
+    modifier: Modifier = Modifier,
+    buttons: @Composable RowScope.() -> Unit = { QButton(L("确定"), onDismiss, Modifier.weight(1f), style = BtnStyle.Primary) },
+    dismissOnClickOutside: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val c = colors()
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnClickOutside = dismissOnClickOutside, usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier
+                .padding(horizontal = 32.dp)
+                .clip(RoundedCornerShape(DIALOG_RADIUS))
+                .background(c.card)
+                .padding(top = 22.dp, bottom = 14.dp, start = 22.dp, end = 22.dp),
+        ) {
+            QText(
+                title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, align = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(14.dp))
+            Column(Modifier.fillMaxWidth(), content = content)
+            Spacer(Modifier.height(20.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { buttons() }
+        }
+    }
+}
+
+/** 底部弹层：需放在覆盖内容的 Box 中。 */
+@Composable
+fun Sheet(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    showHandle: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val c = colors()
+    AnimatedVisibility(visible = true, enter = fadeIn(), exit = fadeOut()) {
+        Box(Modifier.fillMaxSize().background(c.scrim).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() })
+    }
+    Box(Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = true,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(tween(220)) { it } + fadeIn(),
+            exit = slideOutVertically(tween(180)) { it } + fadeOut(),
+        ) {
+            Column(
+                modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                    .background(c.bar)
+                    .navigationBarsPadding()
+                    .then(modifier),
+            ) {
+                if (showHandle) {
+                    Box(
+                        Modifier
+                            .padding(top = 8.dp, bottom = 2.dp)
+                            .size(width = 36.dp, height = 4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(c.divider)
+                            .align(Alignment.CenterHorizontally),
+                    )
+                }
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+fun SheetHeader(title: String, onClose: () -> Unit, action: (@Composable RowScope.() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        QText(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
+        if (action != null) action()
+        QIconButton("close", onClose, size = 36.dp, iconSize = 20.dp)
+    }
+}
+
+@Composable
+fun ConfirmDialog(
+    title: String,
+    message: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    confirmText: String = L("确定"),
+    cancelText: String = L("取消"),
+    danger: Boolean = false,
+) {
+    QDialog(
+        onDismiss = onDismiss,
+        title = title,
+        buttons = {
+            QButton(cancelText, onDismiss, Modifier.weight(1f), style = BtnStyle.Outline)
+            QButton(confirmText, onConfirm, Modifier.weight(1f), style = if (danger) BtnStyle.Danger else BtnStyle.Primary)
+        },
+    ) {
+        QText(message, color = colors().text, fontSize = 14.sp)
+    }
+}
+
+/** 单行输入弹窗 */
+@Composable
+fun InputDialog(
+    title: String,
+    initial: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+    placeholder: String = "",
+    hint: String? = null,
+    confirmText: String = L("确定"),
+    keyboardType: KeyboardType = KeyboardType.Text,
+    isPassword: Boolean = false,
+    allowEmpty: Boolean = false,
+) {
+    var v by remember { mutableStateOf(initial) }
+    QDialog(
+        onDismiss = onDismiss,
+        title = title,
+        buttons = {
+            QButton(L("取消"), onDismiss, Modifier.weight(1f), style = BtnStyle.Outline)
+            QButton(confirmText, { onConfirm(v) }, Modifier.weight(1f), style = BtnStyle.Primary, enabled = allowEmpty || v.isNotBlank())
+        },
+    ) {
+        QTextField(
+            v, { v = it }, placeholder = placeholder, keyboardType = keyboardType, isPassword = isPassword,
+            onDone = { if (allowEmpty || v.isNotBlank()) onConfirm(v) },
+        )
+        if (hint != null) {
+            Spacer(Modifier.height(8.dp))
+            QText(hint, color = colors().sub, fontSize = 12.sp)
+        }
+    }
+}
+
+/** 多行输入弹窗 */
+@Composable
+fun TextAreaDialog(
+    title: String,
+    initial: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+    placeholder: String = "",
+    hint: String? = null,
+    confirmText: String = L("确定"),
+    allowEmpty: Boolean = false,
+) {
+    var v by remember { mutableStateOf(initial) }
+    QDialog(
+        onDismiss = onDismiss,
+        title = title,
+        buttons = {
+            QButton(L("取消"), onDismiss, Modifier.weight(1f), style = BtnStyle.Outline)
+            QButton(confirmText, { onConfirm(v) }, Modifier.weight(1f), style = BtnStyle.Primary, enabled = allowEmpty || v.isNotBlank())
+        },
+    ) {
+        QTextField(v, { v = it }, placeholder = placeholder, singleLine = false, maxLines = 6, onDone = { })
+        if (hint != null) {
+            Spacer(Modifier.height(8.dp))
+            QText(hint, color = colors().sub, fontSize = 12.sp)
+        }
+    }
+}
+
+/** 单选列表弹窗 */
+@Composable
+fun <T> ChoiceDialog(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T?,
+    onSelect: (T) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    QDialog(onDismiss = onDismiss, title = title) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            options.forEach { (value, label) ->
+                Row(
+                    Modifier.fillMaxWidth().tap { onSelect(value) }.padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    QText(label, Modifier.weight(1f), fontSize = 15.sp, maxLines = 2)
+                    QRadio(value == selected, null)
+                }
+            }
+        }
+    }
+}
+
+data class MenuEntry(
+    val icon: String,
+    val label: String,
+    val onClick: () -> Unit,
+    val show: Boolean = true,
+    val danger: Boolean = false,
+    val trailing: String = "",
+)
+
+/** 居中列表菜单（长按网页、更多操作等） */
+@Composable
+fun ListMenu(items: List<MenuEntry>, onDismiss: () -> Unit, title: String? = null) {
+    val c = colors()
+    val list = items.filter { it.show }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier
+                .padding(horizontal = 40.dp)
+                .clip(RoundedCornerShape(DIALOG_RADIUS))
+                .background(c.card)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            if (title != null) {
+                QText(
+                    title, color = c.sub, fontSize = 13.sp, align = TextAlign.Center, maxLines = 3,
+                    modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp, start = 18.dp, end = 18.dp),
+                )
+            }
+            list.forEach { item ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .tap { onDismiss(); item.onClick() }
+                        .padding(horizontal = 20.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(item.icon, tint = if (item.danger) c.danger else c.icon, size = 20.dp)
+                    Spacer(Modifier.width(14.dp))
+                    QText(item.label, color = if (item.danger) c.danger else c.text, fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                    if (item.trailing.isNotEmpty()) QText(item.trailing, color = c.sub, fontSize = 13.sp, maxLines = 1)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+/** 底部工具宫格（“更多”面板） */
+@Composable
+fun ToolSheet(
+    items: List<MenuEntry>,
+    onDismiss: () -> Unit,
+    title: String? = null,
+    columns: Int = 4,
+    header: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    val c = colors()
+    val list = items.filter { it.show }
+    Sheet(onDismiss = onDismiss) {
+        if (title != null) SheetHeader(title, onDismiss)
+        if (header != null) header()
+        val rows = list.chunked(columns)
+        Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+            rows.forEach { row ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                    row.forEach { item ->
+                        Column(
+                            Modifier.weight(1f).tap { onDismiss(); item.onClick() }.padding(vertical = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                Modifier.size(50.dp).clip(RoundedCornerShape(14.dp)).background(c.field),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(item.icon, tint = if (item.danger) c.danger else c.primary, size = 24.dp)
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            QText(
+                                item.label, color = c.sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(), align = TextAlign.Center,
+                            )
+                        }
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SheetSpacer() = Spacer(Modifier.height(12.dp))
+
+@Composable
+fun StatusBarSpacer() = Spacer(Modifier.statusBarsPadding())

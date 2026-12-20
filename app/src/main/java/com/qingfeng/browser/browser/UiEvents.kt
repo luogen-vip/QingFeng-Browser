@@ -1,0 +1,90 @@
+package com.qingfeng.browser.browser
+
+import android.graphics.Bitmap
+import android.net.Uri
+import android.webkit.GeolocationPermissions
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/**
+ * 网页运行过程中需要用户决定的事件。内核只负责发布，界面层（BrowserScreen）负责展示。
+ */
+object UiEvents {
+    /** 网页 alert / confirm / prompt */
+    class JsDialogReq(
+        val tabId: Int,
+        val kind: String,               // alert | confirm | prompt
+        val title: String,
+        val message: String,
+        val defaultValue: String?,
+        val result: JsResult?,
+        val prompt: JsPromptResult?,
+    )
+
+    class PermReq(
+        val tabId: Int,
+        val kind: String,               // location | camera | microphone | notifications
+        val host: String,
+        val url: String,
+        val geo: GeolocationPermissions.Callback?,
+        val request: PermissionRequest?,
+        /** 返回给页面的通知权限结果 */
+        val onNotifResult: ((String) -> Unit)? = null,
+    )
+
+    class ExternalReq(val url: String, val label: String, val icon: Bitmap?, val pkg: String?)
+
+    class ContextReq(
+        val tabId: Int,
+        val kind: String,               // link | image | imagelink | text
+        val url: String,
+        val src: String,
+        val text: String,
+        val title: String,
+    )
+
+    class ChooserReq(val tabId: Int, val cb: ValueCallback<Array<Uri>>, val multiple: Boolean, val acceptTypes: String)
+
+    /** 恶意网址 / 证书错误 拦截页 */
+    class WarningReq(val tabId: Int, val kind: String, val url: String, val detail: String, val onProceed: (() -> Unit)?)
+
+    val jsDialog = MutableStateFlow<JsDialogReq?>(null)
+    val permission = MutableStateFlow<PermReq?>(null)
+    val external = MutableStateFlow<ExternalReq?>(null)
+    val contextMenu = MutableStateFlow<ContextReq?>(null)
+    val chooser = MutableStateFlow<ChooserReq?>(null)
+    val warning = MutableStateFlow<WarningReq?>(null)
+
+    fun anyOpen(): Boolean =
+        jsDialog.value != null || permission.value != null || external.value != null ||
+            contextMenu.value != null || warning.value != null || chooser.value != null
+
+    fun dismissAll() {
+        resolveJs(false)
+        permission.value?.let { r ->
+            r.geo?.invoke(r.url, false, false)
+            r.request?.deny()
+            r.onNotifResult?.invoke("deny")
+        }
+        permission.value = null
+        external.value = null
+        contextMenu.value = null
+        warning.value = null
+        chooser.value?.let { it.cb.onReceiveValue(null) }
+        chooser.value = null
+        Tabs.pendingDownload.value = null
+    }
+
+    fun resolveJs(ok: Boolean, text: String? = null) {
+        val d = jsDialog.value ?: return
+        jsDialog.value = null
+        when (d.kind) {
+            "alert" -> d.result?.confirm()
+            "confirm" -> if (ok) d.result?.confirm() else d.result?.cancel()
+            "prompt" -> if (ok) d.prompt?.confirm(text ?: "") else d.prompt?.cancel()
+        }
+    }
+}

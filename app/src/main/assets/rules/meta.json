@@ -1,0 +1,23 @@
+{
+  "easylist": {
+    "count": 58244,
+    "updated": "2026-12-20",
+    "source": "https://easylist-downloads.adblockplus.org/easylist.txt",
+    "license": "GPLv3 / CC BY-SA 3.0"
+  },
+  "easylistchina": {
+    "count": 11407,
+    "updated": "2026-12-20",
+    "source": "https://easylist-downloads.adblockplus.org/easylistchina.txt",
+    "license": "GPLv3 / CC BY-SA 3.0"
+  },
+  "phishing": {
+    "count": 147746,
+    "updated": "2026-12-20",
+    "source": "https://raw.githubusercontent.com/mitchellkrogza/Phishing-Database/master/hosts.txt",
+    "sources": [
+      "https://phishing.army/download/phishing_army_blocklist_extended.txt"
+    ],
+    "license": "MIT / CC BY-SA 4.0 / OpenPhish"
+  }
+}

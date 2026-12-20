@@ -1,0 +1,163 @@
+package com.qingfeng.browser.features.preview
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/** 图片预览：双指缩放、拖动、双击在“适应屏幕 / 2.5 倍”间切换；大图按区域采样解码 */
+@Composable
+fun ImagePreview(path: String) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        var decoder by remember { mutableStateOf<BitmapRegionDecoder?>(null) }
+        var whole by remember { mutableStateOf<Bitmap?>(null) }
+        var imgW by remember { mutableStateOf(0) }
+        var imgH by remember { mutableStateOf(0) }
+        var failed by remember { mutableStateOf(false) }
+        LaunchedEffect(path) {
+            val r: Triple<BitmapRegionDecoder?, Int, Int>? = withContext(Dispatchers.IO) {
+                try {
+                    val d = BitmapRegionDecoder.newInstance(path, false)
+                    if (d != null) Triple(d, d.width, d.height)
+                    else {
+                        val b = BitmapFactory.decodeFile(path) ?: return@withContext null
+                        Triple<BitmapRegionDecoder?, Int, Int>(null, b.width, b.height)
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (r == null) failed = true
+            else {
+                if (r.first != null) {
+                    decoder = r.first; imgW = r.second; imgH = r.third
+                } else {
+                    whole = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(path) }
+                    if (whole == null) failed = true else { imgW = whole!!.width; imgH = whole!!.height }
+                }
+            }
+        }
+        DisposableEffect(Unit) {
+            onDispose {
+                decoder?.recycle()
+                whole?.recycle()
+            }
+        }
+
+        var scale by remember { mutableFloatStateOf(1f) }
+        var pan by remember { mutableStateOf(Offset.Zero) }
+        var cw by remember { mutableStateOf(1f) }
+        var ch by remember { mutableStateOf(1f) }
+        val fit = if (imgW > 0) minOf(cw / imgW, ch / imgH) else 1f
+        val k = fit * scale
+
+        fun clampPan(p: Offset): Offset {
+            val mx = max(0f, (imgW * k - cw) / 2f)
+            val my = max(0f, (imgH * k - ch) / 2f)
+            return Offset(p.x.coerceIn(-mx, mx), p.y.coerceIn(-my, my))
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .onSizeChanged { cw = it.width.toFloat(); ch = it.height.toFloat() }
+                .pointerInput(imgW, imgH, cw, ch) {
+                    detectTapGestures(onDoubleTap = { t ->
+                        if (imgW == 0) return@detectTapGestures
+                        if (scale > 1.01f) {
+                            scale = 1f; pan = Offset.Zero
+                        } else {
+                            val oldK = k
+                            val cx = (cw - imgW * oldK) / 2f
+                            val cy = (ch - imgH * oldK) / 2f
+                            val px = (t.x - cx - pan.x) / oldK
+                            val py = (t.y - cy - pan.y) / oldK
+                            val newK = fit * 2.5f
+                            val ncx = (cw - imgW * newK) / 2f
+                            val ncy = (ch - imgH * newK) / 2f
+                            scale = 2.5f
+                            pan = clampPan(Offset(t.x - ncx - px * newK, t.y - ncy - py * newK))
+                        }
+                    })
+                }
+                .pointerInput(imgW, imgH, cw, ch) {
+                    detectTransformGestures { _, p, z, _ ->
+                        if (imgW == 0) return@detectTransformGestures
+                        scale = (scale * z).coerceIn(1f, 8f)
+                        pan = clampPan(pan * z + p)
+                    }
+                },
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawRect(Color.Black)
+                val b = whole
+                if (b != null && !b.isRecycled) {
+                    drawImage(b.asImageBitmap(), dstOffset = IntOffset(((size.width - imgW * k) / 2f + pan.x).roundToInt(), ((size.height - imgH * k) / 2f + pan.y).roundToInt()), dstSize = IntSize((imgW * k).roundToInt(), (imgH * k).roundToInt()))
+                    return@Canvas
+                }
+                val d = decoder ?: return@Canvas
+                if (imgW == 0 || k <= 0f) return@Canvas
+                val ox = (size.width - imgW * k) / 2f + pan.x
+                val oy = (size.height - imgH * k) / 2f + pan.y
+                val vx0 = (-ox / k).toInt().coerceIn(0, max(0, imgW - 1))
+                val vy0 = (-oy / k).toInt().coerceIn(0, max(0, imgH - 1))
+                val vx1 = ((size.width - ox) / k).roundToInt().coerceIn(vx0 + 1, imgW)
+                val vy1 = ((size.height - oy) / k).roundToInt().coerceIn(vy0 + 1, imgH)
+                var sample = 1
+                while ((vx1 - vx0) / (sample * 2) >= size.width / 2 && (vy1 - vy0) / (sample * 2) >= size.height / 2) sample *= 2
+                val rect = Rect(vx0, vy0, vx1, vy1)
+                val bmp = try {
+                    d.decodeRegion(rect, BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.RGB_565 })
+                } catch (_: Exception) {
+                    null
+                } ?: return@Canvas
+                val left = (rect.left * k + ox).roundToInt()
+                val top = (rect.top * k + oy).roundToInt()
+                val w = (rect.width() * k).roundToInt() + 1
+                val h = (rect.height() * k).roundToInt() + 1
+                drawIntoCanvas { cv ->
+                    val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+                    cv.nativeCanvas.drawBitmap(bmp, null, android.graphics.RectF(left.toFloat(), top.toFloat(), (left + w).toFloat(), (top + h).toFloat()), paint)
+                }
+                bmp.recycle()
+            }
+        }
+        if (failed) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                com.qingfeng.browser.ui.QText(com.qingfeng.browser.core.L("无法预览此图片"), color = Color.White)
+            }
+        }
+    }
+}

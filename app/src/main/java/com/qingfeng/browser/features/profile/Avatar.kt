@@ -1,0 +1,123 @@
+package com.qingfeng.browser.features.profile
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
+import com.qingfeng.browser.core.Toasts
+import com.qingfeng.browser.core.L
+import com.qingfeng.browser.ui.QText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private val AVATAR_COLORS = listOf(
+    Color(0xFF2F6BFF), Color(0xFF22A06B), Color(0xFFF59E0B), Color(0xFFE5484D),
+    Color(0xFF7C5CFF), Color(0xFF0EA5C6), Color(0xFFE0679A), Color(0xFF5B8DEF),
+)
+
+/** 按目标尺寸缩小解码，避免大图占用过多内存。 */
+fun decodeScaled(bytes: ByteArray, targetPx: Int): Bitmap? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= targetPx && bounds.outHeight / (sample * 2) >= targetPx) sample *= 2
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    } catch (_: Exception) { null }
+}
+
+private fun loadAvatar(path: String, targetPx: Int): ImageBitmap? {
+    if (path.isBlank()) return null
+    return try {
+        decodeScaled(File(path).readBytes(), targetPx)?.asImageBitmap()
+    } catch (_: Exception) { null }
+}
+
+/**
+ * 用户头像：有图片文件时显示圆形裁剪后的图片，否则显示姓名首字（无姓名时显示默认字样）。
+ * 没有图片或图片损坏时自动退回到文字头像。
+ */
+@Composable
+fun Avatar(name: String, path: String, size: Dp, modifier: Modifier = Modifier) {
+    val density = LocalDensity.current
+    val px = with(density) { size.toPx() }.toInt().coerceAtLeast(64)
+    val bmp by produceState<ImageBitmap?>(null, path, px) {
+        value = withContext(Dispatchers.IO) { loadAvatar(path, px) }
+    }
+    val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: L("清")
+    val idx = (name.trim().hashCode().let { if (it == Int.MIN_VALUE) 0 else kotlin.math.abs(it) }) % AVATAR_COLORS.size
+    val base = modifier.size(size).clip(CircleShape)
+    val img = bmp
+    if (img != null) {
+        Image(img, null, base, contentScale = ContentScale.Crop)
+    } else {
+        Box(base.background(Brush.linearGradient(listOf(AVATAR_COLORS[idx], AVATAR_COLORS[(idx + 2) % AVATAR_COLORS.size]))), contentAlignment = Alignment.Center) {
+            QText(initial, color = Color.White, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/** 头像文件操作 */
+object AvatarStore {
+    fun exists(ctx: Context): Boolean = File(avatarPath(ctx)).let { it.isFile && it.length() > 0 }
+
+    fun avatarPath(ctx: Context): String = com.qingfeng.browser.core.Files.avatar(ctx).absolutePath
+
+    /** 把选中的图片缩小后保存为头像，成功返回 true。 */
+    fun saveFromUri(ctx: Context, uri: Uri): Boolean {
+        val bytes = ctx.contentResolver.openInputStream(uri)?.use { s ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = s.read(buf)
+                if (n < 0) break
+                if (out.size() > 40L * 1024 * 1024) throw IllegalStateException("too large")
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        } ?: return false
+        val bmp = decodeScaled(bytes, 512) ?: return false
+        val target = File(avatarPath(ctx))
+        target.parentFile?.mkdirs()
+        val tmp = File(target.absolutePath + ".tmp")
+        val ok = tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        if (!ok || !tmp.renameTo(target)) { tmp.delete(); return false }
+        return true
+    }
+
+    fun remove(ctx: Context): Boolean = File(avatarPath(ctx)).delete()
+
+    /** 保存头像并更新设置；失败时给出提示。 */
+    fun apply(ctx: Context, uri: Uri) {
+        val ok = try { saveFromUri(ctx, uri) } catch (_: Exception) { false }
+        if (ok) {
+            com.qingfeng.browser.core.SettingsStore.update { it.copy(profileAvatar = avatarPath(ctx)) }
+            Toasts.show(L("头像已更新"))
+        } else {
+            Toasts.show(L("无法读取这张图片，请换一张"))
+        }
+    }
+}

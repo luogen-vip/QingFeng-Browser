@@ -1,0 +1,381 @@
+package com.qingfeng.browser
+
+import android.app.PictureInPictureParams
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Rect
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.util.Rational
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import com.qingfeng.browser.browser.BrowserScreen
+import com.qingfeng.browser.browser.MainActivityRef
+import com.qingfeng.browser.browser.Tabs
+import com.qingfeng.browser.browser.handleLongClick
+import com.qingfeng.browser.core.App
+import com.qingfeng.browser.core.AppScope
+import com.qingfeng.browser.core.L
+import com.qingfeng.browser.core.Notifications
+import com.qingfeng.browser.core.Router
+import com.qingfeng.browser.core.SettingsStore
+import com.qingfeng.browser.core.Toasts
+import com.qingfeng.browser.core.ToastHost
+import com.qingfeng.browser.core.isMobileData
+import com.qingfeng.browser.core.launchUrlExternal
+import com.qingfeng.browser.core.readText
+import com.qingfeng.browser.features.downloads.Downloads
+import com.qingfeng.browser.features.update.UpdateChecker
+import com.qingfeng.browser.ui.BtnStyle
+import com.qingfeng.browser.ui.ConfirmDialog
+import com.qingfeng.browser.ui.Icon
+import com.qingfeng.browser.ui.QButton
+import com.qingfeng.browser.ui.QIconButton
+import com.qingfeng.browser.ui.QText
+import com.qingfeng.browser.ui.tap
+import com.qingfeng.browser.ui.theme.QTheme
+import kotlinx.coroutines.launch
+import java.io.File
+
+class MainActivity : ComponentActivity() {
+    private var mobileDataDialogShown = false
+    private var lastNetworkMobile = false
+    private var pendingShareText: String? = null
+
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private val networkCallback = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+            val mobile = caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+            if (mobile != lastNetworkMobile) {
+                lastNetworkMobile = mobile
+                if (mobile) checkMobileData()
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        MainActivityRef.ref = java.lang.ref.WeakReference(this)
+        Tabs.activity = java.lang.ref.WeakReference(this)
+        App.foreground.value = true
+        Tabs.init(this)
+        handleIntent(intent)
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            cm.registerDefaultNetworkCallback(networkCallback)
+        } catch (_: Exception) { }
+        setContent {
+            QTheme { AppRoot() }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        intent ?: return
+        val action = intent.action ?: return
+        val data = intent.data
+        when (action) {
+            Downloads.ACTION_OPEN_FILE, Downloads.ACTION_OPEN_DOWNLOADS, Downloads.ACTION_INSTALL_APK -> {
+                if (Downloads.handleIntent(intent)) return
+            }
+            "com.qingfeng.browser.OPEN_URL" -> {
+                val url = intent.getStringExtra("data")
+                if (!url.isNullOrBlank()) { Router.clear(); Tabs.openUrl(url) }
+                return
+            }
+            Intent.ACTION_VIEW -> {
+                if (data != null) {
+                    if (data.scheme == "http" || data.scheme == "https") {
+                        Router.clear(); Tabs.openUrl(data.toString())
+                    } else if (data.scheme == "content" || data.scheme == "file") {
+                        openSharedDocument(data)
+                    }
+                } else if (intent.getStringExtra("com.android.browser.application_id") != null) { }
+                return
+            }
+            Intent.ACTION_SEND -> {
+                val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                val stream = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                if (stream != null) openSharedDocument(stream)
+                else if (!text.isNullOrBlank()) pendingShareText = text
+                return
+            }
+            Intent.ACTION_WEB_SEARCH -> {
+                val q = intent.getStringExtra("query").orEmpty()
+                if (q.isNotBlank()) { Router.clear(); Tabs.openUrl("search:" + q) }
+                return
+            }
+        }
+        if ((action == Intent.ACTION_MAIN || action == Intent.ACTION_VIEW) && data != null &&
+            (data.scheme == "http" || data.scheme == "https")
+        ) { Router.clear(); Tabs.openUrl(data.toString()) }
+    }
+
+    private fun openSharedDocument(uri: Uri) {
+        AppScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val name = queryDisplayName(uri)
+                val mime = contentResolver.getType(uri) ?: com.qingfeng.browser.core.mimeOf(name)
+                val tmp = File(com.qingfeng.browser.core.Files.tmp(this@MainActivity), "share_" + System.currentTimeMillis() + "_" + name)
+                contentResolver.openInputStream(uri)?.use { ins -> tmp.outputStream().use { ins.copyTo(it) } }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    Router.clear()
+                    Router.push("preview", mapOf("path" to tmp.absolutePath, "name" to name, "mime" to mime))
+                }
+            } catch (e: Exception) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { Toasts.show(L("无法打开文件")) }
+            }
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String {
+        try {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) return c.getString(0).orEmpty().ifBlank { "file" }
+            }
+        } catch (_: Exception) { }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+    }
+
+    override fun onResume() {
+        super.onResume()
+        App.foreground.value = true
+        if (Build.VERSION.SDK_INT >= 33 && !Notifications.granted(this) && !isFinishing) {
+            notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        UpdateChecker.autoCheck()
+        checkMobileData()
+        pendingShareText?.let { text ->
+            pendingShareText = null
+            val m = Regex("https?://\\S+").find(text)
+            Router.clear()
+            if (m != null) Tabs.openUrl(m.value) else Tabs.openUrl("search:" + text)
+        }
+    }
+
+    private fun checkMobileData() {
+        val s = App.settings.value
+        if (!s.mobileDataWarn || mobileDataDialogShown || !isMobileData) return
+        mobileDataDialogShown = true
+        mobileDialog.value = true
+    }
+
+    override fun onPause() {
+        super.onPause()
+        App.foreground.value = false
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Tabs.onStop()
+    }
+
+    override fun onDestroy() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            cm.unregisterNetworkCallback(networkCallback)
+        } catch (_: Exception) { }
+        super.onDestroy()
+    }
+
+    /** 返回键在首页时的退出 */
+    fun exitBrowser() {
+        val s = App.settings.value
+        if (s.clearHistoryOnExit) com.qingfeng.browser.features.history.History.clearAll()
+        if (s.exitPolicy == "close") {
+            Tabs.exitApp()
+        } else {
+            Tabs.saveState()
+        }
+        finish()
+    }
+
+    // ---------- 视频全屏与画中画 ----------
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val tabId = Tabs.fullscreen.value
+        if (tabId == -1) return
+        val s = App.settings.value
+        if (!s.videoFloating) return
+        if (Build.VERSION.SDK_INT < 26 || !packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        try {
+            val view = Tabs.byId(tabId)?.page?.fullscreenView
+            val w = view?.width?.takeIf { it > 0 } ?: 16
+            val h = view?.height?.takeIf { it > 0 } ?: 9
+            val params = PictureInPictureParams.Builder().setAspectRatio(Rational(w.coerceAtMost(h * 2), h.coerceAtMost(w * 2))).build()
+            if (!enterPictureInPictureMode(params)) exitFullscreen(tabId)
+        } catch (_: Exception) { }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (!isInPictureInPictureMode) {
+            val tabId = Tabs.fullscreen.value
+            if (tabId != -1 && App.foreground.value.not()) {
+                // 从画中画直接关闭：退出全屏
+            }
+        }
+    }
+
+    fun exitFullscreen(tabId: Int) {
+        val p = Tabs.byId(tabId)?.page ?: return
+        p.customViewCallback?.onCustomViewHidden()
+        p.fullscreenView = null
+        p.customViewCallback = null
+        if (Tabs.fullscreen.value == tabId) Tabs.fullscreen.value = -1
+    }
+
+    override fun onBackPressed() {
+        val tabId = Tabs.fullscreen.value
+        if (tabId != -1) { exitFullscreen(tabId); return }
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
+    }
+
+    companion object {
+        val mobileDialog = androidx.compose.runtime.mutableStateOf(false)
+    }
+}
+
+@Composable
+private fun SpacerH() = androidx.compose.foundation.layout.Spacer(Modifier.height(14.dp))
+@Composable
+private fun SpacerW() = androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+
+@Composable
+private fun AppRoot() {
+    val stack by Router.stack.collectAsState()
+    val fs by Tabs.fullscreen.collectAsState()
+    Box(Modifier.fillMaxSize().background(com.qingfeng.browser.ui.theme.colors().bg)) {
+        BrowserScreen()
+        // 二级页面覆盖层
+        SubPageHost(stack)
+        ToastHost()
+        if (fs != -1) FullscreenVideo(fs)
+        if (MainActivity.mobileDialog.value) {
+            var never by remember { mutableStateOf(false) }
+            com.qingfeng.browser.ui.QDialog(
+                onDismiss = { MainActivity.mobileDialog.value = false },
+                title = L("正在使用移动数据"),
+                buttons = {
+                    QButton(L("知道了"), {
+                        if (never) SettingsStore.update { it.copy(mobileDataWarn = false) }
+                        MainActivity.mobileDialog.value = false
+                    }, Modifier.fillMaxWidth(), style = BtnStyle.Primary)
+                },
+            ) {
+                QText(L("当前网络为移动数据，浏览网页、加载图片和下载文件会消耗流量。"), fontSize = 14.sp)
+                SpacerH()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    com.qingfeng.browser.ui.QCheck(never, { never = it })
+                    SpacerW()
+                    QText(L("不再提示"), fontSize = 14.sp)
+                }
+            }
+        }
+    }
+}
+
+/** 二级页面：右侧滑入覆盖 */
+@Composable
+private fun SubPageHost(stack: List<Router.Page>) {
+    val top = stack.lastOrNull() ?: return
+    @Suppress("UNCHECKED_CAST")
+    val page = Router.registry[top.name] ?: return
+    AnimatedVisibility(visible = true, enter = slideInHorizontally(tween(220)) { it } + fadeIn(), exit = fadeOut()) {
+        Box(Modifier.fillMaxSize().background(com.qingfeng.browser.ui.theme.colors().bg)) {
+            page(top.args)
+        }
+    }
+    BackHandler { Router.pop() }
+}
+
+@Composable
+private fun FullscreenVideo(tabId: Int) {
+    val tab = Tabs.byId(tabId) ?: return
+    val view = tab.page.fullscreenView ?: return
+    var controls by remember { mutableStateOf(true) }
+    LaunchedEffect(controls) { if (controls) { kotlinx.coroutines.delay(3000); controls = false } }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                FrameLayout(ctx).apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                }
+            },
+            update = { fl ->
+                (view.parent as? ViewGroup)?.let { if (it !== fl) { it.removeView(view); fl.addView(view, FrameLayout.LayoutParams(-1, -1)) } }
+            },
+        )
+        androidx.compose.animation.AnimatedVisibility(visible = controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopStart)) {
+            Row(
+                Modifier.fillMaxWidth().background(Color(0x66000000)).statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                QIconButton("back", { MainActivityRef.get()?.exitFullscreen(tabId) }, tint = Color.White)
+                QText(tab.page.title, color = Color.White, fontSize = 15.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                QIconButton("pip", {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            val w = view.width.takeIf { it > 0 } ?: 16
+                            val h = view.height.takeIf { it > 0 } ?: 9
+                            MainActivityRef.get()?.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(w, h)).build())
+                        }
+                    } catch (_: Exception) { }
+                }, tint = Color.White)
+            }
+        }
+        Box(Modifier.fillMaxSize().tap { controls = !controls })
+    }
+}
+

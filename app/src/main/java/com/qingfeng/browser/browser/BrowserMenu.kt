@@ -1,0 +1,250 @@
+package com.qingfeng.browser.browser
+
+import android.content.Context
+import android.net.Uri
+import android.print.PrintAttributes
+import android.print.PrintManager
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.qingfeng.browser.core.App
+import com.qingfeng.browser.core.AppScope
+import com.qingfeng.browser.core.L
+import com.qingfeng.browser.core.Router
+import com.qingfeng.browser.core.SettingsStore
+import com.qingfeng.browser.core.copyToClipboard
+import com.qingfeng.browser.core.shareText
+import com.qingfeng.browser.features.bookmarks.Bookmarks
+import com.qingfeng.browser.features.downloads.Downloads
+import com.qingfeng.browser.ui.Icon
+import com.qingfeng.browser.ui.InputDialog
+import com.qingfeng.browser.ui.ListMenu
+import com.qingfeng.browser.ui.MenuEntry
+import com.qingfeng.browser.ui.QText
+import com.qingfeng.browser.ui.QIconButton
+import androidx.compose.runtime.key
+import com.qingfeng.browser.core.Toasts
+import com.qingfeng.browser.ui.QSlider
+import com.qingfeng.browser.ui.SheetHeader
+import com.qingfeng.browser.ui.ToolSheet
+import com.qingfeng.browser.ui.theme.colors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** “更多”面板与网页操作 */
+@Composable
+fun BrowserMenuSheet(tab: Tab) {
+    val settings by App.settings.collectAsState()
+    val c = colors()
+    var bookmarkDialog by remember { mutableStateOf(false) }
+    var textSize by remember { mutableStateOf(false) }
+    var zoom by remember { mutableFloatStateOf(settings.textZoom / 100f) }
+    var siteInfo by remember { mutableStateOf(false) }
+    val page = tab.page
+    val hasPage = !tab.showHome && page.url.isNotBlank()
+
+    ToolSheet(
+        onDismiss = { BrowserUi.menu.value = false },
+        header = {
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon("shield", tint = c.primary, size = 18.dp)
+                Spacer(Modifier.width(8.dp))
+                QText(
+                    if (settings.blockAds) L("已拦截 %d 个广告").replace("%d", tab.adCount.toString()) else L("广告拦截已关闭"),
+                    fontSize = 13.sp, color = c.sub, modifier = Modifier.weight(1f),
+                )
+                QIconButton("settings", { BrowserUi.menu.value = false; Router.push("settings") }, size = 36.dp, iconSize = 20.dp)
+            }
+        },
+        items = listOf(
+            MenuEntry("plus", L("新建标签"), { Tabs.newTab(incognito = Tabs.incognitoMode.value) }),
+            MenuEntry("incognito", L("无痕模式"), { Tabs.newIncognito() }),
+            MenuEntry(if (tab.split != null) "close" else "split", if (tab.split != null) L("关闭分屏") else L("分屏"), {
+                if (tab.split != null) Tabs.closeSplit(tab) else Tabs.openSplit(tab)
+            }),
+            MenuEntry("refresh", if (page.loading) L("停止加载") else L("刷新"), { if (page.loading) Tabs.nav(tab, "stop") else Tabs.nav(tab, "reload") }, show = hasPage),
+            MenuEntry("share", L("分享网页"), { shareText(App.ctx, page.url) }, show = hasPage),
+            MenuEntry("copy", L("复制链接"), { copyToClipboard(App.ctx, page.url) }, show = hasPage),
+            MenuEntry("open_in_new", L("新标签打开"), { Tabs.newTab(page.url) }, show = hasPage),
+            MenuEntry(if (Bookmarks.isBookmarked(page.url)) "star_filled" else "star", L("收藏书签"), { bookmarkDialog = true }, show = hasPage),
+            MenuEntry("bookmark", L("书签"), { Router.push("bookmarks") }),
+            MenuEntry("history", L("历史记录"), { Router.push("history") }),
+            MenuEntry("download", L("下载管理"), { Router.push("downloads") }),
+            MenuEntry("find", L("页内查找"), { BrowserUi.finding.value = true }, show = hasPage),
+            MenuEntry("text_size", L("文字大小"), { textSize = true }),
+            MenuEntry("desktop", if (settings.desktopMode) L("切换为手机模式") else L("切换为电脑模式"), {
+                SettingsStore.update { it.copy(desktopMode = !it.desktopMode) }
+                Engine.applyRuntimeSettings()
+            }),
+            MenuEntry("adblock", if (settings.blockAds) L("广告拦截：开") else L("广告拦截：关"), {
+                SettingsStore.update { it.copy(blockAds = !it.blockAds) }
+            }),
+            MenuEntry("image", if (settings.loadImages) L("加载图片：开") else L("省流量模式：开"), {
+                SettingsStore.update { it.copy(loadImages = !it.loadImages) }
+            }),
+            MenuEntry("code", if (settings.javaScript) L("JavaScript：开") else L("JavaScript：关"), {
+                SettingsStore.update { it.copy(javaScript = !it.javaScript) }
+            }),
+            MenuEntry("zoom_in", if (settings.forceZoom) L("强制缩放：开") else L("强制缩放：关"), {
+                SettingsStore.update { it.copy(forceZoom = !it.forceZoom) }
+            }),
+            MenuEntry("file", L("保存为 MHTML"), { saveMhtml(tab) }, show = hasPage),
+            MenuEntry("print", L("导出 PDF"), { exportPdf(tab) }, show = hasPage),
+            MenuEntry("html", L("查看源码"), {
+                Router.push("source", mapOf("url" to Uri.encode(page.url).toString(), "tabId" to tab.id.toString()))
+            }, show = hasPage),
+            MenuEntry("volume", L("朗读屏幕"), {
+                BrowserUi.menu.value = false
+                tab.readerActive = true
+                com.qingfeng.browser.features.reader.Reader.start(tab.id)
+            }, show = hasPage),
+            MenuEntry("info", L("网页信息与权限"), { siteInfo = true }, show = hasPage),
+            MenuEntry("settings", L("设置"), { Router.push("settings") }),
+        ),
+    )
+
+    if (bookmarkDialog) {
+        val existing = Bookmarks.titleOf(page.url)
+        if (existing != null) {
+            ListMenu(
+                listOf(
+                    MenuEntry("edit", L("编辑书签"), {
+                        Router.push("bookmarks", mapOf("url" to Uri.encode(page.url).toString(), "title" to Uri.encode(existing).toString()))
+                    }),
+                    MenuEntry("trash", L("移除书签"), { Bookmarks.remove(page.url) }, danger = true),
+                ),
+                onDismiss = { bookmarkDialog = false },
+                title = existing,
+            )
+        } else {
+            InputDialog(
+                title = L("收藏书签"), initial = page.title.ifBlank { page.url }, hint = page.url,
+                onConfirm = { title -> Bookmarks.add(page.url, title); bookmarkDialog = false },
+                onDismiss = { bookmarkDialog = false },
+            )
+        }
+    }
+    if (textSize) {
+        com.qingfeng.browser.ui.QDialog(
+            onDismiss = { textSize = false },
+            title = L("网页文字大小") + " " + (zoom * 100).toInt() + "%",
+            buttons = {
+                com.qingfeng.browser.ui.QButton(L("恢复默认"), { zoom = 1f; SettingsStore.update { it.copy(textZoom = 100) } })
+                com.qingfeng.browser.ui.QButton(L("完成"), { textSize = false }, style = com.qingfeng.browser.ui.BtnStyle.Primary)
+            },
+        ) {
+            QSlider(zoom, { z -> zoom = z; SettingsStore.update { it.copy(textZoom = (z * 100).toInt()) } }, valueRange = 0.5f..3f)
+            Spacer(Modifier.height(8.dp))
+            QText(L("青枫浏览器 网页文字大小预览 1234567890"), fontSize = (15 * zoom).sp)
+        }
+    }
+    if (siteInfo) SiteInfoDialog(tab) { siteInfo = false }
+}
+
+private fun saveMhtml(tab: Tab) {
+    val page = tab.page
+    if (!(page.webView!! != null)) return
+    val dir = File(com.qingfeng.browser.core.Files.tmp(App.ctx), "mhtml").apply { mkdirs() }
+    val base = (page.title.ifBlank { page.host() }).replace(Regex("[\\\\/:*?\"<>|]"), "_").take(60).ifBlank { "page" }
+    val target = File(dir, "$base.mhtml")
+    try {
+        // saveWebArchive 直接写入给定路径的 .mhtml 文件
+        val method = android.webkit.WebView::class.java.getMethod("saveWebArchive", String::class.java)
+        method.invoke(page.webView!!, target.absolutePath)
+        AppScope.launch(Dispatchers.IO) {
+            var waited = 0
+            while (!target.exists() && waited < 8000) { Thread.sleep(200); waited += 200 }
+            Thread.sleep(400)
+            if (target.exists() && target.length() > 0) {
+                Downloads.saveLocalFile(target, target.name, "multipart/related")
+                withContext(Dispatchers.Main) { Toasts.show(L("已保存为 MHTML 文件")) }
+            } else {
+                withContext(Dispatchers.Main) { Toasts.show(L("保存失败")) }
+            }
+        }
+    } catch (e: Exception) {
+        Toasts.show(L("保存失败") + ": " + e.message)
+    }
+}
+
+private fun exportPdf(tab: Tab) {
+    try {
+        val pm = App.ctx.getSystemService(Context.PRINT_SERVICE) as PrintManager
+        val jobName = (tab.page.title.ifBlank { tab.page.host() }).take(60)
+        pm.print(jobName, tab.page.webView!!.createPrintDocumentAdapter(jobName), PrintAttributes.Builder().build())
+    } catch (e: Exception) {
+        Toasts.show(L("无法导出 PDF") + ": " + e.message)
+    }
+}
+
+@Composable
+private fun SiteInfoDialog(tab: Tab, onDismiss: () -> Unit) {
+    val page = tab.page
+    val host = page.host()
+    val c = colors()
+    val settings by App.settings.collectAsState()
+    var permsVersion by remember { mutableStateOf(0L) }
+    com.qingfeng.browser.ui.QDialog(onDismiss = onDismiss, title = L("网页信息")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SiteIcon(page.url, 36.dp)
+            Spacer(Modifier.width(10.dp))
+            Column {
+                QText(host, fontSize = 15.sp)
+                QText(
+                    when (page.security) {
+                        Security.HTTPS -> L("HTTPS 加密连接")
+                        Security.HTTP -> L("HTTP 不安全连接")
+                        Security.INSECURE -> L("证书错误")
+                        Security.NONE -> L("本地页面")
+                    },
+                    fontSize = 12.sp,
+                    color = when (page.security) { Security.HTTPS -> c.success; Security.HTTP -> c.warn; Security.INSECURE -> c.danger; else -> c.sub },
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        QText(page.url, fontSize = 12.sp, color = c.sub)
+        Spacer(Modifier.height(12.dp))
+        key(permsVersion) {
+            for ((kind, label) in listOf(
+                com.qingfeng.browser.features.permissions.SitePermissions.KIND_LOCATION to L("位置信息"),
+                com.qingfeng.browser.features.permissions.SitePermissions.KIND_CAMERA to L("摄像头"),
+                com.qingfeng.browser.features.permissions.SitePermissions.KIND_MIC to L("麦克风"),
+                com.qingfeng.browser.features.permissions.SitePermissions.KIND_NOTIFICATIONS to L("通知"),
+            )) {
+                val cur = com.qingfeng.browser.features.permissions.SitePermissions.get(host, kind)
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    QText(label, Modifier.weight(1f), fontSize = 14.sp)
+                    com.qingfeng.browser.ui.Segmented(
+                        listOf(L("询问"), L("允许"), L("拒绝")),
+                        when (cur) { "allow" -> 1; "deny" -> 2; else -> 0 },
+                        { i ->
+                            com.qingfeng.browser.features.permissions.SitePermissions.set(host, kind, when (i) { 1 -> "allow"; 2 -> "deny"; else -> "ask" })
+                            permsVersion++
+                        },
+                        Modifier.width(200.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        com.qingfeng.browser.ui.QButton(L("更多网站权限设置"), { onDismiss(); Router.push("site_permissions") }, Modifier.fillMaxWidth(), style = com.qingfeng.browser.ui.BtnStyle.Outline)
+    }
+}

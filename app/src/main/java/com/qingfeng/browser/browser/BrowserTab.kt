@@ -1,0 +1,793 @@
+package com.qingfeng.browser.browser
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Message
+import android.view.View
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.SslErrorHandler
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.qingfeng.browser.core.App
+import com.qingfeng.browser.core.AppScope
+import com.qingfeng.browser.core.Files
+import com.qingfeng.browser.core.Http
+import com.qingfeng.browser.core.L
+import com.qingfeng.browser.core.PageScripts
+import com.qingfeng.browser.core.SettingsStore
+import com.qingfeng.browser.core.WebMessages
+import com.qingfeng.browser.core.evalJs
+import com.qingfeng.browser.core.hostOf
+import com.qingfeng.browser.core.jsString
+import com.qingfeng.browser.core.sha1
+import com.qingfeng.browser.features.downloads.Downloads
+import com.qingfeng.browser.features.history.History
+import com.qingfeng.browser.features.permissions.SitePermissions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.util.concurrent.ConcurrentHashMap
+
+/** 网页安全状态 */
+enum class Security { NONE, HTTP, HTTPS, INSECURE }
+
+data class NetEntry(val time: Long, val method: String, val url: String, val type: String)
+
+/** 一个网页面板（标签页可有左右两个） */
+class PageState(val tabId: Int, val incognito: Boolean) {
+    var webView: WebView? = null
+    var url by mutableStateOf("")
+    var title by mutableStateOf("")
+    var originalUrl by mutableStateOf("")
+    var progress by mutableFloatStateOf(0f)
+    var loading by mutableStateOf(false)
+    var canBack by mutableStateOf(false)
+    var canForward by mutableStateOf(false)
+    var security by mutableStateOf(Security.NONE)
+    var favicon: Bitmap? by mutableStateOf(null)
+    /** 正在显示错误页 / 拦截页 */
+    var errorPage by mutableStateOf<String?>(null)
+    var fullscreenView: View? by mutableStateOf(null)
+    var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    var findCount by mutableIntStateOf(0)
+    var findActive by mutableStateOf(false)
+    var findIndex by mutableIntStateOf(0)
+    /** 待恢复的 WebView 状态文件名 */
+    var pendingRestore: String? = null
+    var reloadKey: String = ""
+    val requests = ArrayDeque<NetEntry>()
+    val console = ArrayDeque<String>()
+
+    fun host(): String = hostOf(url)
+}
+
+class Tab(val id: Int, val incognito: Boolean) {
+    val main = PageState(id, incognito)
+    var split: PageState? by mutableStateOf(null)
+    var splitActive by mutableStateOf(false)
+    /** 显示首页（空白页 / 快捷网站）而不是网页 */
+    var showHome by mutableStateOf(true)
+    var adCount by mutableIntStateOf(0)
+    var readerActive by mutableStateOf(false)
+
+    val page: PageState get() = if (splitActive && split != null) split!! else main
+    val otherPage: PageState? get() = split?.let { if (splitActive) main else it }
+
+    fun allPages(): List<PageState> = listOfNotNull(main, split)
+}
+
+/** 网页可调用的原生桥 */
+class WebBridgeHost(private val tabId: Int) {
+    @android.webkit.JavascriptInterface
+    fun post(message: String) {
+        val tab = Tabs.byId(tabId) ?: return
+        val p = tab.page
+        try {
+            val o = JSONObject(message)
+            val type = o.optString("type")
+            val data = o.optJSONObject("data")?.toString() ?: "{}"
+            if (!handleNative(tab, type, data)) {
+                WebMessages.flow.tryEmit(com.qingfeng.browser.core.WebMsg(tabId, type, data, p.url, tab.incognito))
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun handleNative(tab: Tab, type: String, data: String): Boolean {
+        val o = try { JSONObject(data) } catch (_: Exception) { return false }
+        when (type) {
+            "notifPerm" -> {
+                val host = tab.page.host()
+                val perm = SitePermissions.get(host, SitePermissions.KIND_NOTIFICATIONS)
+                when (perm) {
+                    "allow" -> tab.page.webView!!.evalJs("window.__qfNotifPerm='granted';window.__qfNotifResult&&window.__qfNotifResult('granted');")
+                    "deny" -> tab.page.webView!!.evalJs("window.__qfNotifPerm='denied';window.__qfNotifResult&&window.__qfNotifResult('denied');")
+                    else -> {
+                        if (UiEvents.permission.value == null) {
+                            UiEvents.permission.value = UiEvents.PermReq(
+                                tab.id, "notifications", host, tab.page.url, null, null,
+                            ) { result ->
+                                val r = if (result == "allow") "granted" else "denied"
+                                tab.page.webView!!.evalJs("window.__qfNotifPerm='$r';window.__qfNotifResult&&window.__qfNotifResult('$r');")
+                            }
+                        } else {
+                            tab.page.webView!!.evalJs("window.__qfNotifPerm='default';window.__qfNotifResult&&window.__qfNotifResult('default');")
+                        }
+                    }
+                }
+                return true
+            }
+            "notify" -> {
+                val host = tab.page.host()
+                if (SitePermissions.get(host, SitePermissions.KIND_NOTIFICATIONS) == "allow") {
+                    WebNotifier.show(tab, o.optString("title", host), o.optString("body"), o.optString("icon"), o.optString("url").ifBlank { tab.page.url })
+                }
+                return true
+            }
+            "telClick", "mailClick" -> {
+                val target = o.optString("href")
+                if (target.startsWith("tel:") || target.startsWith("mailto:")) {
+                    try {
+                        App.ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) { }
+                }
+                return true
+            }
+        }
+        return false
+    }
+}
+
+/** 错误页里按钮使用的桥 */
+class ErrorBridge(private val tabId: Int) {
+    @android.webkit.JavascriptInterface
+    fun back() { Tabs.postAction(tabId) { if (it.canBack) it.webView!!.goBack() else Tabs.closeTab(tabId) } }
+    @android.webkit.JavascriptInterface
+    fun reload() { Tabs.postAction(tabId) { it.webView!!.reload() } }
+    @android.webkit.JavascriptInterface
+    fun home() { Tabs.byId(tabId)?.let { it.showHome = true } }
+    @android.webkit.JavascriptInterface
+    fun proceed() { Tabs.pendingProceed.remove(tabId)?.invoke() }
+}
+
+/** 无痕模式访问过的站点，用于关闭无痕时清理 Cookie */
+object IncognitoCleaner {
+    val hosts = ConcurrentHashMap.newKeySet<String>()
+
+    fun cleanup() {
+        val cm = CookieManager.getInstance()
+        for (host in hosts) {
+            val labels = host.split('.')
+            val parents = (0..labels.size - 2).map { i -> labels.drop(i).joinToString(".") }
+            for (h in parents) for (scheme in listOf("https", "http")) {
+                val base = "$scheme://$h"
+                val cookies = cm.getCookie(base) ?: continue
+                cookies.split(";").map { it.trim().substringBefore('=') }.filter { it.isNotBlank() }.forEach { name ->
+                    cm.setCookie(base, "$name=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+                    if (h != host) cm.setCookie(base, "$name=; Domain=$h; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+                    cm.setCookie(base, "$name=; Domain=.${h.substringAfter("www.")}; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+                }
+            }
+        }
+        hosts.clear()
+        try { Tabs.all().firstOrNull()?.main?.webView?.clearCache(true) } catch (_: Exception) { }
+    }
+}
+
+/** 证书错误放行记录（仅本次运行） */
+object SslBypass { val hosts = ConcurrentHashMap.newKeySet<String>() }
+
+object Engine {
+    val assetLoader: androidx.webkit.WebViewAssetLoader by lazy {
+        androidx.webkit.WebViewAssetLoader.Builder()
+            .setDomain("appassets.androidplatform.net")
+            .addPathHandler("/qf/", object : androidx.webkit.WebViewAssetLoader.PathHandler {
+                override fun handle(path: String): WebResourceResponse? {
+                    return try {
+                        val safe = path.substringAfterLast('/')
+                        val f = File(Files.fonts(App.ctx), safe)
+                        if (f.exists()) WebResourceResponse(
+                            if (safe.endsWith(".otf", true)) "font/otf" else "font/ttf", null,
+                            200, "OK",
+                            mapOf("Access-Control-Allow-Origin" to "*"),
+                            FileInputStream(f),
+                        ) else null
+                    } catch (_: Exception) { null }
+                }
+            })
+            .build()
+    }
+
+    fun newWebView(tab: Tab, page: PageState): WebView {
+        val ctx: Context = Tabs.activity.get() ?: App.ctx
+        val wv = WebView(ctx)
+        page.webView = wv
+        configure(wv, tab, page)
+        wv.webViewClient = PageClient(tab, page)
+        wv.webChromeClient = PageChrome(tab, page)
+        wv.addJavascriptInterface(WebBridgeHost(tab.id), WebMessages.BRIDGE_NAME)
+        wv.addJavascriptInterface(ErrorBridge(tab.id), "QFError")
+        wv.setDownloadListener { url, ua, disposition, mime, length ->
+            val referer = page.url
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            val targets = ctx.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            if (mime == "application/xhtml+xml" || mime == "text/html") {
+                page.webView!!.loadUrl(url)
+            } else {
+                if (App.settings.value.openExternalConfirm) {
+                    Tabs.pendingDownload.value = PendingDownload(url, ua, disposition, mime, referer)
+                } else {
+                    Downloads.submit(url, ua, disposition, mime, referer)
+                }
+            }
+        }
+        wv.setOnLongClickListener { handleLongClick(tab, page, wv) }
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            wv.setOnScrollChangeListener { _, _, y, _, oy ->
+                if (page !== tab.page) return@setOnScrollChangeListener
+                val on = App.settings.value.autoHideToolbar
+                if (!on) { if (BrowserUi.toolbarHidden.value) BrowserUi.toolbarHidden.value = false }
+                else if (oy < 0 && y > 400) BrowserUi.toolbarHidden.value = true
+                else if (oy > 0 || y <= 100) BrowserUi.toolbarHidden.value = false
+            }
+        }
+        wv.setFindListener { idx, n, active ->
+            page.findCount = n
+            page.findIndex = idx
+            page.findActive = active
+        }
+        return wv
+    }
+
+    fun configure(wv: WebView, tab: Tab, page: PageState) {
+        val s = App.settings.value
+        val st = wv.settings
+        st.javaScriptEnabled = s.javaScript
+        st.domStorageEnabled = true
+        st.databaseEnabled = true
+        st.cacheMode = if (tab.incognito) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+        st.setSupportZoom(true)
+        st.builtInZoomControls = true
+        st.displayZoomControls = false
+        st.useWideViewPort = true
+        st.loadWithOverviewMode = true
+        st.textZoom = s.textZoom
+        st.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        st.setGeolocationEnabled(true)
+        st.allowFileAccess = true
+        st.allowContentAccess = true
+        st.allowFileAccessFromFileURLs = false
+        st.allowUniversalAccessFromFileURLs = false
+        st.javaScriptCanOpenWindowsAutomatically = false
+        st.setSupportMultipleWindows(true)
+        st.mediaPlaybackRequiresUserGesture = true
+        st.loadsImagesAutomatically = s.loadImages
+        st.blockNetworkImage = !s.loadImages
+        st.userAgentString = when {
+            s.userAgentMode == "desktop" || s.desktopMode -> Http.DESKTOP_UA
+            s.userAgentMode == "custom" && s.customUA.isNotBlank() -> s.customUA
+            else -> Http.mobileUa()
+        }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, s.thirdPartyCookies)
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            wv.isVerticalScrollBarEnabled = false
+        }
+        wv.setBackgroundColor(0)
+    }
+
+    /** 应用会实时变化的设置 */
+    fun applyRuntimeSettings() {
+        val s = App.settings.value
+        val runtimeKey = "${s.webFont}|${s.forceZoom}|${s.webDarkMode}"
+        for (t in Tabs.all()) for (p in t.allPages()) {
+            if (p.reloadKey.isEmpty()) p.reloadKey = runtimeKey
+            if (!(p.webView!! != null)) continue
+            p.webView!!.settings.textZoom = s.textZoom
+            p.webView!!.settings.loadsImagesAutomatically = s.loadImages
+            p.webView!!.settings.blockNetworkImage = !s.loadImages
+            p.webView!!.settings.javaScriptEnabled = s.javaScript
+            val ua = when {
+                s.userAgentMode == "desktop" || s.desktopMode -> Http.DESKTOP_UA
+                s.userAgentMode == "custom" && s.customUA.isNotBlank() -> s.customUA
+                else -> Http.mobileUa()
+            }
+            if (p.webView!!.settings.userAgentString != ua) {
+                p.webView!!.settings.userAgentString = ua
+                p.webView!!.reload()
+            }
+            CookieManager.getInstance().setAcceptThirdPartyCookies(p.webView!!, s.thirdPartyCookies)
+            if (p.reloadKey != runtimeKey) { p.reloadKey = runtimeKey; p.webView!!.reload() }
+        }
+    }
+
+    fun startScripts(page: PageState): String {
+        val sb = StringBuilder(WebMessages.BRIDGE_JS)
+        sb.append(NOTIFICATION_JS)
+        if (App.settings.value.forceZoom) sb.append(FORCE_ZOOM_JS)
+        val font = App.settings.value.webFont
+        if (font.isNotBlank()) sb.append(fontCss(font))
+        if (App.settings.value.webDarkMode) sb.append(DARK_JS)
+        for (f in PageScripts.start) {
+            try { f(page.url)?.let { sb.append(it).append('\n') } } catch (_: Exception) { }
+        }
+        return sb.toString()
+    }
+
+    fun endScripts(page: PageState): String {
+        val sb = StringBuilder()
+        if (App.settings.value.telMailLinkify) sb.append(LINKIFY_JS)
+        sb.append(NOTIFICATION_JS)
+        for (f in PageScripts.end) {
+            try { f(page.url)?.let { sb.append(it).append('\n') } } catch (_: Exception) { }
+        }
+        return sb.toString()
+    }
+
+    private fun fontCss(path: String): String {
+        val name = File(path).name
+        val fmt = if (name.endsWith(".otf", true)) "opentype" else "truetype"
+        val css = "@font-face{font-family:'QFWebFont';src:url('https://appassets.androidplatform.net/qf/font/$name') format('$fmt');}" +
+            "body,body *:not(i):not(svg):not([class*=icon]):not([class*=ico]):not([class*=fa]):not([class*=glyph]){font-family:'QFWebFont',sans-serif !important;}"
+        return "try{(function(){var a=function(){var s=document.createElement('style');s.textContent=" + jsString(css) +
+            ";(document.head||document.documentElement).appendChild(s)};if(document.head)a();else new MutationObserver(function(o,r){r.disconnect();a()}).observe(document.documentElement,{childList:true})})()}catch(e){}"
+    }
+
+    const val FORCE_ZOOM_JS = "try{(function(){var f=function(m){try{if(m.name=='viewport'){m.setAttribute('content','width=device-width, initial-scale=1, minimum-scale=0.1, maximum-scale=10, user-scalable=yes')}}catch(e){}};" +
+        "var o=new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNodes.forEach(function(n){if(n.tagName=='META')f(n)})})});" +
+        "o.observe(document.documentElement,{childList:true,subtree:true});document.addEventListener('DOMContentLoaded',function(){o.disconnect();document.querySelectorAll('meta[name=viewport]').forEach(f)})})()}catch(e){}"
+
+    const val DARK_JS = "try{(function(){var a=function(){var s=document.createElement('style');s.textContent='html{filter:invert(1) hue-rotate(180deg)!important;background:#111!important}img,video,picture,canvas,svg,iframe{filter:invert(1) hue-rotate(180deg)!important}';(document.head||document.documentElement).appendChild(s)};if(document.head)a();else new MutationObserver(function(o,r){r.disconnect();a()}).observe(document.documentElement,{childList:true})})()}catch(e){}"
+
+    /** 网页通知接管：仅在安全上下文生效 */
+    const val NOTIFICATION_JS = "try{if(window.isSecureContext&&!window.__qfNotif){window.__qfNotif=1;window.__qfNotifPerm='default';" +
+        "var P=function(cb){var p=new Promise(function(res){window.__qfNotifResult=res;window.QF.postMessage(JSON.stringify({type:'notifPerm',data:{}}))});if(cb)p.then(cb);return p};" +
+        "var N=function(t,o){if(!(this instanceof N))return new N(t,o);o=o||{};window.QF.postMessage(JSON.stringify({type:'notify',data:{title:String(t),body:String(o.body||''),icon:String(o.icon||''),tag:String(o.tag||''),url:location.href}}))};" +
+        "Object.defineProperty(N,'permission',{get:function(){return window.__qfNotifPerm}});N.requestPermission=P;N.maxActions=0;N.__qf=1;window.Notification=N}}catch(e){}"
+
+    /** 自动识别电话与邮箱 */
+    val LINKIFY_JS: String by lazy {
+        val tel = "(?:\\\\+?86[- ]?)?(?:1[3-9]\\\\d{9}|400[- ]?\\\\d{3}[- ]?\\\\d{4}|0\\\\d{2,3}[- ]?\\\\d{7,8})"
+        val mail = "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\\\.[A-Za-z]{2,}"
+        """try{(function(){var re=new RegExp('($tel)|($mail)','g');var done=0;
+function walk(){var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,{acceptNode:function(n){if(!n.nodeValue||n.nodeValue.length<5)return NodeFilter.FILTER_REJECT;var p=n.parentElement;if(!p)return NodeFilter.FILTER_REJECT;if(p.closest('a,script,style,textarea,button,input,select,option,noscript,[contenteditable]'))return NodeFilter.FILTER_REJECT;return re.test(n.nodeValue)?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_REJECT}});var n;while((n=w.nextNode())&&done<60){var v=n.nodeValue,f=document.createDocumentFragment(),m,last=0;re.lastIndex=0;while((m=re.exec(v))){if(m.index>last)f.appendChild(document.createTextNode(v.slice(last,m.index)));var a=document.createElement('a');var isMail=!m[1];a.href=isMail?'mailto:'+m[0]:'tel:'+m[0].replace(/[^+\d]/g,'');a.textContent=m[0];a.style.color='inherit';a.setAttribute('data-qf-link','1');f.appendChild(a);last=m.index+m[0].length;if(m[0].length===0)re.lastIndex++}if(last<v.length)f.appendChild(document.createTextNode(v.slice(last)));n.parentNode.replaceChild(f,n);done++}}
+if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',walk)}else{walk()}
+document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[data-qf-link]'):null;if(a){e.preventDefault();window.QF.postMessage(JSON.stringify({type:a.href.indexOf('mailto:')===0?'mailClick':'telClick',data:{href:a.href}}))}},false)})()}catch(e){}"""
+    }
+
+    fun errorPageHtml(kind: String, url: String, detail: String): String {
+        val (title, msg) = when (kind) {
+            "offline" -> L("网络未连接") to L("请检查网络连接后重试")
+            "timeout" -> L("网页加载超时") to L("服务器响应时间过长，请稍后重试")
+            "notfound" -> L("页面不存在") to L("服务器找不到请求的页面")
+            "http" -> L("无法打开网页") to detail
+            "ssl" -> L("您的连接不是私密连接") to L("该网站的证书无效，攻击者可能会尝试窃取您的信息。证书错误：") + detail
+            "malware" -> L("已拦截危险网站") to L("该网址已被识别为钓鱼/恶意网站，为保护您的设备与隐私，已停止访问。")
+            else -> L("无法打开网页") to detail.ifBlank { L("网页加载失败，请检查网址或网络后重试") }
+        }
+        val showProceed = kind == "ssl"
+        val proceedBtn = if (showProceed) """<a class="btn warn" href="javascript:void(0)" onclick="QFError.proceed()">${L("仍要继续访问（不安全）")}</a>""" else ""
+        val safeUrl = url.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return """<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>$title</title><style>body{margin:0;font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;background:#F4F6F8;color:#1C1F23;display:flex;min-height:100vh;align-items:center;justify-content:center}
+.card{background:#fff;border-radius:20px;padding:36px 28px;width:min(86vw,420px);text-align:center;box-shadow:0 6px 24px rgba(20,40,80,.08)}
+.ic{width:72px;height:72px;border-radius:50%;background:#FFF1F0;color:#E5484D;font-size:40px;line-height:72px;margin:0 auto 18px}
+h1{font-size:20px;margin:0 0 10px}p{color:#858B96;font-size:14px;line-height:1.7;margin:0 0 8px;word-break:break-all}
+.u{font-size:12px;color:#A5ABB5;margin-bottom:22px}.btn{display:block;margin:12px auto 0;width:200px;height:44px;line-height:44px;border-radius:22px;background:#2F6BFF;color:#fff;text-decoration:none;font-size:15px}
+.btn.o{background:#fff;color:#2F6BFF;border:1px solid #2F6BFF}.btn.warn{background:#fff;color:#E5484D;border:1px solid #E5484D}</style></head>
+<body><div class="card"><div class="ic">${if (kind == "ssl") "⚠" else if (kind == "malware") "⛔" else "!"}</div><h1>$title</h1><p>$msg</p><p class="u">$safeUrl</p>
+<a class="btn" href="javascript:void(0)" onclick="QFError.reload()">${L("重新加载")}</a><a class="btn o" href="javascript:void(0)" onclick="QFError.home()">${L("返回首页")}</a>$proceedBtn</div></body></html>"""
+    }
+}
+
+class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
+
+    private fun isMain(request: WebResourceRequest) = request.isForMainFrame
+
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val url = request.url.toString()
+        if (!request.isForMainFrame) return false
+        return handleNavigation(view, url, request.hasGesture())
+    }
+
+    override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = handleNavigation(view, url, true)
+
+    private fun handleNavigation(view: WebView, url: String, hasGesture: Boolean): Boolean {
+        val scheme = Uri.parse(url).scheme ?: ""
+        if (scheme == "http" || scheme == "https" || scheme == "file" || scheme == "about" || scheme == "data" || scheme == "blob" || scheme == "javascript") {
+            if ((scheme == "http" || scheme == "https") && App.settings.value.blockMalware && !tab.incognito) {
+                if (com.qingfeng.browser.features.ads.MalwareGuard.isMalware(url)) {
+                    showWarning("malware", url)
+                    return true
+                }
+            }
+            return false
+        }
+        if (scheme == "tel" || scheme == "mailto" || scheme == "sms" || scheme == "geo") {
+            try { view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { }
+            return true
+        }
+        // intent:// 及其他应用链接
+        if (scheme == "intent") {
+            try {
+                val i = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                val fallback = i.getStringExtra("browser_fallback_url")
+                if (android.os.Build.VERSION.SDK_INT >= 15) i.removeExtra("android.support.customtabs.extra.SESSION")
+                if (App.settings.value.openExternalConfirm) {
+                    UiEvents.external.value = resolveExternal(i, url)
+                } else {
+                    view.context.startActivity(i)
+                }
+            } catch (_: Exception) {
+            }
+            return true
+        }
+        val i = runCatching { Intent.parseUri(url, Intent.URI_INTENT_SCHEME) }.getOrNull() ?: Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        if (App.settings.value.openExternalConfirm) {
+            UiEvents.external.value = resolveExternal(i, url)
+        } else {
+            try { view.context.startActivity(i) } catch (_: Exception) { }
+        }
+        return true
+    }
+
+    private fun showWarning(kind: String, url: String, detail: String = "") {
+        page.errorPage = kind
+        Tabs.pendingProceed[tab.id] = {
+            if (kind == "ssl") SslBypass.hosts.add(hostOf(url))
+            page.errorPage = null
+            page.webView!!.loadUrl(url)
+        }
+        page.loading = false
+        page.progress = 100f
+        val html = Engine.errorPageHtml(kind, url, detail)
+        page.webView!!.loadDataWithBaseURL(url, html, "text/html", "utf-8", null)
+    }
+
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        val url = request.url.toString()
+        if (url.startsWith("https://appassets.androidplatform.net/qf/")) {
+            return Engine.assetLoader.shouldInterceptRequest(Uri.parse(url))
+        }
+        if (tab.incognito) IncognitoCleaner.hosts.add(request.url.host ?: "")
+        val s = App.settings.value
+        if (s.blockAds && com.qingfeng.browser.features.ads.AdBlocker.loaded()) {
+            val type = when {
+                request.isForMainFrame -> "main_frame"
+                else -> guessType(request.requestHeaders["Accept"] ?: "", url)
+            }
+            if (com.qingfeng.browser.features.ads.AdBlocker.shouldBlock(url, page.url, type)) {
+                tab.adCount++
+                com.qingfeng.browser.features.ads.AdBlocker.recordBlocked(page.host())
+                return emptyResponse()
+            }
+        }
+        if (!s.loadImages && !request.isForMainFrame) {
+            val accept = request.requestHeaders["Accept"] ?: ""
+            if (accept.startsWith("image") || looksLikeImage(url)) return emptyResponse()
+        }
+        if (page.requests.size > 500) page.requests.removeFirst()
+        page.requests.addLast(NetEntry(System.currentTimeMillis(), request.method, url, if (request.isForMainFrame) "main_frame" else "sub"))
+        return null
+    }
+
+    private fun looksLikeImage(url: String): Boolean {
+        val p = url.substringBefore('?').lowercase()
+        return listOf(".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".avif").any { p.endsWith(it) }
+    }
+
+    private fun guessType(accept: String, url: String): String = when {
+        accept.contains("css") -> "stylesheet"
+        accept.contains("javascript") -> "script"
+        accept.startsWith("image") -> "image"
+        accept.contains("font") || url.endsWith(".woff") || url.endsWith(".woff2") -> "font"
+        accept.contains("video") || accept.contains("audio") -> "media"
+        else -> if (url.endsWith(".mp4") || url.endsWith(".m3u8")) "media" else "xmlhttprequest"
+    }
+
+    private fun emptyResponse(): WebResourceResponse =
+        WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+
+    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+        page.url = url
+        page.originalUrl = url
+        page.loading = true
+        page.errorPage = null
+        page.title = ""
+        page.findCount = 0
+        page.findActive = false
+        updateSecurity(url)
+        view.evalJs(Engine.startScripts(page))
+        if (tab.incognito) IncognitoCleaner.hosts.add(hostOf(url))
+    }
+
+    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        page.url = url
+        updateSecurity(url)
+        page.canBack = view.canGoBack()
+        page.canForward = view.canGoForward()
+        if (page.errorPage != null && url != page.originalUrl) page.errorPage = null
+    }
+
+    private fun updateSecurity(url: String) {
+        val scheme = Uri.parse(url).scheme
+        page.security = when {
+            page.errorPage == "ssl" -> Security.INSECURE
+            scheme == "https" -> Security.HTTPS
+            scheme == "http" -> Security.HTTP
+            else -> Security.NONE
+        }
+    }
+
+    override fun onPageFinished(view: WebView, url: String) {
+        page.progress = 100f
+        AppScope.launch {
+            delay(150)
+            if (!page.loading || page.webView!!.progress >= 100) page.loading = false
+        }
+        view.evalJs(Engine.endScripts(page))
+        page.canBack = view.canGoBack()
+        page.canForward = view.canGoForward()
+        if (page.errorPage == null && tab.showHome) tab.showHome = false
+        if (page.errorPage == null && !tab.incognito && (url.startsWith("http") || url.startsWith("file://"))) {
+            val title = page.title.ifBlank { hostOf(url) }
+            History.visit(url, title)
+            if (siteNameChanged(hostOf(url))) persistIcon(url)
+        }
+        Tabs.scheduleSave()
+    }
+
+    private val lastIconHost = arrayOf("")
+    private fun siteNameChanged(h: String): Boolean { if (h == lastIconHost[0]) return false; lastIconHost[0] = h; return true }
+
+    private fun persistIcon(url: String) {
+        val bmp = page.favicon ?: return
+        AppScope.launch(Dispatchers.IO) {
+            try {
+                val f = File(Files.icons(App.ctx), sha1(hostOf(url)) + ".png")
+                if (!f.exists()) f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            } catch (_: Exception) { }
+        }
+    }
+
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        if (!request.isForMainFrame) return
+        val code = error.errorCode
+        val kind = when (code) {
+            -2 -> "offline"
+            -8 -> "timeout"
+            -6, -7 -> "notfound"
+            else -> "error"
+        }
+        showWarning(kind, request.url.toString(), error.description?.toString() ?: "")
+    }
+
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+        if (!request.isForMainFrame) return
+        val code = errorResponse.statusCode
+        if (code >= 400) showWarning(if (code == 404) "notfound" else "http", request.url.toString(), "HTTP $code")
+    }
+
+    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+        val host = error.url.let { hostOf(it) }
+        if (SslBypass.hosts.contains(host)) {
+            handler.proceed()
+            return
+        }
+        handler.cancel()
+        val detail = when (error.primaryError) {
+            SslError.SSL_EXPIRED -> L("证书已过期")
+            SslError.SSL_IDMISMATCH -> L("证书与网站域名不匹配")
+            SslError.SSL_NOTYETVALID -> L("证书尚未生效")
+            SslError.SSL_UNTRUSTED -> L("证书颁发机构不受信任")
+            else -> L("证书无效")
+        }
+        showWarning("ssl", error.url, detail)
+        page.security = Security.INSECURE
+    }
+
+    override fun onFormResubmission(view: WebView, resend: Message, dontResend: Message) {
+        com.qingfeng.browser.core.Toasts.show(L("页面已过期，请重新填写表单"))
+        dontResend.sendToTarget()
+    }
+
+}
+
+class PageChrome(val tab: Tab, val page: PageState) : WebChromeClient() {
+
+    override fun onProgressChanged(view: WebView, newProgress: Int) {
+        page.progress = newProgress / 100f
+        if (newProgress >= 100) AppScope.launch { delay(120); if (page.webView!!.progress >= 100) page.loading = false }
+        else page.loading = true
+    }
+
+    override fun onReceivedTitle(view: WebView, title: String) {
+        page.title = title
+        Tabs.scheduleSave()
+    }
+
+    override fun onReceivedIcon(view: WebView, icon: Bitmap) {
+        page.favicon = icon
+    }
+
+    override fun onReceivedTouchIconUrl(view: WebView, url: String, precomposed: Boolean) { }
+
+    override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
+        UiEvents.jsDialog.value = UiEvents.JsDialogReq(tab.id, "alert", siteTitle(url), message, null, result, null)
+        return true
+    }
+
+    override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
+        UiEvents.jsDialog.value = UiEvents.JsDialogReq(tab.id, "confirm", siteTitle(url), message, null, result, null)
+        return true
+    }
+
+    override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String, result: JsPromptResult): Boolean {
+        UiEvents.jsDialog.value = UiEvents.JsDialogReq(tab.id, "prompt", siteTitle(url), message, defaultValue, null, result)
+        return true
+    }
+
+    private fun siteTitle(url: String): String = com.qingfeng.browser.core.fmt(L("%s 显示"), hostOf(url).ifBlank { url })
+
+    override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+        val host = hostOf(origin)
+        val perm = SitePermissions.get(host, SitePermissions.KIND_LOCATION)
+        when (perm) {
+            "allow" -> callback.invoke(origin, true, false)
+            "deny" -> callback.invoke(origin, false, false)
+            else -> {
+                val cur = UiEvents.permission.value
+                if (cur == null) UiEvents.permission.value = UiEvents.PermReq(tab.id, "location", host, origin, callback, null)
+                else callback.invoke(origin, false, false)
+            }
+        }
+    }
+
+    override fun onGeolocationPermissionsHidePrompt() { }
+
+    override fun onPermissionRequest(request: PermissionRequest) {
+        val host = hostOf(request.origin.toString())
+        val resources = request.resources
+        val wantsCamera = resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+        val wantsMic = resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+        val kind = when {
+            wantsCamera && !wantsMic -> "camera"
+            wantsMic && !wantsCamera -> "microphone"
+            wantsCamera && wantsMic -> "camera"
+            else -> { request.deny(); return }
+        }
+        val perm = SitePermissions.get(host, if (kind == "camera") SitePermissions.KIND_CAMERA else SitePermissions.KIND_MIC)
+        when (perm) {
+            "allow" -> {
+                val granted = resources.filter { it == PermissionRequest.RESOURCE_VIDEO_CAPTURE || it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
+                request.grant(granted.toTypedArray())
+            }
+            "deny" -> request.deny()
+            else -> {
+                val cur = UiEvents.permission.value
+                if (cur == null) UiEvents.permission.value = UiEvents.PermReq(tab.id, kind, host, request.origin.toString(), null, request)
+                else request.deny()
+            }
+        }
+    }
+
+    override fun onPermissionRequestCanceled(request: PermissionRequest) {
+        if (UiEvents.permission.value?.request === request) UiEvents.permission.value = null
+    }
+
+    override fun onShowFileChooser(webView: WebView, filePathCallback: ValueCallback<Array<Uri>>, fileChooserParams: FileChooserParams): Boolean {
+        UiEvents.chooser.value?.let { it.cb.onReceiveValue(null) }
+        UiEvents.chooser.value = UiEvents.ChooserReq(
+            tab.id, filePathCallback,
+            fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE,
+            fileChooserParams.acceptTypes.joinToString(","),
+        )
+        return true
+    }
+
+    override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+        page.fullscreenView = view
+        page.customViewCallback = callback
+        Tabs.fullscreen.value = tab.id
+    }
+
+    override fun onHideCustomView() {
+        page.fullscreenView = null
+        page.customViewCallback?.onCustomViewHidden()
+        page.customViewCallback = null
+        if (Tabs.fullscreen.value == tab.id) Tabs.fullscreen.value = -1
+    }
+
+    override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+        val ctx = view.context
+        val transport = WebView(ctx)
+        val behavior = App.settings.value.newLinkBehavior
+        transport.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
+                val url = request.url.toString()
+                transport.destroy()
+                if (behavior == "current") {
+                    page.webView!!.loadUrl(url)
+                } else {
+                    Tabs.newTab(url = url, incognito = tab.incognito, background = behavior == "background")
+                }
+                return true
+            }
+        }
+        (resultMsg.obj as WebView.WebViewTransport).webView = transport
+        resultMsg.sendToTarget()
+        return true
+    }
+
+    override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+        val line = "[${consoleMessage.messageLevel()}] ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})"
+        if (page.console.size > 500) page.console.removeFirst()
+        page.console.addLast(line)
+        return true
+    }
+}
+
+/** 网页通知 */
+object WebNotifier {
+    fun show(tab: Tab, title: String, body: String, iconUrl: String, url: String) {
+        val ctx = App.ctx
+        val host = tab.page.host()
+        AppScope.launch(Dispatchers.IO) {
+            var large: Bitmap? = null
+            if (iconUrl.isNotBlank() && (iconUrl.startsWith("https://") || iconUrl.startsWith("http://"))) {
+                try {
+                    Http.client.newCall(okhttp3.Request.Builder().url(iconUrl).build()).execute().use { r ->
+                        if (r.isSuccessful) r.body?.byteStream()?.use { android.graphics.BitmapFactory.decodeStream(it) }?.let { large = it }
+                    }
+                } catch (_: Exception) { }
+            }
+            if (large == null) {
+                try {
+                    File(Files.icons(ctx), sha1(host) + ".png").takeIf { it.exists() }?.let { large = android.graphics.BitmapFactory.decodeFile(it.path) }
+                } catch (_: Exception) { }
+            }
+            withContext(Dispatchers.Main) {
+                val id = (System.currentTimeMillis() % 100000).toInt()
+                val n = Notifications.builder(ctx, Notifications.CH_WEB)
+                    .setContentTitle(if (host.isNotBlank()) "$title · $host" else title)
+                    .setContentText(body.ifBlank { title })
+                    .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(body.ifBlank { title }))
+                    .setLargeIcon(large)
+                    .setContentIntent(Notifications.appIntent(ctx, "com.qingfeng.browser.OPEN_URL", url, id))
+                    .setGroup("web-$host")
+                    .build()
+                Notifications.notify(ctx, id, n)
+            }
+        }
+    }
+
+    private val Notifications get() = com.qingfeng.browser.core.Notifications
+}
+
+/** 拦截到的网页下载，等待确认 */
+data class PendingDownload(val url: String, val ua: String?, val disposition: String?, val mime: String?, val referer: String?)

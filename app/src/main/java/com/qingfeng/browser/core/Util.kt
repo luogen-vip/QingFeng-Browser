@@ -1,0 +1,278 @@
+package com.qingfeng.browser.core
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Uri
+import android.os.Build
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import java.io.File
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+/** 应用级协程作用域（主线程） */
+val AppScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+object Http {
+    val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(40, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    /** 与当前浏览器标识一致的 UA */
+    fun ua(): String {
+        val s = App.settings.value
+        return when (s.userAgentMode) {
+            "desktop" -> DESKTOP_UA
+            "custom" -> s.customUA.ifBlank { mobileUa() }
+            else -> if (s.desktopMode) DESKTOP_UA else mobileUa()
+        }
+    }
+
+    fun mobileUa(): String {
+        val v = Build.VERSION.RELEASE
+        val m = Build.MODEL.replace(";", " ").replace("/", " ")
+        return "Mozilla/5.0 (Linux; Android $v; $m) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36"
+    }
+
+    const val DESKTOP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+}
+
+val Context.isMobileData: Boolean
+    get() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) } ?: return false
+        return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+    }
+
+val Context.hasInternet: Boolean
+    get() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) } ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+fun fmtSize(bytes: Long): String {
+    if (bytes < 0) return "-"
+    if (bytes < 1024) return "$bytes B"
+    val units = arrayOf("KB", "MB", "GB", "TB")
+    var v = bytes.toDouble() / 1024
+    var i = 0
+    while (v >= 1024 && i < units.size - 1) { v /= 1024; i++ }
+    return String.format(Locale.US, if (v >= 100) "%.0f %s" else "%.1f %s", v, units[i])
+}
+
+private val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+private val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+
+fun fmtTime(ms: Long): String = timeFmt.format(Date(ms))
+
+/** 历史记录日期分组标签 */
+fun fmtDay(ms: Long): String {
+    val cal = java.util.Calendar.getInstance()
+    cal.set(java.util.Calendar.HOUR_OF_DAY, 0); cal.set(java.util.Calendar.MINUTE, 0)
+    cal.set(java.util.Calendar.SECOND, 0); cal.set(java.util.Calendar.MILLISECOND, 0)
+    val today = cal.timeInMillis
+    return when {
+        ms >= today -> L("今天")
+        ms >= today - 86400000L -> L("昨天")
+        else -> dateFmt.format(Date(ms))
+    }
+}
+
+fun hostOf(url: String): String = try {
+    Uri.parse(url).host ?: ""
+} catch (_: Exception) { "" }
+
+/** 去掉常见前缀后的站点简称 */
+fun siteName(url: String): String {
+    val h = hostOf(url)
+    return h.removePrefix("www.").removePrefix("m.")
+}
+
+/** 站点根地址，用于抓取图标 */
+fun originOf(url: String): String? {
+    val u = try { Uri.parse(url) } catch (_: Exception) { return null }
+    val scheme = u.scheme ?: return null
+    if (scheme != "http" && scheme != "https") return null
+    return "$scheme://${u.host}"
+}
+
+fun guessFileName(url: String, disposition: String?, mime: String?): String {
+    var name: String? = null
+    if (!disposition.isNullOrBlank()) {
+        val m = Regex("filename\\*\\s*=\\s*(?:UTF-8|utf-8)''([^;]+)").find(disposition)
+        if (m != null) name = java.net.URLDecoder.decode(m.groupValues[1], "UTF-8")
+        if (name == null) {
+            val m2 = Regex("filename\\s*=\\s*\"?([^\";]+)\"?").find(disposition)
+            if (m2 != null) name = m2.groupValues[1].trim()
+        }
+    }
+    if (name.isNullOrBlank()) {
+        val path = Uri.parse(url).path ?: ""
+        name = android.webkit.URLUtil.guessFileName(url, null, mime)
+        if (name == "downloadfile.bin" && path.isNotEmpty()) {
+            name = path.substringAfterLast('/').substringBefore('?').ifBlank { name }
+        }
+    }
+    name = name!!.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1F]"), "_").trim().ifBlank { "download" }
+    if (!name.contains('.') && !mime.isNullOrBlank()) {
+        val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+        if (!ext.isNullOrBlank()) name = "$name.$ext"
+    }
+    return name.take(120)
+}
+
+fun mimeOf(name: String): String {
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: when (ext) {
+        "apk" -> "application/vnd.android.package-archive"
+        "mhtml", "mht" -> "multipart/related"
+        "md" -> "text/markdown"
+        "json" -> "application/json"
+        "" -> "application/octet-stream"
+        else -> "application/octet-stream"
+    }
+}
+
+/** 应用对外文件目录 */
+object Files {
+    fun root(ctx: Context): File = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "downloads").apply { mkdirs() }
+    fun fonts(ctx: Context): File = File(ctx.filesDir, "fonts").apply { mkdirs() }
+    fun icons(ctx: Context): File = File(ctx.filesDir, "site_icons").apply { mkdirs() }
+    fun cacheDir(ctx: Context): File = File(ctx.cacheDir, "web").apply { mkdirs() }
+    fun tmp(ctx: Context): File = File(ctx.cacheDir, "tmp").apply { mkdirs() }
+    fun scripts(ctx: Context): File = File(ctx.filesDir, "userscripts").apply { mkdirs() }
+    fun avatar(ctx: Context): File = File(ctx.filesDir, "avatar.png")
+    fun rules(ctx: Context): File = File(ctx.filesDir, "rules").apply { mkdirs() }
+}
+
+fun fileUri(ctx: Context, file: File): Uri =
+    FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+
+fun shareText(ctx: Context, text: String, title: String = L("分享")) {
+    val i = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    try {
+        ctx.startActivity(Intent.createChooser(i, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) { }
+}
+
+fun shareFile(ctx: Context, file: File, mime: String = "*/*") {
+    val uri = fileUri(ctx, file)
+    val i = Intent(Intent.ACTION_SEND).apply {
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, file.name)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    try {
+        ctx.startActivity(Intent.createChooser(i, L("分享")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) { }
+}
+
+fun openFileWith(ctx: Context, file: File, mime: String = "*/*") {
+    val uri = fileUri(ctx, file)
+    val i = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, mime)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        ctx.startActivity(i)
+    } catch (_: Exception) {
+        Toasts.show(L("没有可打开此文件的应用"))
+    }
+}
+
+fun installApk(ctx: Context, file: File): Boolean {
+    val uri = fileUri(ctx, file)
+    val i = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    return try {
+        ctx.startActivity(i); true
+    } catch (_: Exception) { false }
+}
+
+fun canInstallApk(ctx: Context): Boolean =
+    Build.VERSION.SDK_INT < 26 || ctx.packageManager.canRequestPackageInstalls()
+
+fun copyToClipboard(ctx: Context, text: String, label: String = "QF") {
+    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    cm.setPrimaryClip(ClipData.newPlainText(label, text))
+    Toasts.show(L("已复制"))
+}
+
+fun hasPermission(ctx: Context, p: String): Boolean =
+    ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+
+fun sha1(s: String): String {
+    val d = MessageDigest.getInstance("SHA-1").digest(s.toByteArray())
+    return d.joinToString("") { "%02x".format(it) }
+}
+
+/** 从 URL 中取查询参数 */
+fun queryParam(url: String, key: String): String? = try {
+    Uri.parse(url).getQueryParameter(key)
+} catch (_: Exception) { null }
+
+/** 规范化用户输入：网址或搜索词 */
+fun normalizeInput(input: String): String {
+    val s = input.trim()
+    if (s.isEmpty()) return ""
+    if (s.startsWith("http://") || s.startsWith("https://") || s.startsWith("file://") ||
+        s.startsWith("about:") || s.startsWith("javascript:") || s.startsWith("data:")
+    ) return s
+    if (s.startsWith("localhost") || Regex("^[\\w.-]+(:\\d+)?(/.*)?$").matches(s) &&
+        s.contains('.') && !s.contains(' ')
+    ) {
+        val host = s.substringBefore('/').substringBefore(':')
+        if (Regex("^(\\d{1,3}\\.){3}\\d{1,3}$").matches(host) || host.contains('.') && !host.startsWith('.') && !host.endsWith('.')) {
+            return if (s.startsWith("localhost")) "http://$s" else "https://$s"
+        }
+    }
+    return "search:$s"
+}
+
+fun launchUrlExternal(ctx: Context, url: String, pkg: String? = null): Boolean {
+    val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (pkg != null) i.setPackage(pkg)
+    return try { ctx.startActivity(i); true } catch (_: Exception) { false }
+}
+
+/** 模板格式化：按顺序替换 %s */
+fun fmt(template: String, vararg args: String): String {
+    var out = template
+    for (a in args) out = out.replaceFirst("%s", a)
+    return out
+}
+
+/** 读取文本文件 */
+fun readText(file: File, max: Long = 4_000_000): String = try {
+    file.inputStream().use { ins ->
+        val b = ByteArray(minOf(file.length(), max).toInt().coerceAtLeast(0))
+        var n = 0
+        while (n < b.size) { val r = ins.read(b, n, b.size - n); if (r < 0) break; n += r }
+        String(b, 0, n, Charsets.UTF_8)
+    }
+} catch (_: Exception) { "" }

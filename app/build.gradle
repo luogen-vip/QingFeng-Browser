@@ -1,0 +1,88 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.serialization")
+}
+
+android {
+    namespace 'com.qingfeng.browser'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.qingfeng.browser"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+        ndk { abiFilters "arm64-v8a", "armeabi-v7a" }
+    }
+
+    signingConfigs {
+        release {
+            def sf = System.getenv("QF_STORE_FILE") ?: project.findProperty("QF_STORE_FILE") ?: ""
+            if (sf) {
+                storeFile file(sf)
+                storePassword System.getenv("QF_STORE_PASSWORD") ?: project.findProperty("QF_STORE_PASSWORD")
+                keyAlias System.getenv("QF_KEY_ALIAS") ?: project.findProperty("QF_KEY_ALIAS")
+                keyPassword System.getenv("QF_KEY_PASSWORD") ?: project.findProperty("QF_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig signingConfigs.release
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            applicationIdSuffix ".debug"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+        freeCompilerArgs += [
+                "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi",
+                "-opt-in=androidx.compose.ui.ExperimentalComposeUiApi",
+                "-opt-in=androidx.compose.foundation.layout.ExperimentalLayoutApi",
+                "-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",
+                "-opt-in=androidx.webkit.ExperimentalWebViewApi",
+                "-opt-in=kotlinx.serialization.ExperimentalSerializationApi",
+        ]
+    }
+    buildFeatures { compose true }
+    composeOptions { kotlinCompilerExtensionVersion "1.5.15" }
+    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+}
+
+dependencies {
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1"
+    implementation "org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3"
+    implementation "com.squareup.okhttp3:okhttp:4.12.0"
+
+    implementation "androidx.core:core-ktx:1.13.1"
+    implementation "androidx.activity:activity-compose:1.9.0"
+    implementation "androidx.lifecycle:lifecycle-runtime-ktx:2.8.3"
+    implementation "androidx.lifecycle:lifecycle-process:2.8.3"
+    implementation "androidx.webkit:webkit:1.11.0"
+
+    def composeBom = platform("androidx.compose:compose-bom:2024.06.00")
+    implementation composeBom
+    implementation "androidx.compose.ui:ui"
+    implementation "androidx.compose.ui:ui-tooling-preview"
+    implementation "androidx.compose.foundation:foundation"
+    implementation "androidx.compose.animation:animation"
+    implementation "androidx.compose.runtime:runtime-livedata"
+
+    implementation "androidx.media3:media3-exoplayer:1.4.1"
+    implementation "androidx.media3:media3-exoplayer-dash:1.4.1"
+    implementation "androidx.media3:media3-exoplayer-hls:1.4.1"
+    implementation "androidx.media3:media3-exoplayer-smoothstreaming:1.4.1"
+    implementation "androidx.media3:media3-ui:1.4.1"
+}

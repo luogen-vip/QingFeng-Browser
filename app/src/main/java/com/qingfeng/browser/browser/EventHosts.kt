@@ -1,0 +1,275 @@
+package com.qingfeng.browser.browser
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Message
+import android.view.View
+import android.webkit.WebView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.qingfeng.browser.core.App
+import com.qingfeng.browser.core.L
+import com.qingfeng.browser.core.Notifications
+import com.qingfeng.browser.core.copyToClipboard
+import com.qingfeng.browser.core.fmtSize
+import com.qingfeng.browser.core.fmt
+import com.qingfeng.browser.core.shareText
+import com.qingfeng.browser.features.downloads.Downloads
+import com.qingfeng.browser.features.permissions.SitePermissions
+import com.qingfeng.browser.features.update.UpdateChecker
+import com.qingfeng.browser.ui.BtnStyle
+import com.qingfeng.browser.ui.ConfirmDialog
+import com.qingfeng.browser.ui.Icon
+import com.qingfeng.browser.ui.ListMenu
+import com.qingfeng.browser.ui.MenuEntry
+import com.qingfeng.browser.ui.QButton
+import com.qingfeng.browser.ui.QDialog
+import com.qingfeng.browser.ui.QText
+import com.qingfeng.browser.ui.theme.colors
+import com.qingfeng.browser.ui.tap
+
+/** 网页长按菜单 */
+fun handleLongClick(tab: Tab, page: PageState, wv: WebView): Boolean {
+    val hit = wv.hitTestResult
+    val kind = when (hit.type) {
+        android.webkit.WebView.HitTestResult.IMAGE_TYPE -> "image"
+        android.webkit.WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> "imagelink"
+        android.webkit.WebView.HitTestResult.SRC_ANCHOR_TYPE -> "link"
+        android.webkit.WebView.HitTestResult.PHONE_TYPE -> "tel"
+        android.webkit.WebView.HitTestResult.EMAIL_TYPE -> "mail"
+        else -> return false
+    }
+    val msg = Message.obtain()
+    msg.target = object : android.os.Handler(android.os.Looper.getMainLooper()) {
+        override fun handleMessage(m: Message) {
+            val b = m.data ?: return
+            val url = b.getString("url") ?: ""
+            val src = b.getString("src") ?: hit.extra ?: ""
+            val title = b.getString("title") ?: ""
+            UiEvents.contextMenu.value = UiEvents.ContextReq(tab.id, kind, url, src, title.ifBlank { hit.extra ?: "" }, title)
+        }
+    }
+    wv.requestFocusNodeHref(msg)
+    return true
+}
+
+@Composable
+fun EventHosts(tab: Tab) {
+    val c = colors()
+    val js by UiEvents.jsDialog.collectAsState()
+    val perm by UiEvents.permission.collectAsState()
+    val ext by UiEvents.external.collectAsState()
+    val ctxMenu by UiEvents.contextMenu.collectAsState()
+    val chooser by UiEvents.chooser.collectAsState()
+    val pending by Tabs.pendingDownload.collectAsState()
+
+    js?.let { d ->
+        var value by remember(d) { mutableStateOf(d.defaultValue ?: "") }
+        QDialog(
+            onDismiss = { UiEvents.resolveJs(false) },
+            title = d.title.ifBlank { L("青枫浏览器") },
+            dismissOnClickOutside = d.kind == "alert",
+            buttons = {
+                if (d.kind != "alert") QButton(L("取消"), { UiEvents.resolveJs(false) }, Modifier.weight(1f), style = BtnStyle.Outline)
+                QButton(L("确定"), { UiEvents.resolveJs(true, value) }, Modifier.weight(1f), style = BtnStyle.Primary)
+            },
+        ) {
+            QText(d.message.ifBlank { d.title }, fontSize = 14.sp)
+            if (d.kind == "prompt") {
+                Spacer(Modifier.height(12.dp))
+                com.qingfeng.browser.ui.QTextField(value, { value = it }, singleLine = true, onDone = { UiEvents.resolveJs(true, value) })
+            }
+            QText(fmt(L("来自 %s 的页面显示"), host(d)), fontSize = 11.sp, color = c.sub, modifier = Modifier.padding(top = 10.dp))
+        }
+    }
+
+    perm?.let { p ->
+        val what = when (p.kind) { "location" -> L("位置信息"); "camera" -> L("摄像头"); "microphone" -> L("麦克风"); else -> L("发送通知") }
+        QDialog(
+            onDismiss = { resolvePerm(p, "deny", false) },
+            title = L("网页权限请求"),
+            buttons = {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth()) {
+                        QButton(L("拒绝"), { resolvePerm(p, "deny", true) }, Modifier.weight(1f), style = BtnStyle.Outline)
+                        Spacer(Modifier.width(10.dp))
+                        QButton(L("允许"), { resolvePerm(p, "allow", true) }, Modifier.weight(1f), style = BtnStyle.Primary)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    QButton(L("仅允许这一次"), { resolvePerm(p, "allow", false) }, Modifier.fillMaxWidth(), style = BtnStyle.Text)
+                }
+            },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SiteIcon(p.url, 36.dp)
+                Spacer(Modifier.width(10.dp))
+                QText(fmt(L("%s 想要使用您的%s"), p.host, what), fontSize = 14.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            QText(L("选择“允许”或“拒绝”会为该网站记住此设置，可随时在 网页信息 → 网站权限 中修改。"), fontSize = 12.sp, color = c.sub)
+        }
+    }
+
+    ext?.let { e ->
+        QDialog(
+            onDismiss = { UiEvents.external.value = null },
+            title = L("打开其他应用"),
+            buttons = {
+                QButton(L("取消"), { UiEvents.external.value = null }, Modifier.weight(1f), style = BtnStyle.Outline)
+                QButton(L("打开"), {
+                    UiEvents.external.value = null
+                    try {
+                        val i = Intent(Intent.ACTION_VIEW, Uri.parse(e.url))
+                        e.pkg?.let { i.setPackage(it) }
+                        App.ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) { com.qingfeng.browser.core.Toasts.show(L("没有可打开此链接的应用")) }
+                }, Modifier.weight(1f), style = BtnStyle.Primary)
+            },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AppIcon(e)
+                Spacer(Modifier.width(10.dp))
+                QText(if (e.label.isBlank()) L("是否打开此链接？") else fmt(L("要用 %s 打开吗？"), e.label), fontSize = 15.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            QText(e.url, fontSize = 12.sp, color = c.sub)
+        }
+    }
+
+    ctxMenu?.let { m ->
+        val url = m.url.ifBlank { m.src }
+        val items = when (m.kind) {
+            "image", "imagelink" -> listOf(
+                MenuEntry("download", L("保存图片"), { Downloads.saveImage(m.src, com.qingfeng.browser.core.Http.ua(), tab.page.url) }),
+                MenuEntry("image", L("查看图片"), { Tabs.openUrl(m.src, newTab = true) }),
+                MenuEntry("copy", L("复制图片链接"), { copyToClipboard(App.ctx, m.src) }),
+                MenuEntry("share", L("分享图片链接"), { shareText(App.ctx, m.src) }),
+            ) + if (m.url.isNotBlank()) listOf(MenuEntry("open_in_new", L("打开链接"), { Tabs.openUrl(m.url, newTab = true) })) else emptyList()
+            "link" -> listOf(
+                MenuEntry("open_in_new", L("新标签打开"), { Tabs.openUrl(url, newTab = true) }),
+                MenuEntry("tabs", L("后台打开"), { Tabs.newTab(url, background = true) }),
+                MenuEntry("copy", L("复制链接"), { copyToClipboard(App.ctx, url) }),
+                MenuEntry("share", L("分享链接"), { shareText(App.ctx, url) }),
+                MenuEntry("bookmark", L("收藏书签"), { com.qingfeng.browser.features.bookmarks.Bookmarks.add(url, m.title.ifBlank { url }) }),
+            )
+            "tel" -> listOf(MenuEntry("phone", L("拨打电话") + " " + url, {
+                try { App.ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + url))) } catch (_: Exception) { }
+            }))
+            "mail" -> listOf(MenuEntry("mail", L("发送邮件") + " " + url, {
+                try { App.ctx.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + url))) } catch (_: Exception) { }
+            }))
+            else -> listOf(MenuEntry("copy", L("复制"), { copyToClipboard(App.ctx, m.text) }))
+        }
+        ListMenu(items, onDismiss = { UiEvents.contextMenu.value = null }, title = m.title.ifBlank { m.text.ifBlank { m.src.ifBlank { m.url } } })
+    }
+
+    // 文件选择
+    val single = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        UiEvents.chooser.value?.let { it.cb.onReceiveValue(if (uri == null) null else arrayOf(uri)) }
+        UiEvents.chooser.value = null
+    }
+    val multi = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        UiEvents.chooser.value?.let { it.cb.onReceiveValue(if (uris.isNullOrEmpty()) null else uris.toTypedArray()) }
+        UiEvents.chooser.value = null
+    }
+    LaunchedEffect(chooser) {
+        val req = chooser ?: return@LaunchedEffect
+        val types = req.acceptTypes.split(",").map { it.trim() }.filter { it.isNotBlank() }.toTypedArray()
+        val mimes = if (types.isEmpty() || types.contains("*/*")) arrayOf("*/*") else types
+        if (req.multiple) multi.launch(mimes) else single.launch(mimes)
+    }
+
+    // 下载确认
+    pending?.let { d ->
+        val name = com.qingfeng.browser.core.guessFileName(d.url, d.disposition, d.mime)
+        ConfirmDialog(
+            title = L("下载文件"),
+            message = name + "\n" + hostOf(d.url),
+            confirmText = L("下载"),
+            onConfirm = { Tabs.pendingDownload.value = null; Downloads.submit(d.url, d.ua, d.disposition, d.mime, d.referer) },
+            onDismiss = { Tabs.pendingDownload.value = null },
+        )
+    }
+}
+
+private fun host(d: UiEvents.JsDialogReq): String = try { android.net.Uri.parse(Tabs.byId(d.tabId)?.page?.url ?: "").host ?: "" } catch (_: Exception) { "" }
+private fun hostOf(u: String) = com.qingfeng.browser.core.hostOf(u)
+
+@Composable
+private fun AppIcon(e: UiEvents.ExternalReq) {
+    val c = colors()
+    Box(Modifier.size(40.dp).clip(CircleShape).background(c.field), contentAlignment = Alignment.Center) {
+        val bmp: Bitmap? = e.icon
+        if (bmp != null) Image(bmp.asImageBitmap(), null, modifier = Modifier.size(40.dp).clip(CircleShape))
+        else Icon("mobile", tint = c.primary, size = 22.dp)
+    }
+}
+
+private fun resolvePerm(p: UiEvents.PermReq, value: String, remember: Boolean) {
+    UiEvents.permission.value = null
+    if (remember) SitePermissions.set(p.host, p.kind, value)
+    when (p.kind) {
+        "location" -> p.geo?.invoke(p.url, value == "allow", false)
+        "notifications" -> p.onNotifResult?.invoke(if (value == "allow") "allow" else "deny")
+        else -> {
+            val req = p.request ?: return
+            if (value == "allow") {
+                val res = req.resources.filter { it == android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE || it == android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE }
+                req.grant(res.toTypedArray())
+            } else req.deny()
+        }
+    }
+}
+
+/** 自动检查更新发现新版本时的提醒 */
+@Composable
+fun UpdatePromptHost() {
+    val info by UpdateChecker.pendingPrompt.collectAsState()
+    info?.let { i ->
+        QDialog(
+            onDismiss = { UpdateChecker.later(i) },
+            title = fmt(L("发现新版本 %s"), i.tag),
+            buttons = {
+                QButton(L("稍后再说"), { UpdateChecker.later(i) }, Modifier.weight(1f), style = BtnStyle.Outline)
+                QButton(L("下载更新"), { UpdateChecker.pendingPrompt.value = null; UpdateChecker.download(App.ctx, i) }, Modifier.weight(1f), style = BtnStyle.Primary)
+            },
+        ) {
+            QText(i.notes.trim().take(600).ifBlank { L("修复已知问题并优化体验") }, fontSize = 13.sp, color = colors().sub)
+            Spacer(Modifier.height(8.dp))
+            QText(if (i.sizeBytes > 0) fmt(L("安装包大小：%s"), fmtSize(i.sizeBytes)) else "", fontSize = 12.sp, color = colors().sub)
+            QText(L("下载在后台进行，不影响继续浏览网页"), fontSize = 12.sp, color = colors().sub)
+            Spacer(Modifier.height(6.dp))
+            com.qingfeng.browser.ui.QText(
+                L("查看发行说明"), fontSize = 13.sp, color = colors().primary, modifier = Modifier.tap { UpdateChecker.later(i); UpdateChecker.openReleasePage(i) },
+            )
+        }
+    }
+}
