@@ -272,9 +272,12 @@ object Engine {
             wv.setOnScrollChangeListener { _, _, y, _, oy ->
                 if (page !== tab.page) return@setOnScrollChangeListener
                 val on = App.settings.value.autoHideToolbar
-                if (!on) { if (BrowserUi.toolbarHidden.value) BrowserUi.toolbarHidden.value = false }
-                else if (oy < 0 && y > 400) BrowserUi.toolbarHidden.value = true
-                else if (oy > 0 || y <= 100) BrowserUi.toolbarHidden.value = false
+                val dy = y - oy
+                if (!on) BrowserUi.toolbarHidden.value = false
+                // 顶部附近始终显示；向下滚动隐藏，向上轻扫一点就恢复，不用一路滑回顶部。
+                else if (y <= 120) BrowserUi.toolbarHidden.value = false
+                else if (dy > 10 && y > 240) BrowserUi.toolbarHidden.value = true
+                else if (dy < -10) BrowserUi.toolbarHidden.value = false
             }
         }
         wv.setFindListener { idx, n, active ->

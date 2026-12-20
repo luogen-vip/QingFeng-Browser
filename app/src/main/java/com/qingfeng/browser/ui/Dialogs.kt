@@ -71,7 +71,7 @@ fun QDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnClickOutside = dismissOnClickOutside, usePlatformDefaultWidth = false),
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().imePadding(), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(Modifier.fillMaxWidth().statusBarsPadding().imePadding(), contentAlignment = Alignment.Center) {
             // 长内容（例如很长的 URL）不能把按钮顶到屏幕外：内容区限高并可滚动。
             val maxContent = maxHeight * 0.86f
             Column(

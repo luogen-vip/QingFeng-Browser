@@ -278,7 +278,8 @@ object Weather {
         // BigDataCloud 使用 localityLanguage 控制返回语言；之前的 localLanguage=zh 并不会生效。
         val url = "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=$lat&longitude=$lon&localityLanguage=zh"
         return try {
-            val o = JSONObject(get(url) ?: return null)
+            // 接口不可用（限流/无网络/返回空）时，直接用 Nominatim 的中文结果兜底。
+            val o = JSONObject(get(url) ?: return nominatim(lat, lon))
             val city = o.optString("city").ifBlank { o.optString("locality") }
             val sub = o.optString("principalSubdivision")
             val country = o.optString("countryCode")
@@ -300,7 +301,7 @@ object Weather {
                 else -> o.optString("locality").ifBlank { null }
             }
         } catch (_: Exception) {
-            null
+            nominatim(lat, lon)
         }
     }
 

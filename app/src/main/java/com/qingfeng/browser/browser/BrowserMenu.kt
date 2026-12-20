@@ -97,16 +97,24 @@ fun BrowserMenuSheet(tab: Tab) {
                 Toasts.show(if (next) L("已切换为电脑模式") else L("已切换为手机模式"))
             }),
             MenuEntry("adblock", if (settings.blockAds) L("广告拦截：开") else L("广告拦截：关"), {
-                SettingsStore.update { it.copy(blockAds = !it.blockAds) }
+                val next = !settings.blockAds
+                SettingsStore.update { it.copy(blockAds = next) }
+                Toasts.show(if (next) L("广告拦截已开启") else L("广告拦截已关闭"))
             }),
             MenuEntry("image", if (settings.loadImages) L("加载图片：开") else L("省流量模式：开"), {
-                SettingsStore.update { it.copy(loadImages = !it.loadImages) }
+                val next = !settings.loadImages
+                SettingsStore.update { it.copy(loadImages = next) }
+                Toasts.show(if (next) L("已恢复加载图片") else L("已开启省流量模式"))
             }),
             MenuEntry("code", if (settings.javaScript) L("JavaScript：开") else L("JavaScript：关"), {
-                SettingsStore.update { it.copy(javaScript = !it.javaScript) }
+                val next = !settings.javaScript
+                SettingsStore.update { it.copy(javaScript = next) }
+                Toasts.show(if (next) L("JavaScript 已开启") else L("JavaScript 已关闭"))
             }),
             MenuEntry("zoom_in", if (settings.forceZoom) L("强制缩放：开") else L("强制缩放：关"), {
-                SettingsStore.update { it.copy(forceZoom = !it.forceZoom) }
+                val next = !settings.forceZoom
+                SettingsStore.update { it.copy(forceZoom = next) }
+                Toasts.show(if (next) L("已开启强制缩放") else L("已关闭强制缩放"))
             }),
             MenuEntry("file", L("保存为 MHTML"), { saveMhtml(tab) }, show = hasPage),
             MenuEntry("print", L("导出 PDF"), { exportPdf(tab) }, show = hasPage),
@@ -251,9 +259,10 @@ private fun exportPdf(tab: Tab) {
             pdf.close()
             withContext(Dispatchers.Main) {
                 if (target.length() > 0) {
-                    Downloads.saveLocalFile(target, target.name, "application/pdf")
-                    Toasts.show(L("PDF 已保存，可在下载管理中打开"))
-                    Router.push("downloads")
+                    val id = Downloads.saveLocalFile(target, target.name, "application/pdf")
+                    val saved = if (id > 0) Downloads.task(id)?.filePath else null
+                    Toasts.show(L("PDF 已保存"))
+                    if (saved != null) Router.push("preview", mapOf("path" to saved)) else Router.push("downloads")
                 } else {
                     Toasts.show(L("导出 PDF 失败"))
                 }
