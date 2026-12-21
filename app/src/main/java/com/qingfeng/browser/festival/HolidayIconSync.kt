@@ -24,8 +24,9 @@ object HolidayIconSync {
             val pm = ctx.packageManager
             val active = FestivalState.active.value
             val wanted = active?.festival?.visual?.key?.takeIf { names.containsKey(it) } ?: "default"
-            // 桌面应用名称跟随 App 内语言：中文用中文别名，英文及其他语言包用英文别名。
-            val langSuffix = if (com.qingfeng.browser.core.Strings.lang.value == "zh") "Zh" else "En"
+            // 桌面应用名称跟随 App 内语言：中文沿用 1.0.6 的 Launcher* 组件名，
+            // 保证覆盖安装后桌面图标不消失；英文及其他语言包用新增的 LauncherEn* 组件。
+            val langSuffix = if (com.qingfeng.browser.core.Strings.lang.value == "zh") "" else "En"
             val saved = ctx.getSharedPreferences("festival_icon", Context.MODE_PRIVATE)
             val keyNow = "$wanted-$langSuffix"
             if (saved.getString("current", "") == keyNow) return
@@ -40,7 +41,7 @@ object HolidayIconSync {
             )
             if (pm.getComponentEnabledSetting(targetComp) != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) return
             names.forEach outer@{ (key, cls) ->
-                listOf("Zh", "En").forEach inner@{ suffix ->
+                listOf("", "En").forEach inner@{ suffix ->
                 if ("$key-$suffix" == keyNow) return@inner
                 val comp = ComponentName(ctx.packageName, "$aliasPkg.Launcher$suffix$cls")
                 try {
