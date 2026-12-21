@@ -131,6 +131,8 @@ private fun scale(src: Bitmap, maxEdge: Int): Bitmap {
 }
 
 /** 读取 APK 内真实的 launcher 图标；损坏或非 APK 返回 null，由调用方退回安卓机器人。 */
+fun apkBitmap(path: String): Bitmap? = apkIcon(path)
+
 private fun apkIcon(path: String): Bitmap? {
     return try {
         val pm = com.qingfeng.browser.core.App.ctx.packageManager

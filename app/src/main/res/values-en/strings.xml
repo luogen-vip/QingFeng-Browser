@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">QingFeng Browser</string>
+    <string name="widget_search_hint">Search or enter address</string>
+    <string name="widget_search_action">Search</string>
+    <string name="widget_search_desc">QingFeng Browser search box</string>
 </resources>

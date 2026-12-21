@@ -1,5 +1,7 @@
 package com.qingfeng.browser.features.settings
 
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -27,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +49,8 @@ import com.qingfeng.browser.ui.Divider
 import com.qingfeng.browser.ui.Icon
 import com.qingfeng.browser.ui.InputDialog
 import com.qingfeng.browser.ui.QButton
+import com.qingfeng.browser.ui.QDialog
+import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QSlider
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.SettingGroup
@@ -67,6 +72,7 @@ fun SettingsScreen() {
     var repoEdit by remember { mutableStateOf(false) }
     var resetAsk by remember { mutableStateOf(false) }
     var uaCustom by remember(s.customUA) { mutableStateOf(s.customUA) }
+    var downloaderPicker by remember { mutableStateOf(false) }
 
     val dirPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -81,7 +87,9 @@ fun SettingsScreen() {
     }
 
     Column(Modifier.fillMaxSize()) {
-        ActionBar(L("设置"), { Router.pop() })
+        ActionBar(L("设置"), { Router.pop() }) {
+            QIconButton("search", { Router.push("settings_search") })
+        }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             // ---- 帐号与个人 ----
             SettingGroup(title = L("帐号与个人")) {
@@ -156,6 +164,13 @@ fun SettingsScreen() {
                     listOf("mobile", "desktop", "custom").indexOf(s.userAgentMode).coerceAtLeast(0),
                     { i -> upd { it.copy(userAgentMode = listOf("mobile", "desktop", "custom")[i]) } },
                 )
+                Divider()
+                SettingRow(
+                    L("高级 UA 预设"),
+                    summary = L("iPhone / Android / Windows / macOS 多套浏览器标识"),
+                    onClick = { Router.push("ua_presets") },
+                    leading = { Icon("mobile", tint = c.primary, size = 22.dp) },
+                )
                 if (s.userAgentMode == "custom") {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                         com.qingfeng.browser.ui.QTextField(
@@ -223,6 +238,8 @@ fun SettingsScreen() {
                 Divider()
                 SettingRow(L("密码管理"), onClick = { Router.push("passwords") }, leading = { Icon("key", tint = c.primary, size = 22.dp) })
                 Divider()
+                SettingRow(L("网页通知"), summary = L("查看网页发来的通知记录"), onClick = { Router.push("web_notifications") }, leading = { Icon("notification", tint = c.primary, size = 22.dp) })
+                Divider()
                 SwitchRow(L("保存并自动填充密码"), s.autoFillPasswords, { v -> upd { it.copy(autoFillPasswords = v) } }, summary = L("登录后询问是否保存，下次自动填入"))
                 Divider()
                 SwitchRow(L("自动填充表单信息"), s.autoFillForms, { v -> upd { it.copy(autoFillForms = v) } }, summary = L("姓名、电话、邮箱、地址等"))
@@ -265,6 +282,12 @@ fun SettingsScreen() {
                 SwitchRow(L("下载前询问保存位置"), s.askDownloadLocation, { v -> upd { it.copy(askDownloadLocation = v) } })
                 Divider()
                 SwitchRow(L("移动数据下载提示"), s.mobileDataWarn, { v -> upd { it.copy(mobileDataWarn = v, mobileDataWarned = false) } })
+                Divider()
+                SettingRow(
+                    L("下载方式"),
+                    summary = if (s.externalDownloader.isBlank()) L("内置下载器（推荐）") else AppLabel(s.externalDownloader),
+                    onClick = { downloaderPicker = true },
+                )
             }
 
             // ---- 扩展与高级 ----
@@ -317,6 +340,57 @@ fun SettingsScreen() {
             onDismiss = { resetAsk = false }, danger = true, confirmText = L("恢复默认"),
         )
     }
+    if (downloaderPicker) {
+        val ctx = LocalContext.current
+        val apps = remember(downloaderPicker) {
+            try {
+                val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
+                ctx.packageManager.queryIntentActivities(probe, PackageManager.MATCH_ALL)
+                    .map { it.activityInfo.packageName to it.loadLabel(ctx.packageManager).toString() }
+                    .filter { it.first != ctx.packageName }
+                    .distinctBy { it.first }
+                    .sortedBy { it.second.lowercase() }
+            } catch (_: Exception) { emptyList<Pair<String, String>>() }
+        }
+        QDialog(
+            onDismiss = { downloaderPicker = false },
+            title = L("选择下载方式"),
+            buttons = {
+                QButton(L("关闭"), { downloaderPicker = false }, Modifier.fillMaxWidth(), style = com.qingfeng.browser.ui.BtnStyle.Outline)
+            },
+        ) {
+            QText(L("默认使用内置下载器。选择其他应用后，网页下载会交给它处理。"), color = colors().sub, fontSize = 12.sp)
+            Spacer(Modifier.height(10.dp))
+            SettingRow(
+                L("内置下载器"), summary = if (s.externalDownloader.isBlank()) L("当前使用") else "",
+                onClick = { upd { it.copy(externalDownloader = "") }; downloaderPicker = false; Toasts.show(L("已切换为内置下载器")) },
+            )
+            apps.forEach { (pkg, label) ->
+                Divider()
+                SettingRow(
+                    label, summary = if (s.externalDownloader == pkg) L("当前使用") else pkg,
+                    onClick = {
+                        upd { it.copy(externalDownloader = pkg) }
+                        downloaderPicker = false
+                        Toasts.show(L("已选择 %s").format(label))
+                    },
+                )
+            }
+            if (apps.isEmpty()) {
+                Divider()
+                QText(L("没有找到可以处理下载链接的其他应用。"), color = colors().sub, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppLabel(pkg: String): String {
+    val ctx = LocalContext.current
+    return try {
+        val ai = ctx.packageManager.getApplicationInfo(pkg, 0)
+        ctx.packageManager.getApplicationLabel(ai).toString()
+    } catch (_: Exception) { pkg }
 }
 
 private fun releaseDirPermission(dir: String) {

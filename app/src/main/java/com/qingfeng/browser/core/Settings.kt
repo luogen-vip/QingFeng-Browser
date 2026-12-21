@@ -101,6 +101,8 @@ data class Settings(
     val askDownloadLocation: Boolean = false,
     val mobileDataWarned: Boolean = false,       // 移动数据提示“不再提示”
     val mobileDataWarn: Boolean = true,
+    /** 用哪个已安装应用处理网页下载；空为内置下载器 */
+    val externalDownloader: String = "",
     // ---- 扩展能力 ----
     val mcpEnabled: Boolean = false,
     val mcpPort: Int = 9222,

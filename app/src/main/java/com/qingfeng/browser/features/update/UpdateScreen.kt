@@ -37,17 +37,22 @@ fun UpdateScreen() {
     val ctx = LocalContext.current
     val c = colors()
     val busy by UpdateChecker.busy.collectAsState()
-    val lastError by UpdateChecker.lastError.collectAsState()
     var info by remember { mutableStateOf<UpdateInfo?>(null) }
     var checkedOnce by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     fun doCheck() {
         if (busy) return
         scope.launch {
+            error = null
             info = UpdateChecker.check(force = true)
             checkedOnce = true
-            if (info == null) Toasts.show(lastError ?: L("已是最新版本"))
+            // 只有“确实拿到了发行版”才算检查成功；网络失败不能显示成“已是最新版本”。
+            if (info == null) {
+                error = UpdateChecker.lastError.value ?: L("检查更新失败，请检查网络")
+                Toasts.show(error!!)
+            }
         }
     }
 
@@ -88,7 +93,7 @@ fun UpdateScreen() {
                     Card(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp)) {
                         QText(String.format(L("发现新版本 %s"), i.versionName.ifBlank { i.tag }), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(8.dp))
-                        QText(i.notes.ifBlank { L("修复了已知问题并优化了使用体验。") }, color = c.sub, fontSize = 13.sp, maxLines = 12)
+                        QText(UpdateChecker.plainNotes(i.notes).ifBlank { L("修复了已知问题并优化了使用体验。") }, color = c.sub, fontSize = 13.sp, maxLines = 12)
                         Spacer(Modifier.height(14.dp))
                         QButton(L("下载更新"), {
                             try {
@@ -101,7 +106,7 @@ fun UpdateScreen() {
                         Spacer(Modifier.height(8.dp))
                         QButton(L("查看发布页"), { UpdateChecker.openReleasePage(i) }, Modifier.fillMaxWidth(), style = BtnStyle.Outline)
                     }
-                } else if (checkedOnce && !busy) {
+                } else if (checkedOnce && !busy && error == null) {
                     Card(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp)) {
                         QText(L("已是最新版本"), fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         Spacer(Modifier.height(6.dp))
@@ -109,9 +114,9 @@ fun UpdateScreen() {
                     }
                 }
 
-                if (!busy && lastError != null && (info == null)) {
+                if (!busy && error != null) {
                     Spacer(Modifier.height(10.dp))
-                    QText(lastError!!, color = c.danger, fontSize = 13.sp)
+                    QText(error!!, color = c.danger, fontSize = 13.sp)
                 }
                 Spacer(Modifier.height(24.dp))
             }

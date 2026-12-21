@@ -1,5 +1,6 @@
 package com.qingfeng.browser.browser
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.webkit.GeolocationPermissions
@@ -36,7 +37,17 @@ object UiEvents {
         val onNotifResult: ((String) -> Unit)? = null,
     )
 
-    class ExternalReq(val url: String, val label: String, val icon: Bitmap?, val pkg: String?)
+    /**
+     * 外部打开请求。必须保留解析后的 Intent：intent:// 链接里带着 package/scheme 等信息，
+     * 如果确认弹窗里只用原始 URL 重建 ACTION_VIEW，淘宝等应用会被误判为“没有应用可打开”。
+     */
+    class ExternalReq(
+        val url: String,
+        val label: String,
+        val icon: Bitmap?,
+        val pkg: String?,
+        val intent: Intent? = null,
+    )
 
     class ContextReq(
         val tabId: Int,

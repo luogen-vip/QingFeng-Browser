@@ -457,7 +457,10 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
             return false
         }
         if (scheme == "tel" || scheme == "mailto" || scheme == "sms" || scheme == "geo") {
-            try { view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { }
+            val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            if (!com.qingfeng.browser.core.launchExternalIntent(view.context, i, url)) {
+                com.qingfeng.browser.core.Toasts.show(L("没有可打开此链接的应用"))
+            }
             return true
         }
         // intent:// 及其他应用链接
@@ -471,10 +474,11 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
                 i.removeExtra("android.support.customtabs.extra.SESSION")
                 if (App.settings.value.openExternalConfirm) {
                     UiEvents.external.value = resolveExternal(i, url)
-                } else {
-                    view.context.startActivity(i)
+                } else if (!com.qingfeng.browser.core.launchExternalIntent(view.context, i, url)) {
+                    com.qingfeng.browser.core.Toasts.show(L("没有可打开此链接的应用"))
                 }
             } catch (_: Exception) {
+                com.qingfeng.browser.core.Toasts.show(L("没有可打开此链接的应用"))
             }
             return true
         }
@@ -484,8 +488,8 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
         i.addCategory(Intent.CATEGORY_BROWSABLE)
         if (App.settings.value.openExternalConfirm) {
             UiEvents.external.value = resolveExternal(i, url)
-        } else {
-            try { view.context.startActivity(i) } catch (_: Exception) { }
+        } else if (!com.qingfeng.browser.core.launchExternalIntent(view.context, i, url)) {
+            com.qingfeng.browser.core.Toasts.show(L("没有可打开此链接的应用"))
         }
         return true
     }
@@ -821,10 +825,28 @@ class PageChrome(val tab: Tab, val page: PageState) : WebChromeClient() {
 }
 
 /** 网页通知 */
+data class WebNotification(
+    val id: Long,
+    val time: Long,
+    val host: String,
+    val title: String,
+    val body: String,
+    val url: String,
+)
+
 object WebNotifier {
+    private val _history = kotlinx.coroutines.flow.MutableStateFlow<List<WebNotification>>(emptyList())
+    /** 本次运行收到的网页通知，可在 设置 → 网页通知 中查看 */
+    val history: kotlinx.coroutines.flow.StateFlow<List<WebNotification>> = _history
+
+    fun clearHistory() { _history.value = emptyList() }
+
     fun show(tab: Tab, title: String, body: String, iconUrl: String, url: String) {
         val ctx = App.ctx
         val host = tab.page.host()
+        _history.value = (listOf(
+            WebNotification(System.currentTimeMillis(), System.currentTimeMillis(), host, title, body, url)
+        ) + _history.value).take(100)
         AppScope.launch(Dispatchers.IO) {
             var large: Bitmap? = null
             if (iconUrl.isNotBlank() && (iconUrl.startsWith("https://") || iconUrl.startsWith("http://"))) {

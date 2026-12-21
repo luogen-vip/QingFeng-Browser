@@ -107,7 +107,11 @@ fun RssScreen(args: Map<String, String>) {
         }
 
         val pr = rememberPullRefreshState()
-        PullRefreshBox(state = pr, enabled = true, onRefresh = { AppScope.launch { Rss.refreshAll(); pr.refreshing = false } }) {
+        PullRefreshBox(state = pr, enabled = true, onRefresh = {
+            AppScope.launch {
+                try { Rss.refreshAll() } finally { pr.refreshing = false }
+            }
+        }) {
         LazyColumn(Modifier.fillMaxSize()) {
             item {
                 if (sources.isEmpty()) {
@@ -126,7 +130,7 @@ fun RssScreen(args: Map<String, String>) {
                     val n = itemsMap[s.id]?.size ?: 0
                     SettingRow(
                         title = s.title,
-                        summary = s.url,
+                        summary = errors[s.id]?.let { errorText(it) } ?: s.url,
                         onClick = { open(s.url) },
                         trailing = {
                             QText(n.toString(), color = c.sub, fontSize = 13.sp)

@@ -24,6 +24,9 @@ object SettingsModule {
         Router.register("search_engines") { SearchEnginesScreen() }
         Router.register("search_engine_edit") { SearchEngineEditScreen(it) }
         Router.register("toolbar_edit") { ToolbarEditScreen() }
+        Router.register("ua_presets") { UaPresetsScreen() }
+        Router.register("settings_search") { SettingsSearchScreen() }
+        Router.register("web_notifications") { com.qingfeng.browser.features.notifications.WebNotificationsScreen() }
         Router.register("fonts") { FontsScreen() }
         Router.register("clear_data") { ClearDataScreen() }
         Router.register("site_permissions") { SitePermissionsScreen() }

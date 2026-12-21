@@ -28,6 +28,7 @@ object SettingsModuleBridge {
         Strings.register(com.qingfeng.browser.i18n.enSettings)
         Strings.register(com.qingfeng.browser.i18n.enPasswords)
         Strings.register(com.qingfeng.browser.i18n.enAbout)
+        Strings.register(com.qingfeng.browser.i18n.enExtra)
         Strings.init()
         Tabs.init(ctx)
     }

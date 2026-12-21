@@ -57,7 +57,6 @@ fun AboutScreen() {
     val ctx = LocalContext.current
     val settings by App.settings.collectAsState()
     val busy by UpdateChecker.busy.collectAsState()
-    val lastError by UpdateChecker.lastError.collectAsState()
     val scope = rememberCoroutineScope()
     var version by remember { mutableStateOf("") }
     var update by remember { mutableStateOf<UpdateInfo?>(null) }
@@ -73,8 +72,14 @@ fun AboutScreen() {
         scope.launch {
             val info = try { UpdateChecker.check(force = true) } catch (_: Exception) { null }
             checking = false
-            if (info != null) update = info
-            else Toasts.show(lastError ?: L("已是最新版本"))
+            if (info != null && UpdateChecker.isNewer(info)) {
+                update = info
+            } else if (info != null) {
+                // 查到发行版但版本不比当前新：明确提示已是最新，不能把上一次的网络错误带出来。
+                Toasts.show(L("已是最新版本"))
+            } else {
+                Toasts.show(UpdateChecker.lastError.value ?: L("检查更新失败，请检查网络"))
+            }
         }
     }
 
@@ -114,13 +119,11 @@ fun AboutScreen() {
         }
         item {
             SettingGroup {
-                SettingRow(L("隐私政策")) { Router.push("privacy") }
+                SettingRow(L("隐私政策"), onClick = { Router.push("privacy") })
                 Divider()
-                SettingRow(L("用户协议")) { Router.push("terms") }
+                SettingRow(L("用户协议"), onClick = { Router.push("terms") })
                 Divider()
-                SettingRow(L("开源许可")) { Router.push("licenses") }
-                Divider()
-                SettingRow(L("意见反馈")) { Router.push("feedback") }
+                SettingRow(L("开源许可"), onClick = { Router.push("licenses") })
             }
         }
         item {
@@ -135,11 +138,11 @@ fun AboutScreen() {
     update?.let { info ->
         QDialog(
             onDismiss = { update = null },
-            title = String.format(L("发现新版本 %s"), info.versionName.ifBlank { info.tag }),
+            title = String.format(L("发现新版本 %s"), info.versionName.ifBlank { info.tag.removePrefix("v") }),
             buttons = {
-                QButton(L("稍后再说"), { update = null }, Modifier.weight(1f), style = BtnStyle.Outline)
+                QButton(L("稍后"), { update = null }, Modifier.weight(1f), style = BtnStyle.Outline, fontSize = 14.sp)
                 QButton(
-                    L("下载更新"),
+                    L("下载"),
                     {
                         update = null
                         try {
@@ -149,13 +152,13 @@ fun AboutScreen() {
                             Toasts.show(e.message ?: L("下载失败，请稍后重试"))
                         }
                     },
-                    Modifier.weight(1f), style = BtnStyle.Primary,
+                    Modifier.weight(1f), style = BtnStyle.Primary, fontSize = 14.sp,
                 )
             },
         ) {
             QText(L("更新内容"), color = c.sub, fontSize = 12.sp)
             Spacer(Modifier.height(6.dp))
-            QText(info.notes.ifBlank { L("修复了已知问题并优化了使用体验。") }, fontSize = 14.sp)
+            QText(UpdateChecker.plainNotes(info.notes).ifBlank { L("修复了已知问题并优化了使用体验。") }, fontSize = 14.sp)
         }
     }
 }

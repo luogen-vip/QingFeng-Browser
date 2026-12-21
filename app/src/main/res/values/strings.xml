@@ -7,4 +7,7 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
+    <string name="widget_search_hint">搜索或输入网址</string>
+    <string name="widget_search_action">搜索</string>
+    <string name="widget_search_desc">青枫浏览器搜索框</string>
 </resources>

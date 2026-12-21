@@ -157,7 +157,7 @@ fun QButton(
             .then(if (border) Modifier.border(1.dp, c.divider, shape) else Modifier)
             .alpha(if (enabled) 1f else 0.4f)
             .tap(enabled) { onClick() }
-            .padding(horizontal = 18.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {

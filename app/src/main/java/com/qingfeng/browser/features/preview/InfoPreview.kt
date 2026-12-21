@@ -39,6 +39,7 @@ import com.qingfeng.browser.ui.Divider
 import com.qingfeng.browser.ui.QButton
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.theme.colors
+import com.qingfeng.browser.ui.tap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -53,7 +54,16 @@ private fun iconBitmap(d: Drawable): android.graphics.Bitmap {
     return b
 }
 
-private data class ApkInfo(val label: String, val version: String, val pkg: String, val perms: Int, val icon: android.graphics.Bitmap?)
+private data class ApkPermission(val name: String, val risky: Boolean)
+
+private data class ApkInfo(
+    val label: String,
+    val version: String,
+    val pkg: String,
+    val perms: Int,
+    val icon: android.graphics.Bitmap?,
+    val permissionList: List<ApkPermission>,
+)
 
 /** APK 预览：应用图标、名称、版本、权限数量与安装按钮 */
 @Composable
@@ -61,6 +71,7 @@ fun ApkPreview(path: String) {
     val ctx = LocalContext.current
     var info by remember(path) { mutableStateOf<ApkInfo?>(null) }
     var failed by remember { mutableStateOf(false) }
+    var showPermissions by remember { mutableStateOf(false) }
     LaunchedEffect(path) {
         val r = withContext(Dispatchers.IO) {
             try {
@@ -71,9 +82,16 @@ fun ApkPreview(path: String) {
                 ai.sourceDir = path
                 ai.publicSourceDir = path
                 val icon = try { ai.loadIcon(pm)?.let { iconBitmap(it) } } catch (_: Exception) { null }
+                val permissionList = (pi.requestedPermissions ?: emptyArray()).map { name ->
+                    val risky = try {
+                        val flags = pm.getPermissionInfo(name, 0).protection
+                        (flags and android.content.pm.PermissionInfo.PROTECTION_DANGEROUS) != 0
+                    } catch (_: Exception) { false }
+                    ApkPermission(name, risky)
+                }.sortedByDescending { it.risky }
                 ApkInfo(
                     try { ai.loadLabel(pm).toString() } catch (_: Exception) { File(path).name },
-                    pi.versionName ?: "", pi.packageName, pi.requestedPermissions?.size ?: 0, icon,
+                    pi.versionName ?: "", pi.packageName, permissionList.size, icon, permissionList,
                 )
             } catch (_: Exception) {
                 null
@@ -101,7 +119,10 @@ fun ApkPreview(path: String) {
             Card(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
                 InfoLine(L("包名"), i.pkg)
                 Divider()
-                InfoLine(L("申请权限"), L("%d 项").format(i.perms))
+                InfoLine(
+                    L("申请权限"), L("%d 项，点击查看详情").format(i.perms),
+                    onClick = { showPermissions = true },
+                )
             }
             Spacer(Modifier.height(28.dp))
             QButton(L("安装"), { Downloads.installApkPath(path) }, Modifier.fillMaxWidth(), style = BtnStyle.Primary, icon = "apk")
@@ -110,13 +131,45 @@ fun ApkPreview(path: String) {
             QButton(L("安装"), { Downloads.installApkPath(path) }, Modifier.fillMaxWidth(), style = BtnStyle.Primary, icon = "apk")
         }
     }
+
+    if (showPermissions && info != null) {
+        val data = info!!
+        val risky = data.permissionList.count { it.risky }
+        com.qingfeng.browser.ui.QDialog(
+            onDismiss = { showPermissions = false },
+            title = L("申请权限（%d 项）").format(data.perms),
+            buttons = {
+                QButton(L("关闭"), { showPermissions = false }, Modifier.fillMaxWidth(), style = BtnStyle.Outline)
+            },
+        ) {
+            if (risky > 0) {
+                QText(L("其中 %d 项为敏感权限，安装前请确认是否必要。").format(risky), color = colors().danger, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+            }
+            if (data.permissionList.isEmpty()) {
+                QText(L("此安装包没有声明额外权限。"), color = colors().sub, fontSize = 13.sp)
+            } else {
+                data.permissionList.forEach { p ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                        QText(p.name, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        if (p.risky) QText(L("敏感"), color = colors().danger, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
-private fun InfoLine(k: String, v: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+private fun InfoLine(k: String, v: String, onClick: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (onClick != null) Modifier.tap { onClick() } else Modifier)
+            .padding(vertical = 10.dp),
+    ) {
         QText(k, color = colors().sub, fontSize = 14.sp, modifier = Modifier.width(88.dp))
         QText(v, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        if (onClick != null) QText("›", color = colors().sub, fontSize = 18.sp)
     }
 }
 

@@ -84,12 +84,15 @@ object Router {
     private var lastPushAt = 0L
 
     fun push(name: String, args: Map<String, String> = emptyMap()) {
-        // 页面切换的同一帧里，手指抬起事件可能又落到新页面的某一行上，导致连续打开
-        // “关于 -> 意见反馈 -> 协议”这类层级。这里做一个很短的保护窗口，只拦连续 push。
+        // 只拦截“同一页面、同一参数”的重复入栈，不能用一个全局时间窗拦住所有跳转。
+        // 否则用户刚进关于页就点隐私政策时，第一次点击会被 100~260ms 的防抖吞掉，
+        // 表现为“协议点不动，连点几次才打开”。
         val now = android.os.SystemClock.uptimeMillis()
-        if (lastPushAt != 0L && now - lastPushAt < 260) return
+        val s = stack.value
+        val top = s.lastOrNull()
+        if (top != null && top.name == name && top.args == args && now - lastPushAt < 300) return
         lastPushAt = now
-        stack.value = stack.value + Page(name, args)
+        stack.value = s + Page(name, args)
     }
 
     /** 从设置页进入二级页：把旧栈清掉，只保留 [settings, 目标页]，返回一定回到设置。 */
@@ -100,10 +103,10 @@ object Router {
 
     private var lastPopAt = 0L
 
-    /** 返回 true 表示已消费返回事件。250ms 防抖，避免页面与宿主同时响应一次返回键导致连退两层。 */
+    /** 返回 true 表示已消费返回事件。100ms 防抖，避免页面与宿主同时响应一次返回键导致连退两层。 */
     fun pop(): Boolean {
         val now = android.os.SystemClock.uptimeMillis()
-        if (lastPopAt != 0L && now - lastPopAt < 250) return false
+        if (lastPopAt != 0L && now - lastPopAt < 100) return false
         val s = stack.value
         if (s.isEmpty()) return false
         lastPopAt = now

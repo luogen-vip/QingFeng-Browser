@@ -38,7 +38,13 @@ data class DownloadTask(
 }
 
 /** 任务行中不属于 [DownloadTask] 的附加字段 */
-class TaskExtra(val cookies: String, val tree: String, val ua: String = "")
+class TaskExtra(
+    val cookies: String,
+    val tree: String,
+    val ua: String = "",
+    /** 主线路失败后依次尝试的备用镜像 */
+    val mirrors: List<String> = emptyList(),
+)
 
 private const val COLS =
     "id,url,fileName,filePath,mime,totalBytes,receivedBytes,status,error,referer,createTime,finishTime,source,cookies,tree,ua"

@@ -106,6 +106,13 @@ internal suspend fun runDownload(id: Long, active: ActiveDownload, onBytes: (Lon
         val t = Downloads.task(id)
         if (t == null || !t.running) return
         currentCoroutineContext().ensureActive()
+        // 更新包的 GitHub 直连/镜像可能随时被限速或断开；自动换下一条线路重试，而不是直接失败。
+        if (e is IOException && Downloads.useNextMirror(id)) {
+            try { part.delete() } catch (_: Exception) { }
+            Log.w("Downloads", "download $id failed, retry mirror", e)
+            runDownload(id, active, onBytes)
+            return
+        }
         Log.w("Downloads", "download $id failed", e)
         val reason = when (e) {
             is IOException -> e.message?.takeIf { it.isNotBlank() } ?: L("网络错误")

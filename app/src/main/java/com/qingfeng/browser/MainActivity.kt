@@ -17,7 +17,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -66,6 +68,8 @@ import com.qingfeng.browser.core.launchUrlExternal
 import com.qingfeng.browser.core.readText
 import com.qingfeng.browser.features.downloads.Downloads
 import com.qingfeng.browser.features.update.UpdateChecker
+import com.qingfeng.browser.features.shortcuts.AppShortcuts
+import com.qingfeng.browser.browser.BrowserUi
 import com.qingfeng.browser.ui.BtnStyle
 import com.qingfeng.browser.ui.ConfirmDialog
 import com.qingfeng.browser.ui.Icon
@@ -101,6 +105,7 @@ class MainActivity : ComponentActivity() {
         Tabs.activity = java.lang.ref.WeakReference(this)
         App.foreground.value = true
         Tabs.init(this)
+        AppShortcuts.refresh(this)
         handleIntent(intent)
         try {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
@@ -119,6 +124,25 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         intent ?: return
+        val shortcut = intent.getStringExtra(AppShortcuts.EXTRA_SHORTCUT)
+        if (!shortcut.isNullOrBlank()) {
+            intent.removeExtra(AppShortcuts.EXTRA_SHORTCUT)
+            Router.clear()
+            when (shortcut) {
+                AppShortcuts.KEY_DOWNLOADS -> Router.push("downloads")
+                AppShortcuts.KEY_BOOKMARKS -> Router.push("bookmarks")
+                AppShortcuts.KEY_HISTORY -> Router.push("history")
+                AppShortcuts.KEY_INCOGNITO -> {
+                    Tabs.setIncognitoMode(true)
+                    if (Tabs.current == null) Tabs.newTab(incognito = true)
+                }
+                AppShortcuts.KEY_SEARCH -> {
+                    if (Tabs.current == null) Tabs.newTab()
+                    BrowserUi.addressing.value = true
+                }
+            }
+            return
+        }
         val action = intent.action ?: return
         val data = intent.data
         when (action) {
@@ -143,8 +167,13 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
                 val stream = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-                if (stream != null) openSharedDocument(stream)
-                else if (!text.isNullOrBlank()) pendingShareText = text
+                if (stream != null) {
+                    openSharedDocument(stream)
+                } else if (!text.isNullOrBlank()) {
+                    // 应用已经在前台时 onNewIntent 不会再次触发 onResume；
+                    // 之前把文本放进 pendingShareText 等 onResume，导致“分享到青枫没反应”。
+                    handleSharedText(text)
+                }
                 return
             }
             Intent.ACTION_WEB_SEARCH -> {
@@ -175,6 +204,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun handleSharedText(text: String) {
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        val m = Regex("https?://\\S+").find(clean)
+        Router.clear()
+        if (m != null) Tabs.openUrl(m.value.trimEnd('。', '，', ',', '.', '）', ')'))
+        else Tabs.openInput(clean)
+    }
+
     private fun queryDisplayName(uri: Uri): String {
         try {
             contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -198,9 +236,7 @@ class MainActivity : ComponentActivity() {
         checkMobileData()
         pendingShareText?.let { text ->
             pendingShareText = null
-            val m = Regex("https?://\\S+").find(text)
-            Router.clear()
-            if (m != null) Tabs.openUrl(m.value) else Tabs.openInput(text)
+            handleSharedText(text)
         }
     }
 
@@ -305,6 +341,7 @@ private fun AppRoot() {
         ToastHost()
         if (fs != -1) FullscreenVideo(fs)
         com.qingfeng.browser.features.downloads.DownloadConfirmHost()
+        com.qingfeng.browser.features.downloads.DownloadFinishedHost()
         if (MainActivity.mobileDialog.value) {
             var never by remember { mutableStateOf(false) }
             com.qingfeng.browser.ui.QDialog(
@@ -329,21 +366,26 @@ private fun AppRoot() {
     }
 }
 
-/** 二级页面：右侧滑入覆盖 */
+/** 二级页面：右侧滑入覆盖。用 AnimatedContent 保留退场页面，避免返回时闪一下浏览器首页。 */
 @Composable
 private fun SubPageHost(stack: List<Router.Page>) {
-    val top = stack.lastOrNull() ?: return
-    @Suppress("UNCHECKED_CAST")
-    val page = Router.registry[top.name] ?: return
-    // 保留每个二级页面的滚动位置：从设置项进入子页再返回时，仍停留在刚才的位置。
+    // 保留每个二级页面的滚动位置：key 只跟页面本身有关，不能带 stack.size，
+    // 否则从协议页返回关于页时会被当成新页面，滚动位置丢失并出现闪屏。
     val stateHolder = rememberSaveableStateHolder()
-    val key = "${stack.size}:${top.name}:${top.args.hashCode()}"
-    AnimatedVisibility(visible = true, enter = slideInHorizontally(tween(220)) { it } + fadeIn(), exit = fadeOut()) {
+    AnimatedContent(
+        targetState = stack.lastOrNull(),
+        transitionSpec = {
+            (slideInHorizontally(tween(220)) { it } + fadeIn(tween(140))) togetherWith fadeOut(tween(120))
+        },
+        label = "subpage",
+    ) { top ->
+        if (top == null) return@AnimatedContent
+        val page = Router.registry[top.name] ?: return@AnimatedContent
+        val key = "${top.name}:${top.args.hashCode()}"
         Box(Modifier.fillMaxSize().background(com.qingfeng.browser.ui.theme.colors().bg)) {
             stateHolder.SaveableStateProvider(key) { page(top.args) }
         }
     }
-    // 返回统一由页面自身的 BackHandler/ModulePage 处理；这里再注册会导致一次返回退两层。
 }
 
 @Composable

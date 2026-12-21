@@ -190,6 +190,44 @@ fun shareFile(ctx: Context, file: File, mime: String = "*/*") {
     } catch (_: Exception) { }
 }
 
+/**
+ * 启动一个外部应用 Intent。失败时做三层兜底：
+ * 1. 去掉 package 再试一次（应用被卸载/包名变化时仍能走系统选择器）；
+ * 2. 使用 intent:// 里的 browser_fallback_url；
+ * 3. 用原始 URL 发起 ACTION_VIEW。
+ * 只有全部失败才返回 false，由调用方提示“没有可打开此链接的应用”。
+ */
+fun launchExternalIntent(ctx: Context, intent: Intent, fallbackUrl: String = ""): Boolean {
+    fun start(i: Intent): Boolean = try {
+        ctx.startActivity(if (ctx !is android.app.Activity) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else i)
+        true
+    } catch (_: Exception) {
+        false
+    }
+    if (start(Intent(intent))) return true
+
+    val noPackage = Intent(intent).apply { setPackage(null); component = null }
+    if (start(noPackage)) return true
+
+    val browserFallback = try { intent.getStringExtra("browser_fallback_url") } catch (_: Exception) { null }
+    if (!browserFallback.isNullOrBlank()) {
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(browserFallback))
+        if (start(view)) return true
+    }
+    if (fallbackUrl.isNotBlank() && fallbackUrl != intent.dataString) {
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl))
+        if (start(view)) return true
+    }
+    // 最后尝试系统选择器，避免 resolveActivity 因包可见性返回 null 而误报没有应用。
+    return try {
+        val chooser = Intent.createChooser(Intent(intent).apply { setPackage(null); component = null }, L("打开方式"))
+        ctx.startActivity(if (ctx !is android.app.Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else chooser)
+        true
+    } catch (_: Exception) {
+        false
+    }
+}
+
 fun openFileWith(ctx: Context, file: File, mime: String = "*/*") {
     val uri = fileUri(ctx, file)
     val i = Intent(Intent.ACTION_VIEW).apply {
@@ -198,6 +236,20 @@ fun openFileWith(ctx: Context, file: File, mime: String = "*/*") {
     }
     try {
         ctx.startActivity(i)
+    } catch (_: Exception) {
+        Toasts.show(L("没有可打开此文件的应用"))
+    }
+}
+
+/** 用其他应用打开：始终显示选择器，和“分享”区分开。 */
+fun openFileWithChooser(ctx: Context, file: File, mime: String = "*/*") {
+    val uri = fileUri(ctx, file)
+    val i = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, mime)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        ctx.startActivity(Intent.createChooser(i, L("用其他应用打开")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     } catch (_: Exception) {
         Toasts.show(L("没有可打开此文件的应用"))
     }

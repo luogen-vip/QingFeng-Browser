@@ -59,6 +59,8 @@ fun BrowserMenuSheet(tab: Tab) {
     var siteInfo by remember { mutableStateOf(false) }
     val page = tab.page
     val hasPage = !tab.showHome && page.url.isNotBlank()
+    val downloadTasks by com.qingfeng.browser.features.downloads.Downloads.tasks.collectAsState()
+    val activeDownloads = downloadTasks.count { it.active && !com.qingfeng.browser.features.downloads.Downloads.isConfirming(it.id) }
 
     ToolSheet(
         onDismiss = { BrowserUi.menu.value = false },
@@ -83,10 +85,13 @@ fun BrowserMenuSheet(tab: Tab) {
             MenuEntry("share", L("分享网页"), { shareText(App.ctx, page.url) }, show = hasPage),
             MenuEntry("copy", L("复制链接"), { copyToClipboard(App.ctx, page.url) }, show = hasPage),
             MenuEntry("open_in_new", L("新标签打开"), { Tabs.newTab(page.url) }, show = hasPage),
+            MenuEntry("home", L("添加到桌面"), {
+                com.qingfeng.browser.features.shortcuts.SiteShortcut.pin(App.ctx, page.title, page.url)
+            }, show = hasPage),
             MenuEntry(if (Bookmarks.isBookmarked(page.url)) "star_filled" else "star", L("收藏书签"), { bookmarkDialog = true }, show = hasPage, keepOpen = true),
             MenuEntry("bookmark", L("书签"), { Router.push("bookmarks") }),
             MenuEntry("history", L("历史记录"), { Router.push("history") }),
-            MenuEntry("download", L("下载管理"), { Router.push("downloads") }),
+            MenuEntry("download", L("下载管理"), { Router.push("downloads") }, trailing = if (activeDownloads > 0) activeDownloads.toString() else ""),
             MenuEntry("find", L("页内查找"), { BrowserUi.finding.value = true }, show = hasPage),
             MenuEntry("arrow_up", L("回到顶部"), {
                 val wv = tab.page.webView
@@ -110,13 +115,18 @@ fun BrowserMenuSheet(tab: Tab) {
                 }
             }, show = hasPage),
             MenuEntry("text_size", L("文字大小"), { textSize = true }, keepOpen = true),
-            MenuEntry("desktop", if (settings.desktopMode) L("切换为手机模式") else L("切换为电脑模式"), {
-                val next = !settings.desktopMode
-                SettingsStore.update { it.copy(desktopMode = next, userAgentMode = if (next) "desktop" else "mobile") }
-                Engine.applyRuntimeSettings()
-                Toasts.show(if (next) L("已切换为电脑模式") else L("已切换为手机模式"))
-            }),
-            MenuEntry("adblock", if (settings.blockAds) L("广告拦截：开") else L("广告拦截：关"), {
+            MenuEntry("audio", L("当音频听"), { Listen.start(tab) }, show = hasPage),
+            MenuEntry(
+                if (settings.desktopMode || settings.userAgentMode == "desktop") "mobile" else "desktop",
+                if (settings.desktopMode || settings.userAgentMode == "desktop") L("切换为手机模式") else L("切换为电脑模式"),
+                {
+                    val next = !(settings.desktopMode || settings.userAgentMode == "desktop")
+                    SettingsStore.update { it.copy(desktopMode = next, userAgentMode = if (next) "desktop" else "mobile") }
+                    Engine.applyRuntimeSettings()
+                    Toasts.show(if (next) L("已切换为电脑模式") else L("已切换为手机模式"))
+                },
+            ),
+            MenuEntry("adblock", if (settings.blockAds) L("广告拦截：已开启") else L("广告拦截：已关闭"), {
                 val next = !settings.blockAds
                 SettingsStore.update { it.copy(blockAds = next) }
                 Toasts.show(if (next) L("广告拦截已开启") else L("广告拦截已关闭"))

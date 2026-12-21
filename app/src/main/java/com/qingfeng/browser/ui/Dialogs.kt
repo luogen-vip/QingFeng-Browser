@@ -356,7 +356,7 @@ fun ToolSheet(
                         Column(
                             Modifier
                                 .weight(1f)
-                                .height(86.dp)
+                                .height(98.dp)
                                 .tap {
                                     if (!item.keepOpen) onDismiss()
                                     item.onClick()
@@ -365,17 +365,27 @@ fun ToolSheet(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            Box(
-                                Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(c.field),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                // 工具格保持中性色，仅危险操作使用红色，避免整片按钮发蓝。
-                                Icon(item.icon, tint = if (item.danger) c.danger else c.icon, size = 23.dp)
+                            Box {
+                                Box(
+                                    Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(c.field),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    // 工具格保持中性色，仅危险操作使用红色，避免整片按钮发蓝。
+                                    Icon(item.icon, tint = if (item.danger) c.danger else c.icon, size = 23.dp)
+                                }
+                                if (item.trailing.isNotBlank()) {
+                                    QText(
+                                        item.trailing, color = c.onPrimary, fontSize = 9.sp,
+                                        modifier = Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp)
+                                            .clip(RoundedCornerShape(8.dp)).background(c.primary)
+                                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                                    )
+                                }
                             }
                             Spacer(Modifier.height(6.dp))
                             QText(
-                                item.label, color = if (item.danger) c.danger else c.text, fontSize = 12.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                item.label, color = if (item.danger) c.danger else c.text, fontSize = 11.5.sp,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth(), align = TextAlign.Center,
                             )
                         }

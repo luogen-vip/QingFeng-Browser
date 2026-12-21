@@ -492,12 +492,15 @@ fun resolveExternal(i: Intent, url: String): UiEvents.ExternalReq {
     var icon: android.graphics.Bitmap? = null
     var pkg: String? = null
     try {
-        val resolved = ctx.packageManager.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY)
+        val query = Intent(i)
+        // 查询时不要强制 package，否则某些应用会把自己的 Activity 误判成唯一结果。
+        // startActivity 时仍使用原始 i（保留 intent:// 中的 package/scheme）。
+        val resolved = ctx.packageManager.resolveActivity(query, PackageManager.MATCH_DEFAULT_ONLY)
         if (resolved != null && resolved.activityInfo != null) {
             pkg = resolved.activityInfo.packageName
             label = resolved.activityInfo.loadLabel(ctx.packageManager).toString()
             (resolved.activityInfo.loadIcon(ctx.packageManager) as? BitmapDrawable)?.bitmap?.let { icon = it }
         }
     } catch (_: Exception) { }
-    return UiEvents.ExternalReq(url, label, icon, pkg)
+    return UiEvents.ExternalReq(url, label, icon, pkg, Intent(i))
 }

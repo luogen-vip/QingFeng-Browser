@@ -98,6 +98,7 @@ fun EventHosts(tab: Tab) {
     val context = LocalContext.current
     var pendingPerm by remember { mutableStateOf<UiEvents.PermReq?>(null) }
     var pendingRemember by remember { mutableStateOf(false) }
+    var imageSearchSrc by remember { mutableStateOf<String?>(null) }
     val runtimePermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         val p = pendingPerm
         pendingPerm = null
@@ -175,11 +176,19 @@ fun EventHosts(tab: Tab) {
                 QButton(L("取消"), { UiEvents.external.value = null }, Modifier.weight(1f), style = BtnStyle.Outline)
                 QButton(L("打开"), {
                     UiEvents.external.value = null
-                    try {
-                        val i = Intent(Intent.ACTION_VIEW, Uri.parse(e.url))
-                        e.pkg?.let { i.setPackage(it) }
-                        App.ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    } catch (_: Exception) { com.qingfeng.browser.core.Toasts.show(L("没有可打开此链接的应用")) }
+                    // 必须复用 handleNavigation 解析出的 Intent。intent:// 链接的 scheme/package
+                    // 都在 Intent 里，拿原始 URL 重新构造 ACTION_VIEW 会丢掉这些信息。
+                    val fallback = try { Intent(Intent.ACTION_VIEW, Uri.parse(e.url)) } catch (_: Exception) { null }
+                    val target = e.intent?.let { Intent(it) } ?: fallback
+                    var ok = false
+                    if (target != null) {
+                        if (target.component == null && target.`package` == null && !e.pkg.isNullOrBlank()) {
+                            // 系统给出了明确的应用时优先打开它；失败后 launchExternalIntent 会去掉包名重试。
+                            target.setPackage(e.pkg)
+                        }
+                        ok = com.qingfeng.browser.core.launchExternalIntent(App.ctx, target, e.url)
+                    }
+                    if (!ok) com.qingfeng.browser.core.Toasts.show(L("没有可打开此链接的应用"))
                 }, Modifier.weight(1f), style = BtnStyle.Primary)
             },
         ) {
@@ -198,7 +207,8 @@ fun EventHosts(tab: Tab) {
         val items = when (m.kind) {
             "image", "imagelink" -> listOf(
                 MenuEntry("download", L("保存图片"), { Downloads.saveImage(m.src, com.qingfeng.browser.core.Http.ua(), tab.page.url) }),
-                MenuEntry("image", L("查看图片"), { Tabs.openUrl(m.src, newTab = true) }),
+                MenuEntry("image", L("查看图片"), { com.qingfeng.browser.features.preview.ImageViewer.open(m.src, tab.page.url) }),
+                MenuEntry("search", L("以图搜图"), { imageSearchSrc = m.src }),
                 MenuEntry("copy", L("复制图片链接"), { copyToClipboard(App.ctx, m.src) }),
                 MenuEntry("share", L("分享图片链接"), { shareText(App.ctx, m.src) }),
             ) + if (m.url.isNotBlank()) listOf(MenuEntry("open_in_new", L("打开链接"), { Tabs.openUrl(m.url, newTab = true) })) else emptyList()
@@ -218,6 +228,34 @@ fun EventHosts(tab: Tab) {
             else -> listOf(MenuEntry("copy", L("复制"), { copyToClipboard(App.ctx, m.text) }))
         }
         ListMenu(items, onDismiss = { UiEvents.contextMenu.value = null }, title = m.title.ifBlank { m.text.ifBlank { m.src.ifBlank { m.url } } })
+    }
+
+    imageSearchSrc?.let { src ->
+        val encoded = Uri.encode(src)
+        val engines = listOf(
+            L("Google  Lens") to "https://lens.google.com/uploadbyurl?url=$encoded",
+            L("百度识图") to "https://graph.baidu.com/upload?image=$encoded&tn=pc&from=pc",
+            L("Bing 以图搜图") to "https://www.bing.com/images/searchbyimage/upload?cbir=sbi&imgurl=$encoded",
+            L("搜狗识图") to "https://pic.sogou.com/pic/searchByImage.jsp?picUrl=$encoded",
+        )
+        QDialog(
+            onDismiss = { imageSearchSrc = null },
+            title = L("以图搜图"),
+            buttons = {
+                QButton(L("取消"), { imageSearchSrc = null }, Modifier.fillMaxWidth(), style = BtnStyle.Outline)
+            },
+        ) {
+            QText(L("选择搜索引擎，用这张图片搜索相似内容。"), color = c.sub, fontSize = 12.sp)
+            Spacer(Modifier.height(10.dp))
+            engines.forEach { (name, url) ->
+                QButton(name, {
+                    imageSearchSrc = null
+                    com.qingfeng.browser.core.Router.clear()
+                    Tabs.openUrl(url)
+                }, Modifier.fillMaxWidth(), style = BtnStyle.Outline, height = 40.dp, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+            }
+        }
     }
 
     // 文件选择
@@ -304,13 +342,13 @@ fun UpdatePromptHost() {
     info?.let { i ->
         QDialog(
             onDismiss = { UpdateChecker.later(i) },
-            title = fmt(L("发现新版本 %s"), i.tag),
+            title = fmt(L("发现新版本 %s"), i.versionName.ifBlank { i.tag.removePrefix("v") }),
             buttons = {
-                QButton(L("稍后再说"), { UpdateChecker.later(i) }, Modifier.weight(1f), style = BtnStyle.Outline)
-                QButton(L("下载更新"), { UpdateChecker.pendingPrompt.value = null; UpdateChecker.download(App.ctx, i) }, Modifier.weight(1f), style = BtnStyle.Primary)
+                QButton(L("稍后"), { UpdateChecker.later(i) }, Modifier.weight(1f), style = BtnStyle.Outline, fontSize = 14.sp)
+                QButton(L("下载"), { UpdateChecker.pendingPrompt.value = null; UpdateChecker.download(App.ctx, i) }, Modifier.weight(1f), style = BtnStyle.Primary, fontSize = 14.sp)
             },
         ) {
-            QText(i.notes.trim().take(600).ifBlank { L("修复已知问题并优化体验") }, fontSize = 13.sp, color = colors().sub)
+            QText(UpdateChecker.plainNotes(i.notes).take(600).ifBlank { L("修复已知问题并优化体验") }, fontSize = 13.sp, color = colors().sub)
             Spacer(Modifier.height(8.dp))
             QText(if (i.sizeBytes > 0) fmt(L("安装包大小：%s"), fmtSize(i.sizeBytes)) else "", fontSize = 12.sp, color = colors().sub)
             QText(L("下载在后台进行，不影响继续浏览网页"), fontSize = 12.sp, color = colors().sub)

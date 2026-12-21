@@ -79,9 +79,15 @@ object BrowserUi {
 @Composable
 fun BrowserScreen() {
     val settings by App.settings.collectAsState()
-    Tabs.normal.collectAsState(); Tabs.incognito.collectAsState(); Tabs.currentId.collectAsState(); Tabs.incognitoMode.collectAsState()
+    // 必须读取 collectAsState().value，而不是只调用 collectAsState()。
+    // 后者不会把当前标签/标签列表登记为组合依赖，切换标签后界面可能仍停在旧页面，
+    // 表现为“反馈提交后回到首页”“查看图片没反应”等。
+    val normalTabs by Tabs.normal.collectAsState()
+    val incognitoTabs by Tabs.incognito.collectAsState()
+    val currentId by Tabs.currentId.collectAsState()
     Tabs.fullscreen.collectAsState()
-    val tab = Tabs.current ?: return
+    if (normalTabs.isEmpty() && incognitoTabs.isEmpty()) return
+    val tab = Tabs.byId(currentId) ?: return
     val c = colors()
     val addressing by BrowserUi.addressing.collectAsState()
     val overview by BrowserUi.overview.collectAsState()
@@ -98,6 +104,13 @@ fun BrowserScreen() {
         settings.forceZoom, settings.webFont, settings.webDarkMode, settings.telMailLinkify,
         settings.desktopMode, settings.userAgentMode, settings.customUA,
     ) { Tabs.onSettingsChanged() }
+    // 前台每 10 分钟静默检查一次更新。仓库刚发布新版本时无需重启 App 也能弹提示。
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(10 * 60_000L)
+            if (App.foreground.value) com.qingfeng.browser.features.update.UpdateChecker.autoCheck()
+        }
+    }
     LaunchedEffect(tab.page.loading, refreshing) {
         if (!tab.page.loading && refreshing) { BrowserUi.pullRefreshing.value = false; BrowserUi.pullContainer?.finishRefresh() }
     }
@@ -106,6 +119,7 @@ fun BrowserScreen() {
     }
 
     BackHandler {
+        if (Listen.active.value) { Listen.stop(); return@BackHandler }
         val fs = Tabs.fullscreen.value
         if (fs != -1) { MainActivityRef.get()?.exitFullscreen(fs); return@BackHandler }
         if (addressing) { BrowserUi.addressing.value = false; return@BackHandler }
@@ -156,6 +170,7 @@ fun BrowserScreen() {
         if (overview) TabOverview { BrowserUi.overview.value = false }
         if (menu) BrowserMenuSheet(tab)
         EventHosts(tab)
+        ListenModeOverlay()
         if (tab.readerActive) com.qingfeng.browser.features.reader.ReaderSheet(tab.id) { tab.readerActive = false }
         // 关掉朗读面板后仍有一个常驻小条，随时暂停/继续，不用重新进菜单
         if (!tab.showHome && !tab.readerActive && tab.page.errorPage == null) {

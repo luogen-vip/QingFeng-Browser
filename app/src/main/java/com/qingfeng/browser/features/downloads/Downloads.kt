@@ -18,6 +18,7 @@ import com.qingfeng.browser.core.guessFileName
 import com.qingfeng.browser.core.installApk
 import com.qingfeng.browser.core.mimeOf
 import com.qingfeng.browser.core.openFileWith
+import com.qingfeng.browser.core.openFileWithChooser
 import com.qingfeng.browser.core.shareFile
 import com.qingfeng.browser.features.preview.isPreviewable
 import kotlinx.coroutines.Dispatchers
@@ -72,6 +73,9 @@ object Downloads {
     private val _pendingInstall = MutableStateFlow<String?>(null)
     /** 等待“安装未知应用”授权后要安装的 APK 路径 */
     val pendingInstall: StateFlow<String?> = _pendingInstall
+    private val _finished = MutableStateFlow<Long?>(null)
+    /** 刚刚下载完成、需要在界面底部提示“打开/安装”的任务 */
+    val finished: StateFlow<Long?> = _finished
 
     private val extras = ConcurrentHashMap<Long, TaskExtra>()
     private val confirming = ConcurrentHashMap<Long, Boolean>()
@@ -103,6 +107,16 @@ object Downloads {
 
     internal fun task(id: Long): DownloadTask? = _tasks.value.firstOrNull { it.id == id }
     internal fun extra(id: Long): TaskExtra = extras[id] ?: TaskExtra("", "")
+
+    /** 主线路失败后切换到下一个备用镜像；返回是否还有镜像可试。 */
+    internal fun useNextMirror(id: Long): Boolean = synchronized(lock) {
+        val t = task(id) ?: return false
+        val e = extras[id] ?: return false
+        val next = e.mirrors.firstOrNull() ?: return false
+        extras[id] = TaskExtra(e.cookies, e.tree, e.ua, e.mirrors.drop(1))
+        edit(id) { it.copy(url = next, receivedBytes = 0, totalBytes = 0, error = "") }
+        true
+    }
     internal fun isConfirming(id: Long): Boolean = confirming.containsKey(id)
 
     /** 修改任务：更新内存镜像并异步写库。线程安全。 */
@@ -225,7 +239,25 @@ object Downloads {
         referer: String?,
         suggestedName: String? = null,
         skipConfirm: Boolean = false,
+        mirrors: List<String> = emptyList(),
     ): Long {
+        // 用户指定了外部下载器时，把下载链接直接交给它处理；应用内更新等内部任务仍走内置下载。
+        val external = App.settings.value.externalDownloader
+        if (!skipConfirm && external.isNotBlank()) {
+            val sent = try {
+                val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    setPackage(external)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(i)
+                true
+            } catch (_: Exception) { false }
+            if (sent) {
+                Toasts.show(L("已交给外部下载器"))
+                return -1
+            }
+            Toasts.show(L("外部下载器不可用，已改用内置下载"))
+        }
         val base = suggestedName?.takeIf { it.isNotBlank() } ?: guessFileName(url, contentDisposition, mimeType)
         val name = freeName(Files.root(ctx), base)
         val mime = if (mimeType.isNullOrBlank()) mimeOf(name) else mimeType
@@ -238,10 +270,12 @@ object Downloads {
         }
         val now = System.currentTimeMillis()
         val t = DownloadTask(id, url, name, "", mime, 0, 0, DownloadTask.STATUS_WAITING, "", referer ?: "", now, 0, 0)
-        addTask(t, TaskExtra(cookies, tree, userAgent ?: ""))
+        addTask(t, TaskExtra(cookies, tree, userAgent ?: "", mirrors.distinct().filter { it != url }))
         if (skipConfirm) {
+            Toasts.show(L("开始下载：%s").format(name))
             startService()
         } else {
+            Toasts.show(L("已添加下载任务：%s").format(name))
             confirming[id] = true
             enqueueConfirm(ConfirmRequest(id, url, userAgent, contentDisposition, mimeType, referer, tree.ifBlank { null }))
         }
@@ -266,12 +300,13 @@ object Downloads {
             if (task(req.id) == null) return
             val ck = cookieHeader(req.url)
             saveExtra(req.id, ck, treeUri)
-            extras[req.id] = TaskExtra(ck, treeUri, req.userAgent ?: "")
+            extras[req.id] = TaskExtra(ck, treeUri, req.userAgent ?: "", extras[req.id]?.mirrors ?: emptyList())
             dbExec.execute { try { TaskStore.setUserAgent(req.id, req.userAgent ?: "") } catch (_: Exception) { } }
             val finalName = freeName(Files.root(ctx), fileName, skipId = req.id)
             edit(req.id) { it.copy(fileName = finalName, mime = if (req.mimeType.isNullOrBlank()) mimeOf(finalName) else it.mime) }
         }
         startService()
+        Toasts.show(L("开始下载：%s").format(fileName))
         nextConfirm()
     }
 
@@ -300,6 +335,7 @@ object Downloads {
         val now = System.currentTimeMillis()
         val t = DownloadTask(id, url, name, "", mime, 0, 0, DownloadTask.STATUS_WAITING, "", referer ?: "", now, 0, 1)
         addTask(t, TaskExtra(cookies, tree, userAgent ?: ""))
+        Toasts.show(L("开始保存图片：%s").format(name))
         startService()
         return id
     }
@@ -485,6 +521,32 @@ object Downloads {
         Router.push("downloads")
     }
 
+    /** 用其他应用打开：和“分享”不同，始终弹出系统选择器。 */
+    fun openWithTask(ctx: Context, id: Long) {
+        val t = task(id) ?: return
+        if (isTree(t.filePath)) { openTreeDocument(ctx, t); return }
+        val f = resolveFile(ctx, t) ?: run { Toasts.show(L("文件不存在或已被移除")); return }
+        openFileWithChooser(ctx, f, t.mime.ifBlank { mimeOf(t.fileName) })
+    }
+
+    /** 重新下载：保留文件名，清空进度和旧文件，重新排队。 */
+    fun restart(id: Long) {
+        val t = task(id) ?: return
+        canceller?.invoke(id)
+        val dir = Files.root(ctx)
+        File(dir, t.fileName + ".part").delete()
+        if (t.done && File(dir, t.fileName).exists()) {
+            // 已完成的任务重新下载时不要覆盖原文件，自动改成 name (2).ext。
+            val newName = freeName(dir, t.fileName, skipId = id)
+            if (newName != t.fileName) edit(id) { it.copy(fileName = newName, filePath = "", mime = mimeOf(newName)) }
+        }
+        edit(id) { it.copy(status = DownloadTask.STATUS_WAITING, filePath = "", receivedBytes = 0, totalBytes = 0, error = "", finishTime = 0) }
+        Toasts.show(L("已重新加入下载：%s").format(t.fileName))
+        startService()
+    }
+
+    fun clearFinishedEvent() { _finished.value = null }
+
     fun installApkFile(ctx: Context, id: Long) {
         val t = task(id) ?: return
         if (isTree(t.filePath)) { openTreeDocument(ctx, t); return }
@@ -557,9 +619,14 @@ object Downloads {
             .setContentIntent(open)
             .addAction(0, L("打开"), open)
         if (t.apk) {
+            // 通知栏显示 APK 自己的 launcher 图标；损坏/没有图标时才退回默认小图标。
+            try {
+                resolveFile(ctx, t)?.absolutePath?.let { com.qingfeng.browser.features.preview.apkBitmap(it) }?.let { b.setLargeIcon(it) }
+            } catch (_: Exception) { }
             b.addAction(0, L("立即安装"), Notifications.appIntent(ctx, ACTION_INSTALL_APK, t.id.toString(), (t.id * 4 + 2).toInt()))
         }
         Notifications.notify(ctx, (t.id * 4 + 3).toInt(), b.build())
+        if (App.foreground.value) _finished.value = t.id
     }
 
     internal fun notifyFail(t: DownloadTask) {
