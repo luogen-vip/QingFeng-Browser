@@ -208,6 +208,7 @@ fun EventHosts(tab: Tab) {
             "image", "imagelink" -> listOf(
                 MenuEntry("download", L("保存图片"), { Downloads.saveImage(m.src, com.qingfeng.browser.core.Http.ua(), tab.page.url) }),
                 MenuEntry("image", L("查看图片"), { com.qingfeng.browser.features.preview.ImageViewer.open(m.src, tab.page.url) }),
+                MenuEntry("image", L("看图模式"), { tab.page.webView?.let { openWebGallery(it, m.src) } }),
                 MenuEntry("search", L("以图搜图"), { imageSearchSrc = m.src }),
                 MenuEntry("copy", L("复制图片链接"), { copyToClipboard(App.ctx, m.src) }),
                 MenuEntry("share", L("分享图片链接"), { shareText(App.ctx, m.src) }),
@@ -250,7 +251,7 @@ fun EventHosts(tab: Tab) {
             engines.forEach { (name, url) ->
                 QButton(name, {
                     imageSearchSrc = null
-                    com.qingfeng.browser.core.ImageSearch.open(name, src)
+                    com.qingfeng.browser.core.ImageSearch.open(name, src, tab.page.url)
                 }, Modifier.fillMaxWidth(), style = BtnStyle.Outline, height = 40.dp, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
             }

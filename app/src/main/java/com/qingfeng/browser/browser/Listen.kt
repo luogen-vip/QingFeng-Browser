@@ -4,10 +4,12 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.WebView
+import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.AppScope
 import com.qingfeng.browser.core.Http
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.Toasts
+import com.qingfeng.browser.features.listen.ListenService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,10 +48,12 @@ object Listen {
     private var seekHoldUntil = 0L
     private var rateHoldUntil = 0L
     private var oldGesture = true
+    private val coverCache = HashMap<Int, String>()
+    private var lastCaptureAt = 0L
 
     private const val SCRIPT = """(function(){
       if(window.__qfListen) return 'ok';
-      var list=[];var cur=0;
+      var list=[];var cur=0;var wantPlay=true;var rate=1;
       function resolve(u){try{return new URL(u,location.href).href}catch(e){return u||''}}
       function all(){
         try{
@@ -101,7 +105,7 @@ object Listen {
         return document.title||'';
       }
       function info(){
-        var v=list[cur];
+        var v=ensure();
         return {ok:!!v,index:cur,count:list.length,current:v?(v.currentTime||0):0,
           duration:v?(isFinite(v.duration)?v.duration:0):0,paused:v?v.paused:true,
           rate:v?v.playbackRate:1,title:v?titleOf(v):(document.title||''),host:location.hostname||'',
@@ -109,23 +113,41 @@ object Listen {
       }
       function wake(v){
         try{
-          if(v.__qfSrc){v.src=v.__qfSrc;v.load();}
-          v.__qfDead=false;
+          if(v.__qfSrc){
+            var t=Number(v.__qfTime)||0;
+            v.src=v.__qfSrc;v.load();
+            if(t>0){
+              var restore=function(){try{v.currentTime=t}catch(e){};v.removeEventListener('loadedmetadata',restore);};
+              v.addEventListener('loadedmetadata',restore);
+            }
+          }
+          v.__qfDead=false;v.playbackRate=rate;
         }catch(e){}
       }
       function sleep(v){
         try{
+          v.__qfTime=v.currentTime||0;
           if(!v.__qfSrc) v.__qfSrc=v.currentSrc||v.src||v.getAttribute('src')||'';
           v.pause();v.removeAttribute('src');v.load();
         }catch(e){}
       }
       function play(v){
-        try{v.muted=false;v.volume=1;var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}
+        try{wantPlay=true;v.playbackRate=rate;v.muted=false;v.volume=1;var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}
+      }
+      function ensure(){
+        try{
+          var v=list[cur];
+          if(!v||!v.isConnected||v.__qfDead){list=all();if(!list.length)return null;cur=Math.max(0,Math.min(list.length-1,cur));v=list[cur];wake(v);}
+          return v;
+        }catch(e){return null;}
       }
       window.__qfListenStart=function(startAt){
         list=all();
         if(!list.length) return JSON.stringify({ok:false,count:0});
         cur=Math.max(0,Math.min(list.length-1,Number(startAt)||0));
+        rate=Number(window.__qfListenRate)||Number(list[cur].playbackRate)||1;
+        window.__qfListenRate=rate;
+        wantPlay=true;
         wake(list[cur]);play(list[cur]);
         return JSON.stringify(info());
       };
@@ -146,13 +168,13 @@ object Listen {
         return '';
       };
       window.__qfListenCmd=function(cmd,arg){
-        var v=list[cur];if(!v)return JSON.stringify({ok:false});
+        var v=ensure();if(!v)return JSON.stringify({ok:false});
         try{
-          if(cmd==='toggle'){if(v.paused)play(v);else v.pause();}
-          else if(cmd==='pause'){v.pause();}
+          if(cmd==='toggle'){if(v.paused)play(v);else{v.pause();wantPlay=false;}}
+          else if(cmd==='pause'){v.pause();wantPlay=false;}
           else if(cmd==='mute'){v.muted=!!Number(arg);}
           else if(cmd==='seek'){v.currentTime=Number(arg)||0;}
-          else if(cmd==='rate'){v.playbackRate=Number(arg)||1;}
+          else if(cmd==='rate'){rate=Number(arg)||1;window.__qfListenRate=rate;v.playbackRate=rate;}
           else if(cmd==='next'||cmd==='prev'){
             sleep(v);
             var n=list.length;
@@ -165,6 +187,22 @@ object Listen {
         }catch(e){}
         return JSON.stringify(info());
       };
+      window.__qfListenResume=function(){
+        var v=ensure();if(!v)return JSON.stringify({ok:false});
+        if(wantPlay)play(v);else v.pause();
+        return JSON.stringify(info());
+      };
+      function frameOf(v){
+        try{
+          var c=document.createElement('canvas');
+          var w=Math.min(720,v.videoWidth||720);
+          var h=Math.round(w*(v.videoHeight||w)/(v.videoWidth||w))||w;
+          c.width=w;c.height=h;
+          c.getContext('2d').drawImage(v,0,0,w,h);
+          return c.toDataURL('image/jpeg',0.82);
+        }catch(e){return '';}
+      }
+      window.__qfListenFrame=function(){var v=ensure();return v?frameOf(v):'';};
       window.__qfListen=1;return 'ok';
     })()"""
 
@@ -172,6 +210,9 @@ object Listen {
         val wv = tab.page.webView
         if (wv == null) { Toasts.show(L("当前页面没有可播放的视频")); return }
         loading.value = true
+        coverCache.clear()
+        lastCoverUrl = ""
+        lastCaptureAt = 0L
         try {
             oldGesture = wv.settings.mediaPlaybackRequiresUserGesture
             wv.settings.mediaPlaybackRequiresUserGesture = false
@@ -186,6 +227,7 @@ object Listen {
                     active.value = true
                     loading.value = false
                     refresh()
+                    ListenService.start(App.ctx)
                 } else {
                     loading.value = false
                     restoreGesture()
@@ -204,6 +246,8 @@ object Listen {
         caption.value = ""
         muted.value = false
         webView = null
+        coverCache.clear()
+        ListenService.stop(App.ctx)
     }
 
     private fun restoreGesture() {
@@ -260,12 +304,22 @@ object Listen {
         }
         duration.value = o.optDouble("duration", 0.0).toFloat()
         paused.value = o.optBoolean("paused", true)
-        if (force || now >= rateHoldUntil) rate.value = o.optDouble("rate", 1.0).toFloat()
+        if (now >= rateHoldUntil) rate.value = o.optDouble("rate", 1.0).toFloat()
         index.value = newIndex
         count.value = o.optInt("count", 0)
+        ListenService.refresh()
         val p = o.optString("poster", "")
-        if (p.isNotBlank() && p != lastCoverUrl) loadCover(p)
-        if (p.isBlank()) { lastCoverUrl = ""; cover.value = null }
+        // 同一视频的 poster 可能晚到或暂时为空；不要因此把已经加载好的封面清掉。
+        if (newIndex != oldIndex) {
+            lastCoverUrl = ""
+            cover.value = coverCache[newIndex]
+        }
+        if (p.isNotBlank() && (p != lastCoverUrl || cover.value == null)) {
+            loadCover(p)
+        } else if (p.isBlank() && cover.value == null) {
+            val cached = coverCache[newIndex]
+            if (cached != null) cover.value = cached else captureFrame()
+        }
     }
 
     /** 封面优先用视频 poster/列表卡片图片；下载时带上页面 Cookie/Referer，避免 CDN 403。 */
@@ -301,8 +355,37 @@ object Listen {
                     }
                 } catch (_: Exception) { null }
             }
-            if (data != null && lastCoverUrl == url) cover.value = data
-            else if (lastCoverUrl == url) cover.value = null
+            if (data != null && lastCoverUrl == url) {
+                cover.value = data
+                coverCache[index.value] = data
+            } else if (lastCoverUrl == url) {
+                // 图片 URL 可能防盗链失败，退回视频当前帧，避免只剩默认音符。
+                captureFrame()
+            }
+        }
+    }
+
+    /** 从其他 App 回到浏览器时调用：恢复网页媒体、重扫失效 <video> 并同步按钮状态。 */
+    fun onAppResume() {
+        if (!active.value) return
+        webView?.evaluateJavascript("window.__qfListenResume&&window.__qfListenResume()") { r ->
+            obj(r)?.let { apply(it, force = true) }
+        }
+        refresh()
+    }
+
+    private fun captureFrame() {
+        val wv = webView ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastCaptureAt < 900) return
+        lastCaptureAt = now
+        wv.evaluateJavascript("window.__qfListenFrame&&window.__qfListenFrame()") { r ->
+            val data = str(r)
+            if (data.startsWith("data:image")) {
+                cover.value = data
+                coverCache[index.value] = data
+                ListenService.refresh()
+            }
         }
     }
 

@@ -61,7 +61,7 @@ import java.util.Date
 import java.util.Locale
 
 private val CATEGORIES = listOf(
-    "all" to "全部",
+    "all" to "全部文件",
     "apk" to "安装包",
     "image" to "图片",
     "video" to "视频",

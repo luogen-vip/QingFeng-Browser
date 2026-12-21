@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.nio.charset.Charset
 
 /** 语言包导入的纯解析测试：格式、别名键、覆盖统计和无效包拦截。 */
 class LanguagePackParseTest {
@@ -33,6 +34,23 @@ class LanguagePackParseTest {
 
     @Test fun arrayFormIsAccepted() {
         val p = LanguagePackStore.parse("""[{"source":"设置","target":"..."},{"source":"书签","target":"..."}]""", "x")
+        assertEquals(2, p.covered)
+    }
+
+    @Test fun gbkJsonIsDecodedAndAccepted() {
+        val raw = """{"name":"测试","language":"en","entries":{"设置":"Settings","下载":"Download"}}"""
+        val bytes = raw.toByteArray(Charset.forName("GB18030"))
+        val p = LanguagePackStore.parse(bytes, "fallback")
+        assertEquals(2, p.covered)
+        assertEquals("Settings", p.entries["设置"])
+        assertEquals("测试", p.name)
+    }
+
+    @Test fun localeNestedObjectIsAccepted() {
+        val p = LanguagePackStore.parse(
+            """{"name":"x","locales":{"zh":{"设置":"Settings"},"en":{"下载":"Download"}}}""",
+            "x",
+        )
         assertEquals(2, p.covered)
     }
 

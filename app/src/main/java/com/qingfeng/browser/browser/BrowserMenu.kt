@@ -89,6 +89,10 @@ fun BrowserMenuSheet(tab: Tab) {
             MenuEntry("home", L("添加到桌面"), {
                 com.qingfeng.browser.features.shortcuts.SiteShortcut.pin(App.ctx, page.title, page.url)
             }, show = hasPage),
+            MenuEntry("star", L("添加到首页快捷网站"), {
+                val ok = com.qingfeng.browser.core.QuickSites.add(page.title, page.url)
+                com.qingfeng.browser.core.Toasts.show(if (ok) L("已添加到首页快捷网站") else L("该网站已在首页快捷网站"))
+            }, show = hasPage),
             MenuEntry(if (Bookmarks.isBookmarked(page.url)) "star_filled" else "star", L("收藏书签"), { bookmarkDialog = true }, show = hasPage, keepOpen = true),
             MenuEntry("bookmark", L("书签"), { Router.push("bookmarks") }),
             MenuEntry("history", L("历史记录"), { Router.push("history") }),

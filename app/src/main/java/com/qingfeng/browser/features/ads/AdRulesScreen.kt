@@ -50,6 +50,7 @@ import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.SettingGroup
 import com.qingfeng.browser.ui.theme.colors
+import com.qingfeng.browser.browser.SiteIcon
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -133,7 +134,7 @@ fun AdRulesScreen(args: Map<String, String>) {
                                     .padding(horizontal = 16.dp, vertical = 9.dp),
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon("shield", tint = c.primary, size = 14.dp)
+                                    SiteIcon("https://" + hit.pageHost, 18.dp)
                                     Spacer(Modifier.width(6.dp))
                                     QText(
                                         hit.pageHost.ifBlank { L("未知网站") } + " · " + hit.resourceType.ifBlank { "other" },

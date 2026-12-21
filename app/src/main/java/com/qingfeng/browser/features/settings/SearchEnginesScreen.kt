@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.qingfeng.browser.browser.SiteIcon
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.Router
 import com.qingfeng.browser.core.SearchEngine
@@ -62,6 +63,9 @@ fun SearchEnginesScreen() {
                                     SettingsStore.update { it.copy(defaultEngine = e.key, defaultEngineCustomized = true) }
                                 })
                                 Spacer(Modifier.width(8.dp))
+                                // 有图标地址就用图标地址；否则按搜索引擎域名取站点 favicon，识别不出来时显示首字母。
+                                SiteIcon(e.iconUrl.ifBlank { e.url }, 30.dp, radius = 8.dp, placeholder = "search")
+                                Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f).tap {
                                     SettingsStore.update { it.copy(defaultEngine = e.key, defaultEngineCustomized = true) }
                                 }) {

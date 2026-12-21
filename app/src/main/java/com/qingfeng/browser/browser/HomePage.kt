@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,14 +32,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.DeviceRegion
+import com.qingfeng.browser.core.QuickSites
 import com.qingfeng.browser.core.RegionPresets
 import com.qingfeng.browser.core.L
+import com.qingfeng.browser.core.copyToClipboard
+import com.qingfeng.browser.core.shareText
 import com.qingfeng.browser.core.Router
 import com.qingfeng.browser.core.SettingsStore
 import com.qingfeng.browser.features.bookmarks.Bookmarks
@@ -49,8 +54,13 @@ import com.qingfeng.browser.ui.ChoiceDialog
 import com.qingfeng.browser.ui.ConfirmDialog
 import com.qingfeng.browser.ui.EmptyView
 import com.qingfeng.browser.ui.Icon
+import com.qingfeng.browser.ui.BtnStyle
 import com.qingfeng.browser.ui.InputDialog
+import com.qingfeng.browser.ui.ListMenu
+import com.qingfeng.browser.ui.MenuEntry
 import com.qingfeng.browser.ui.QButton
+import com.qingfeng.browser.ui.QDialog
+import com.qingfeng.browser.ui.QTextField
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.theme.colors
 import com.qingfeng.browser.ui.tap
@@ -90,16 +100,15 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
     var editing by rememberSaveable("home-edit") { mutableStateOf(false) }
     var addDialog by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<com.qingfeng.browser.core.QuickSite?>(null) }
+    var actionSite by remember { mutableStateOf<com.qingfeng.browser.core.QuickSite?>(null) }
+    var editSite by remember { mutableStateOf<com.qingfeng.browser.core.QuickSite?>(null) }
     // 地区在进入首页前同步解析完成；未自定义时直接用对应国家的站点，不会先渲染默认再替换。
     val regionCountry = remember(settings.regionCode) {
         DeviceRegion.reset()
         DeviceRegion.country()
     }
     val sites = if (settings.quickSitesCustomized) settings.quickSites
-        else remember(regionCountry) { RegionPresets.quickSites(regionCountry) }
-    val baseSites: () -> List<com.qingfeng.browser.core.QuickSite> = {
-        if (settings.quickSitesCustomized) settings.quickSites else RegionPresets.quickSites(DeviceRegion.country())
-    }
+        else remember(regionCountry) { QuickSites.base(settings) }
 
     // 编辑快捷网站时，系统返回应该先退出编辑态，而不是直接退出应用。
     BackHandler(enabled = editing) { editing = false }
@@ -238,8 +247,11 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                 Row(Modifier.fillMaxWidth()) {
                     row.forEach { site ->
                         Column(
-                            Modifier.weight(1f).padding(vertical = 8.dp).tap {
-                                if (editing) deleteTarget = site else onOpen(site.url)
+                            Modifier.weight(1f).padding(vertical = 8.dp).pointerInput(site.url) {
+                                detectTapGestures(
+                                    onTap = { if (editing) actionSite = site else onOpen(site.url) },
+                                    onLongPress = { actionSite = site },
+                                )
                             },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -291,10 +303,8 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
             }
             if (editing) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    QText(L("长按网站可删除；“添加”可新增快捷网站"), color = c.sub, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    QText(L("恢复地区推荐"), color = c.primary, fontSize = 12.sp, modifier = Modifier.tap {
-                        SettingsStore.update { it.copy(quickSites = emptyList(), quickSitesCustomized = false) }
-                    })
+                    QText(L("点按网站可编辑、复制、分享、排序或删除；“添加”可新增"), color = c.sub, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    QText(L("恢复地区推荐"), color = c.primary, fontSize = 12.sp, modifier = Modifier.tap { QuickSites.restoreRegional() })
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -340,15 +350,8 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                 addDialog = false
                 val u = url.trim()
                 if (u.startsWith("http")) {
-                    SiteIcon.load(u)
                     val title = com.qingfeng.browser.core.hostOf(u).removePrefix("www.")
-                    val rk = RegionPresets.regionalKeyFor(u)
-                    SettingsStore.update {
-                        it.copy(
-                            quickSites = baseSites() + com.qingfeng.browser.core.QuickSite(title, u, regionalKey = rk),
-                            quickSitesCustomized = true,
-                        )
-                    }
+                    if (!QuickSites.add(title, u)) com.qingfeng.browser.core.Toasts.show(L("该网站已在首页快捷网站"))
                 }
             },
             onDismiss = { addDialog = false },
@@ -358,11 +361,73 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
         ConfirmDialog(
             title = L("删除快捷网站"), message = site.title + "\n" + site.url, danger = true, confirmText = L("删除"),
             onConfirm = {
-                SettingsStore.update { it.copy(quickSites = baseSites() - site, quickSitesCustomized = true) }
+                QuickSites.remove(site)
                 deleteTarget = null
             },
             onDismiss = { deleteTarget = null },
         )
+    }
+    actionSite?.let { site ->
+        ListMenu(
+            items = listOf(
+                MenuEntry("open_in_new", L("打开"), { actionSite = null; onOpen(site.url) }),
+                MenuEntry("edit", L("编辑快捷网站"), { actionSite = null; editSite = site }),
+                MenuEntry("copy", L("复制链接"), { actionSite = null; copyToClipboard(App.ctx, site.url, L("快捷网站链接")) }),
+                MenuEntry("share", L("分享"), { actionSite = null; shareText(App.ctx, site.url) }),
+                MenuEntry("arrow_up", L("上移"), { actionSite = null; QuickSites.move(site, -1) }),
+                MenuEntry("arrow_down", L("下移"), { actionSite = null; QuickSites.move(site, 1) }),
+                MenuEntry("trash", L("删除"), { actionSite = null; deleteTarget = site }, danger = true),
+            ),
+            onDismiss = { actionSite = null },
+            title = RegionPresets.titleFor(site),
+        )
+    }
+    editSite?.let { site ->
+        QuickSiteEditDialog(site, onDismiss = { editSite = null }, onSave = { title, url ->
+            if (QuickSites.update(site, title, url)) {
+                editSite = null
+                com.qingfeng.browser.core.Toasts.show(L("已更新快捷网站"))
+            } else {
+                com.qingfeng.browser.core.Toasts.show(L("请输入以 http 开头的网址"))
+            }
+        })
+    }
+}
+
+@Composable
+private fun QuickSiteEditDialog(
+    site: com.qingfeng.browser.core.QuickSite,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit,
+) {
+    var title by remember(site) { mutableStateOf(site.title) }
+    var url by remember(site) { mutableStateOf(site.url) }
+    val valid = url.trim().startsWith("http")
+    QDialog(
+        onDismiss = onDismiss,
+        title = L("编辑快捷网站"),
+        buttons = {
+            QButton(L("取消"), onDismiss, Modifier.weight(1f), style = BtnStyle.Outline)
+            QButton(L("保存"), { onSave(title, url) }, Modifier.weight(1f), style = BtnStyle.Primary, enabled = valid)
+        },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            SiteIcon(url, 56.dp, radius = 12.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                QText(L("名称"), color = colors().sub, fontSize = 12.sp)
+                Spacer(Modifier.height(4.dp))
+                QTextField(title, { title = it }, placeholder = L("快捷网站名称"))
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        QText(L("网址"), color = colors().sub, fontSize = 12.sp)
+        Spacer(Modifier.height(4.dp))
+        QTextField(url, { url = it }, placeholder = "https://example.com")
+        if (!valid) {
+            Spacer(Modifier.height(6.dp))
+            QText(L("请输入以 http 开头的网址"), color = colors().danger, fontSize = 12.sp)
+        }
     }
 }
 

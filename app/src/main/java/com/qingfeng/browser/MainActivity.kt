@@ -227,6 +227,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         App.foreground.value = true
+        runCatching { com.qingfeng.browser.browser.Listen.onAppResume() }
         com.qingfeng.browser.festival.FestivalState.refresh(true)
         com.qingfeng.browser.festival.HolidayIconSync.apply(this)
         if (Build.VERSION.SDK_INT >= 33 && !Notifications.granted(this) && !isFinishing) {

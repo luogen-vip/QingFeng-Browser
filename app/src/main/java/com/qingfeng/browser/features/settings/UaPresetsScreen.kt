@@ -9,6 +9,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,6 +45,8 @@ fun UaPresetsScreen() {
     BackHandler { Router.pop() }
     val s by SettingsStore.settings.collectAsState()
     val c = colors()
+    // 点击后先用本地值立即刷新，不必等设置流/页面重新进入。
+    var justSelected by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
         ActionBar(L("浏览器标识预设"), { Router.pop() })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -51,7 +56,8 @@ fun UaPresetsScreen() {
             ) {
                 PRESETS.filterNot { it.desktop }.forEachIndexed { i, p ->
                     if (i > 0) Divider()
-                    UaRow(L(p.name), p.ua, s.userAgentMode == "custom" && s.customUA == p.ua && !s.desktopMode) {
+                    UaRow(L(p.name), p.ua, justSelected == p.ua || (s.userAgentMode == "custom" && s.customUA == p.ua && !s.desktopMode)) {
+                        justSelected = p.ua
                         apply(p)
                     }
                 }
@@ -59,7 +65,8 @@ fun UaPresetsScreen() {
             SettingGroup(title = L("电脑 UA")) {
                 PRESETS.filter { it.desktop }.forEachIndexed { i, p ->
                     if (i > 0) Divider()
-                    UaRow(L(p.name), p.ua, s.userAgentMode == "custom" && s.customUA == p.ua && s.desktopMode) {
+                    UaRow(L(p.name), p.ua, justSelected == p.ua || (s.userAgentMode == "custom" && s.customUA == p.ua && s.desktopMode)) {
+                        justSelected = p.ua
                         apply(p)
                     }
                 }
@@ -67,10 +74,11 @@ fun UaPresetsScreen() {
             SettingGroup(title = L("当前生效")) {
                 SettingRow(
                     L("当前标识"),
-                    summary = Http.ua(),
+                    summary = if (justSelected.isNotBlank()) justSelected else Http.ua(),
                 )
                 Divider()
                 SettingRow(L("恢复自动识别"), summary = L("按手机/电脑模式自动选择内置 UA"), onClick = {
+                    justSelected = ""
                     SettingsStore.update { it.copy(userAgentMode = if (it.desktopMode) "desktop" else "mobile", customUA = "") }
                     com.qingfeng.browser.browser.Engine.applyRuntimeSettings()
                     Toasts.show(L("已恢复自动识别"))

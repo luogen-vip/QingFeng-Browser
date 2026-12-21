@@ -103,9 +103,9 @@ fun LanguagePacksScreen() {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val name = displayName(ctx, uri).substringBeforeLast('.')
-                    val raw = ctx.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }
+                    val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                         ?: throw IllegalArgumentException(L("无法读取文件"))
-                    LanguagePackStore.parse(raw, name.ifBlank { "Language pack" })
+                    LanguagePackStore.parse(bytes ?: ByteArray(0), name.ifBlank { "Language pack" })
                 }
             }
             busy = false

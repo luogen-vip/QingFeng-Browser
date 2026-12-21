@@ -39,7 +39,7 @@ import kotlin.math.roundToInt
 
 /** 图片预览：双指缩放、拖动、双击在“适应屏幕 / 2.5 倍”间切换；大图按区域采样解码 */
 @Composable
-fun ImagePreview(path: String) {
+fun ImagePreview(path: String, onLongPress: (() -> Unit)? = null) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         var decoder by remember { mutableStateOf<BitmapRegionDecoder?>(null) }
         var whole by remember { mutableStateOf<Bitmap?>(null) }
@@ -94,7 +94,7 @@ fun ImagePreview(path: String) {
                 .clipToBounds()
                 .onSizeChanged { cw = it.width.toFloat(); ch = it.height.toFloat() }
                 .pointerInput(imgW, imgH, cw, ch) {
-                    detectTapGestures(onDoubleTap = { t ->
+                    detectTapGestures(onLongPress = { if (onLongPress != null) onLongPress() }, onDoubleTap = { t ->
                         if (imgW == 0) return@detectTapGestures
                         if (scale > 1.01f) {
                             scale = 1f; pan = Offset.Zero

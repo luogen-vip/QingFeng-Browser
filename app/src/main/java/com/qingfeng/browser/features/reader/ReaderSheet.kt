@@ -118,7 +118,8 @@ fun ReaderSheet(tabId: Int, onDismiss: () -> Unit) {
                 QText(L("语速"), color = c.sub, fontSize = 13.sp)
                 Spacer(Modifier.width(10.dp))
                 Reader.SPEEDS.forEach { s ->
-                    QChip(if (s == 1.0f) "1.0" else s.toString(), st.speed == s, { Reader.setSpeed(s) })
+                    val selected = kotlin.math.abs(st.speed - s) < 0.001f
+                    QChip(if (s == 1.0f) "1.0" else s.toString(), selected, { Reader.setSpeed(s) }, icon = if (selected) "check" else null)
                     Spacer(Modifier.width(6.dp))
                 }
                 Spacer(Modifier.weight(1f))

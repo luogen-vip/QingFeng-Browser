@@ -11,7 +11,11 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
-import java.util.Locale
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 
 @Serializable
 data class LanguagePack(
@@ -106,6 +110,46 @@ object LanguagePackStore {
         fileOf(id).delete()
     }
 
+    /**
+     * 解析上传文件字节。中文 JSON 经常是 GBK/GB18030，个别工具导出 Big5 或 UTF-16；
+     * 这里逐个编码尝试，按能匹配到的界面源文字数量选最优结果。
+     */
+    fun parse(bytes: ByteArray, fallbackName: String, languageHint: String = ""): LanguagePackPreview {
+        val candidates = decodeCandidates(bytes)
+        var firstError: Exception? = null
+        var best: LanguagePackPreview? = null
+        for (text in candidates) {
+            val p = runCatching { parse(text, fallbackName, languageHint) }
+                .onFailure { if (firstError == null) firstError = it as? Exception ?: Exception(it) }
+                .getOrNull() ?: continue
+            if (p.covered > (best?.covered ?: -1)) best = p
+        }
+        return best ?: throw (firstError ?: IllegalArgumentException("不是有效的 JSON 文件"))
+    }
+
+    private fun decodeCandidates(bytes: ByteArray): List<String> {
+        val out = ArrayList<String>(5)
+        when {
+            bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte() ->
+                out += String(bytes, 3, bytes.size - 3, StandardCharsets.UTF_8)
+            bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
+                out += String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16LE)
+            bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() ->
+                out += String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16BE)
+        }
+        // UTF-8 严格解码，避免把乱码当成合法 JSON。
+        runCatching {
+            val dec = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            out += dec.decode(ByteBuffer.wrap(bytes)).toString()
+        }
+        for (cs in listOf("GB18030", "Big5", "UTF-16LE", "UTF-16BE")) {
+            runCatching { out += String(bytes, Charset.forName(cs)) }
+        }
+        return out.distinct()
+    }
+
     /** 解析上传文件；格式只要包含“源文字→译文”的对象即可。 */
     fun parse(raw: String, fallbackName: String, languageHint: String = ""): LanguagePackPreview {
         if (raw.length > 8_000_000) throw IllegalArgumentException("文件过大（超过 8 MB）")
@@ -137,11 +181,20 @@ object LanguagePackStore {
     private fun extract(root: JsonElement): Map<String, String> {
         if (root is JsonArray) return extractArray(root)
         if (root !is JsonObject) return emptyMap()
-        for (key in listOf("entries", "strings", "translations", "messages", "values", "data")) {
-            val child = root[key]
+        // 常见结构：entries / strings / translations / messages / values / data / locale / pack。
+        // 也兼容 {"zh": {"设置":"Settings"}} 与 {"translations":[{"source":...}]} 等变体。
+        for (key in listOf("entries", "strings", "translations", "messages", "values", "data", "pack", "locale", "locales", "lang", "languages")) {
+            val child = root[key] ?: continue
             if (child is JsonObject) {
+                if (key == "locales" || key == "languages") {
+                    val m = LinkedHashMap<String, String>()
+                    child.values.forEach { v -> if (v is JsonObject) m.putAll(stringMap(v)) }
+                    if (m.isNotEmpty()) return m
+                }
                 val m = stringMap(child)
                 if (m.isNotEmpty()) return m
+                // 包装层再套一层
+                extract(child).takeIf { it.isNotEmpty() }?.let { return it }
             }
             if (child is JsonArray) {
                 val m = extractArray(child)
@@ -164,8 +217,8 @@ object LanguagePackStore {
         val out = LinkedHashMap<String, String>()
         arr.forEach { e ->
             if (e !is JsonObject) return@forEach
-            val src = (e["source"] ?: e["key"] ?: e["from"] ?: e["原文"])?.jsonPrimitiveOrNull()?.contentOrNull()
-            val dst = (e["target"] ?: e["value"] ?: e["to"] ?: e["译文"])?.jsonPrimitiveOrNull()?.contentOrNull()
+            val src = (e["source"] ?: e["key"] ?: e["from"] ?: e["original"] ?: e["src"] ?: e["原文"] ?: e["源文"])?.jsonPrimitiveOrNull()?.contentOrNull()
+            val dst = (e["target"] ?: e["value"] ?: e["to"] ?: e["translation"] ?: e["translated"] ?: e["dst"] ?: e["译文"] ?: e["翻译"])?.jsonPrimitiveOrNull()?.contentOrNull()
             if (!src.isNullOrBlank() && dst != null) out[src] = dst
         }
         return out

@@ -57,51 +57,72 @@ private fun iconBitmap(d: Drawable): android.graphics.Bitmap {
 
 private data class ApkPermission(val name: String, val label: String, val risky: Boolean)
 
-/** 常见权限的中文可读名；系统能给出本地化 label 时优先用系统 label。 */
+/** 常见权限的中英可读名；英文界面绝不回退到系统中文本地化名称。 */
 private fun readablePermission(ctx: android.content.Context, name: String): String {
     val zh = com.qingfeng.browser.core.Strings.lang.value == "zh"
     val known = mapOf(
-        "android.permission.ACCESS_FINE_LOCATION" to "精确位置",
-        "android.permission.ACCESS_COARSE_LOCATION" to "大致位置",
-        "android.permission.CAMERA" to "相机",
-        "android.permission.RECORD_AUDIO" to "麦克风",
-        "android.permission.POST_NOTIFICATIONS" to "通知",
-        "android.permission.READ_CONTACTS" to "读取联系人",
-        "android.permission.WRITE_CONTACTS" to "修改联系人",
-        "android.permission.READ_CALENDAR" to "读取日历",
-        "android.permission.WRITE_CALENDAR" to "修改日历",
-        "android.permission.READ_SMS" to "读取短信",
-        "android.permission.SEND_SMS" to "发送短信",
-        "android.permission.RECEIVE_SMS" to "接收短信",
-        "android.permission.CALL_PHONE" to "拨打电话",
-        "android.permission.READ_PHONE_STATE" to "读取电话状态",
-        "android.permission.READ_EXTERNAL_STORAGE" to "读取存储",
-        "android.permission.WRITE_EXTERNAL_STORAGE" to "写入存储",
-        "android.permission.MANAGE_EXTERNAL_STORAGE" to "管理所有文件",
-        "android.permission.REQUEST_INSTALL_PACKAGES" to "安装应用",
-        "android.permission.SYSTEM_ALERT_WINDOW" to "悬浮窗",
-        "android.permission.ACCESS_BACKGROUND_LOCATION" to "后台位置",
-        "android.permission.BODY_SENSORS" to "身体传感器",
-        "android.permission.BLUETOOTH_CONNECT" to "蓝牙连接",
-        "android.permission.BLUETOOTH_SCAN" to "扫描蓝牙设备",
-        "android.permission.NEARBY_WIFI_DEVICES" to "附近 Wi-Fi 设备",
-        "android.permission.READ_MEDIA_IMAGES" to "读取图片",
-        "android.permission.READ_MEDIA_VIDEO" to "读取视频",
-        "android.permission.READ_MEDIA_AUDIO" to "读取音频",
-        "android.permission.FOREGROUND_SERVICE" to "前台服务",
-        "android.permission.VIBRATE" to "振动",
-        "android.permission.WAKE_LOCK" to "保持唤醒",
-        "android.permission.INTERNET" to "网络访问",
-        "android.permission.ACCESS_NETWORK_STATE" to "查看网络状态",
+        "android.permission.ACCESS_FINE_LOCATION" to ("精确位置" to "Precise location"),
+        "android.permission.ACCESS_COARSE_LOCATION" to ("大致位置" to "Approximate location"),
+        "android.permission.ACCESS_BACKGROUND_LOCATION" to ("后台位置" to "Background location"),
+        "android.permission.CAMERA" to ("相机" to "Camera"),
+        "android.permission.RECORD_AUDIO" to ("麦克风" to "Microphone"),
+        "android.permission.MODIFY_AUDIO_SETTINGS" to ("调整音频设置" to "Modify audio settings"),
+        "android.permission.POST_NOTIFICATIONS" to ("通知" to "Notifications"),
+        "android.permission.READ_CONTACTS" to ("读取联系人" to "Read contacts"),
+        "android.permission.WRITE_CONTACTS" to ("修改联系人" to "Modify contacts"),
+        "android.permission.GET_ACCOUNTS" to ("读取账户" to "Read accounts"),
+        "android.permission.READ_CALENDAR" to ("读取日历" to "Read calendar"),
+        "android.permission.WRITE_CALENDAR" to ("修改日历" to "Modify calendar"),
+        "android.permission.READ_SMS" to ("读取短信" to "Read SMS"),
+        "android.permission.SEND_SMS" to ("发送短信" to "Send SMS"),
+        "android.permission.RECEIVE_SMS" to ("接收短信" to "Receive SMS"),
+        "android.permission.CALL_PHONE" to ("拨打电话" to "Make phone calls"),
+        "android.permission.ANSWER_PHONE_CALLS" to ("接听电话" to "Answer phone calls"),
+        "android.permission.READ_PHONE_STATE" to ("读取电话状态" to "Read phone state"),
+        "android.permission.READ_PHONE_NUMBERS" to ("读取本机号码" to "Read phone numbers"),
+        "android.permission.READ_EXTERNAL_STORAGE" to ("读取存储" to "Read storage"),
+        "android.permission.WRITE_EXTERNAL_STORAGE" to ("写入存储" to "Write storage"),
+        "android.permission.MANAGE_EXTERNAL_STORAGE" to ("管理所有文件" to "Manage all files"),
+        "android.permission.REQUEST_INSTALL_PACKAGES" to ("安装应用" to "Install apps"),
+        "android.permission.SYSTEM_ALERT_WINDOW" to ("悬浮窗" to "Display over other apps"),
+        "android.permission.BODY_SENSORS" to ("身体传感器" to "Body sensors"),
+        "android.permission.BLUETOOTH_CONNECT" to ("连接蓝牙设备" to "Connect to Bluetooth devices"),
+        "android.permission.BLUETOOTH_SCAN" to ("扫描蓝牙设备" to "Scan for Bluetooth devices"),
+        "android.permission.BLUETOOTH_ADVERTISE" to ("广播蓝牙" to "Advertise via Bluetooth"),
+        "android.permission.NEARBY_WIFI_DEVICES" to ("附近 Wi-Fi 设备" to "Nearby Wi-Fi devices"),
+        "android.permission.ACCESS_WIFI_STATE" to ("查看 Wi-Fi 状态" to "View Wi-Fi state"),
+        "android.permission.CHANGE_WIFI_STATE" to ("更改 Wi-Fi 状态" to "Change Wi-Fi state"),
+        "android.permission.CHANGE_NETWORK_STATE" to ("更改网络状态" to "Change network state"),
+        "android.permission.READ_MEDIA_IMAGES" to ("读取图片" to "Read images"),
+        "android.permission.READ_MEDIA_VIDEO" to ("读取视频" to "Read videos"),
+        "android.permission.READ_MEDIA_AUDIO" to ("读取音频" to "Read audio"),
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED" to ("读取所选图片和视频" to "Read selected images and videos"),
+        "android.permission.FOREGROUND_SERVICE" to ("前台服务" to "Run foreground service"),
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" to ("前台媒体播放" to "Foreground media playback"),
+        "android.permission.FOREGROUND_SERVICE_DATA_SYNC" to ("前台数据同步" to "Foreground data sync"),
+        "android.permission.VIBRATE" to ("振动" to "Vibrate"),
+        "android.permission.WAKE_LOCK" to ("保持唤醒" to "Keep awake"),
+        "android.permission.INTERNET" to ("网络访问" to "Internet access"),
+        "android.permission.ACCESS_NETWORK_STATE" to ("查看网络状态" to "View network state"),
+        "android.permission.NFC" to ("近场通信" to "NFC"),
+        "android.permission.QUERY_ALL_PACKAGES" to ("查看已安装应用" to "Query installed apps"),
+        "android.permission.SCHEDULE_EXACT_ALARM" to ("设置精确闹钟" to "Schedule exact alarms"),
+        "android.permission.USE_EXACT_ALARM" to ("使用精确闹钟" to "Use exact alarms"),
+        "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" to ("忽略电池优化" to "Ignore battery optimizations"),
+        "android.permission.PACKAGE_USAGE_STATS" to ("使用情况访问" to "Package usage stats"),
     )
-    if (zh) known[name]?.let { return it }
-    return try {
-        val pi = ctx.packageManager.getPermissionInfo(name, 0)
-        val label = pi.loadLabel(ctx.packageManager).toString().trim()
-        if (label.isNotBlank() && label != name && !label.startsWith("android.permission.")) label else name.substringAfterLast('.')
-    } catch (_: Exception) {
-        name.substringAfterLast('.')
+    known[name]?.let { return if (zh) it.first else it.second }
+    // 未收录的权限：中文界面尝试系统本地化名称，英文界面只显示权限名后缀，
+    // 避免中文系统把英文界面又“翻译”回中文。
+    if (zh) {
+        try {
+            val pi = ctx.packageManager.getPermissionInfo(name, 0)
+            val label = pi.loadLabel(ctx.packageManager).toString().trim()
+            if (label.isNotBlank() && label != name && !label.startsWith("android.permission.")) return label
+        } catch (_: Exception) {
+        }
     }
+    return name.substringAfterLast('.')
 }
 
 private data class ApkInfo(

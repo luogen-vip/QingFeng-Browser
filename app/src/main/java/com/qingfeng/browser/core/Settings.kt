@@ -77,12 +77,12 @@ data class Settings(
     /** 启用自定义语言包前使用的内置语言，停用语言包时恢复 */
     val languageBeforePack: String = "zh",
     val themeMode: String = "system",            // light | dark | system
-    val addressBarPosition: String = "top",      // top | bottom
+    val addressBarPosition: String = "bottom",   // top | bottom
     val exitPolicy: String = "keep",             // keep 退出保留标签 | close 退出关闭所有标签
     val startupPolicy: String = "restore",       // restore 恢复上次页面 | home 打开新标签页
     val newLinkBehavior: String = "current",     // current | foreground | background
     val homepageMode: String = "grid",           // blank | grid
-    val homeSearchBoxPosition: String = "center", // top | center | bottom
+    val homeSearchBoxPosition: String = "top",    // top | center | bottom
     val quickSites: List<QuickSite> = emptyList(),
     /** 用户是否手动增删/替换过快捷网站；未改过时按所在地区自动生成 */
     val quickSitesCustomized: Boolean = false,
@@ -210,10 +210,14 @@ object SettingsStore {
                 sp.edit().putString("json", json.encodeToString(cur)).apply()
             }
         }
-        // 1.0.3 起首页搜索框默认居中；老用户只迁移一次，之后仍可自行在设置里改。
+        // 1.0.3 曾把首页搜索框迁移到居中；1.0.8 按产品要求恢复“搜索框靠上、地址栏底部”。
+        // 老用户只迁移一次，之后仍可在设置里自行改回。
         if (!sp.getBoolean("homeSearchCenterMigrated", false)) {
-            _settings.value = _settings.value.copy(homeSearchBoxPosition = "center")
-            sp.edit().putBoolean("homeSearchCenterMigrated", true)
+            sp.edit().putBoolean("homeSearchCenterMigrated", true).apply()
+        }
+        if (!sp.getBoolean("layoutV2Migrated", false)) {
+            _settings.value = _settings.value.copy(addressBarPosition = "bottom", homeSearchBoxPosition = "top")
+            sp.edit().putBoolean("layoutV2Migrated", true)
                 .putString("json", json.encodeToString(_settings.value)).apply()
         }
     }

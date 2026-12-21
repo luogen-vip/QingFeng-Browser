@@ -87,8 +87,29 @@ object Strings {
         val k = key.trim()
         if (k.isBlank()) return null
         if (catalog.containsKey(k)) return k
-        return enToZh[k]
+        enToZh[k]?.let { return it }
+        // 兼容 AI/表格生成的语言包：原文可能多一个称呼、省略号或标点。
+        val loose = looseText(k)
+        if (loose.isBlank()) return null
+        catalog.keys.firstOrNull { looseText(it) == loose }?.let { return it }
+        // 仅做保守的包含匹配，且至少 3 个有效字符，避免把短词误配到长句。
+        var best: String? = null
+        catalog.keys.forEach { src ->
+            val s = looseText(src)
+            if (s.length >= 3 && loose.contains(s) && (best == null || s.length > looseText(best!!).length)) best = src
+        }
+        if (best != null) return best
+        catalog.keys.forEach { src ->
+            val s = looseText(src)
+            if (s.length >= 3 && s.contains(loose) && loose.length >= 3) {
+                if (best == null || s.length < looseText(best!!).length) best = src
+            }
+        }
+        return best
     }
+
+    private fun looseText(s: String): String =
+        s.filter { it.isLetterOrDigit() }.lowercase(Locale.ROOT)
 
     /** 语言包改动后立即应用，无需重启。 */
     fun reloadPack() {

@@ -40,6 +40,7 @@ object Reader {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var currentUtterId = ""
     private var ctx: Context? = null
     private var job: kotlinx.coroutines.Job? = null
 
@@ -178,11 +179,17 @@ object Reader {
     }
 
     private fun initEngine() {
-        if (tts != null) return
+        if (tts != null && ttsReady) return
+        // 引擎曾经初始化失败/被系统回收后，不能继续用旧对象假装播放。
+        if (tts != null && !ttsReady) {
+            runCatching { tts?.shutdown() }
+            tts = null
+        }
         val c = ctx ?: return
         ttsReady = false
         val engine = TextToSpeech(c) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
+            if (!ttsReady) tts = null
             if (!ttsReady) {
                 AppScope.launch {
                     _state.value = _state.value.copy(playing = false, error = L("语音引擎不可用，请在系统设置中安装文字转语音引擎"))
@@ -201,7 +208,7 @@ object Reader {
                 AppScope.launch {
                     val st = _state.value
                     if (!st.playing) return@launch
-                    if (utteranceId == "qf-${st.index}") advance()
+                    if (utteranceId == currentUtterId) advance()
                 }
             }
             @Deprecated("Deprecated in Java")
@@ -215,21 +222,30 @@ object Reader {
     private fun speak(index: Int) {
         val st = _state.value
         if (index !in st.sentences.indices) return
-        _state.value = st.copy(index = index, playing = true, error = null)
         val engine = tts
-        if (engine == null || !ttsReady) return
+        if (engine == null || !ttsReady) {
+            // 先别把状态改成“正在朗读”：没有真正出声时改成播放中，用户点暂停/继续会看起来卡死。
+            _state.value = st.copy(index = index, playing = false, error = null)
+            initEngine()
+            return
+        }
         try {
             engine.stop()
             applyLanguage(engine, st.sentences[index])
             engine.setSpeechRate(speed)
             val params = android.os.Bundle()
             params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
-            val result = engine.speak(st.sentences[index], TextToSpeech.QUEUE_FLUSH, params, "qf-$index")
+            currentUtterId = "qf-$index-" + System.nanoTime()
+            val result = engine.speak(st.sentences[index], TextToSpeech.QUEUE_FLUSH, params, currentUtterId)
             if (result == TextToSpeech.ERROR) {
-                _state.value = _state.value.copy(playing = false, error = L("朗读出错"))
+                ttsReady = false
+                _state.value = st.copy(index = index, playing = false, error = L("朗读出错"))
+            } else {
+                _state.value = st.copy(index = index, playing = true, error = null)
             }
         } catch (e: Exception) {
-            _state.value = _state.value.copy(playing = false, error = L("朗读出错"))
+            ttsReady = false
+            _state.value = st.copy(index = index, playing = false, error = L("朗读出错"))
         }
     }
 
@@ -260,6 +276,7 @@ object Reader {
     }
 
     fun pause() {
+        currentUtterId = ""
         try {
             tts?.stop()
         } catch (_: Exception) {
@@ -290,6 +307,7 @@ object Reader {
 
     /** 停止并释放语音引擎 */
     fun stop() {
+        currentUtterId = ""
         job?.cancel()
         job = null
         try {

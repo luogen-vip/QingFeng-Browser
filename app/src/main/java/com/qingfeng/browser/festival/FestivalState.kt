@@ -58,7 +58,14 @@ object FestivalState {
         if (showGreeting && occ != null) {
             val key = occ.festival.id + "@" + occ.startKey
             // 测试版强制预览时每次都要弹祝福，便于逐项检查。
-            if ((debuggable && override.isNotBlank()) || s.lastFestivalGreeted != key) greeting.value = occ
+            if (debuggable && override.isNotBlank()) {
+                greeting.value = occ
+            } else if (s.lastFestivalGreeted != key) {
+                // 弹窗一出现就持久化“已祝福”，不再等用户点按钮。
+                // 否则用户预览后直接切到别的 App/杀进程，回来会重复弹一次。
+                SettingsStore.update { it.copy(lastFestivalGreeted = key) }
+                greeting.value = occ
+            }
         }
     }
 

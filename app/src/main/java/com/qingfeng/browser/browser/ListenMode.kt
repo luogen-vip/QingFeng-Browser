@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.shape.CircleShape
@@ -77,7 +79,6 @@ fun ListenModeOverlay() {
     val caption by Listen.caption.collectAsState()
     var dragPos by remember { mutableStateOf<Float?>(null) }
     var pendingSeek by remember { mutableStateOf<Float?>(null) }
-    var selectedRate by remember { mutableStateOf<Float?>(null) }
     var moreMenu by remember { mutableStateOf(false) }
     var speakCaptions by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
@@ -98,7 +99,7 @@ fun ListenModeOverlay() {
         } catch (_: Exception) { }
     }
 
-    LaunchedEffect(index) { selectedRate = null; pendingSeek = null; dragPos = null }
+    LaunchedEffect(index) { pendingSeek = null; dragPos = null }
     LaunchedEffect(active) {
         while (Listen.active.value) {
             delay(600)
@@ -128,31 +129,38 @@ fun ListenModeOverlay() {
             Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Box(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF2B3550), Color(0xFF151A24))))
-                    .pointerInput(Unit) {
-                        var dy = 0f
-                        detectVerticalDragGestures(
-                            onDragStart = { dy = 0f },
-                            onDragEnd = {
-                                if (dy < -90f) Listen.command("next")
-                                else if (dy > 90f) Listen.command("prev")
-                            },
-                        ) { _, amount -> dy += amount }
-                    },
-            ) {
-                if (bmp != null) {
-                    Image(bmp, null, Modifier.fillMaxWidth().height(320.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                } else {
-                    Column(
-                        Modifier.fillMaxWidth().height(320.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Icon("music", tint = Color(0xFF8FA7FF), size = 84.dp)
-                        Spacer(Modifier.height(12.dp))
-                        QText(L("正在收听网页音频"), color = Color(0xFFC9D4FF), fontSize = 13.sp)
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                // 方形封面，边长取可用宽高较小值；下方播放控制刚好落在拇指舒适区。
+                val side = minOf(maxWidth, maxHeight)
+                Box(
+                    Modifier.size(side).clip(RoundedCornerShape(24.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF2B3550), Color(0xFF151A24))))
+                        .pointerInput(Unit) {
+                            var dy = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { dy = 0f },
+                                onDragEnd = {
+                                    if (dy < -90f) Listen.command("next")
+                                    else if (dy > 90f) Listen.command("prev")
+                                },
+                            ) { _, amount -> dy += amount }
+                        },
+                ) {
+                    if (bmp != null) {
+                        Image(
+                            bmp, null, Modifier.fillMaxSize(),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        )
+                    } else {
+                        Column(
+                            Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon("music", tint = Color(0xFF8FA7FF), size = 84.dp)
+                            Spacer(Modifier.height(12.dp))
+                            QText(L("正在收听网页音频"), color = Color(0xFFC9D4FF), fontSize = 13.sp)
+                        }
                     }
                 }
             }
@@ -195,12 +203,11 @@ fun ListenModeOverlay() {
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(0.75f, 1f, 1.25f, 1.5f, 2f).forEach { r ->
-                val shownRate = selectedRate ?: rate
-                val selected = kotlin.math.abs(shownRate - r) < 0.01f
+                val selected = kotlin.math.abs(rate - r) < 0.01f
                 Box(
                     Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(14.dp))
                         .background(if (selected) Color(0xFF3B5BFF) else Color(0x22FFFFFF))
-                        .tap { selectedRate = r; Listen.setRate(r) },
+                        .tap { Listen.setRate(r) },
                     contentAlignment = Alignment.Center,
                 ) {
                     QText(

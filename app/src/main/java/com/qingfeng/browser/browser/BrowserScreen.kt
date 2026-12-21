@@ -127,9 +127,10 @@ fun BrowserScreen() {
         if (menu) { BrowserUi.menu.value = false; return@BackHandler }
         if (finding) { BrowserUi.finding.value = false; Tabs.find(tab, ""); return@BackHandler }
         if (UiEvents.anyOpen()) { UiEvents.dismissAll(); return@BackHandler }
-        if (tab.readerActive) { tab.readerActive = false; com.qingfeng.browser.features.reader.Reader.stop(); return@BackHandler }
+        // 返回键只收起朗读面板，朗读继续；关掉面板后底部会出现常驻朗读条。
+        if (tab.readerActive) { tab.readerActive = false; return@BackHandler }
         if (tab.split != null) { Tabs.closeSplit(tab); return@BackHandler }
-        if (!tab.showHome && tab.page.canBack && (tab.page.webView != null)) {
+        if (!tab.showHome && tab.page.webView?.canGoBack() == true) {
             tab.page.webView!!.stopLoading()
             tab.page.webView!!.goBack()
         } else if (!tab.showHome) {
@@ -255,6 +256,10 @@ private fun ToolbarSlot(tab: Tab, hidden: Boolean, top: Boolean) {
 @Composable
 fun BrowserToolbar(tab: Tab, top: Boolean, modifier: Modifier = Modifier) {
     val settings by App.settings.collectAsState()
+    val normalTabs by Tabs.normal.collectAsState()
+    val incognitoTabs by Tabs.incognito.collectAsState()
+    val incognitoMode by Tabs.incognitoMode.collectAsState()
+    val tabCount = if (incognitoMode) incognitoTabs.size else normalTabs.size
     val c = colors()
     val page = tab.page
     val fav by Bookmarks.changed.collectAsState()
@@ -326,7 +331,7 @@ fun BrowserToolbar(tab: Tab, top: Boolean, modifier: Modifier = Modifier) {
         Box {
             QIconButton("tabs") { BrowserUi.overview.value = true }
             QText(
-                Tabs.currentList().size.toString(), fontSize = 9.sp, color = c.onPrimary, fontWeight = FontWeight.Bold,
+                tabCount.toString(), fontSize = 9.sp, color = c.onPrimary, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 5.dp).clip(CircleShape).background(c.primary).padding(horizontal = 4.dp, vertical = 0.5.dp),
             )
         }
