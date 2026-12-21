@@ -128,13 +128,14 @@ fun BrowserScreen() {
         if (finding) { BrowserUi.finding.value = false; Tabs.find(tab, ""); return@BackHandler }
         if (UiEvents.anyOpen()) { UiEvents.dismissAll(); return@BackHandler }
         if (tab.readerActive) { tab.readerActive = false; com.qingfeng.browser.features.reader.Reader.stop(); return@BackHandler }
+        if (tab.split != null) { Tabs.closeSplit(tab); return@BackHandler }
         if (!tab.showHome && tab.page.canBack && (tab.page.webView != null)) {
             tab.page.webView!!.stopLoading()
             tab.page.webView!!.goBack()
         } else if (!tab.showHome) {
             // 关闭分屏面板或回到首页
             tab.page.webView?.stopLoading()
-            if (tab.splitActive) { tab.splitActive = false } else if (tab.split != null) { Tabs.closeSplit(tab) } else tab.showHome = true
+            tab.showHome = true
         } else {
             MainActivityRef.get()?.exitBrowser()
         }

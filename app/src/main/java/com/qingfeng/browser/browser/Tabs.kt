@@ -417,7 +417,7 @@ object Tabs {
                 orientation = if (horizontal) android.widget.LinearLayout.HORIZONTAL else android.widget.LinearLayout.VERTICAL
             }
             val density = ctx.resources.displayMetrics.density
-            val handlePx = (10 * density).toInt().coerceAtLeast(2)
+            val handlePx = (14 * density).toInt().coerceAtLeast(2)
             fun lp(weight: Float): android.widget.LinearLayout.LayoutParams =
                 if (horizontal) android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.MATCH_PARENT, weight)
                 else android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, weight)
