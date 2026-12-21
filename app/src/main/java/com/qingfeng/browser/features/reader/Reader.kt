@@ -64,7 +64,8 @@ object Reader {
   var best=null,bs=0;
   for(var k in scores){if(scores[k]>bs){bs=scores[k];best=k;}}
   var paras=[];
-  if(best&&bs>=40){paras=nodes[best];}
+  // 打分最高的可能是 <p> 的祖父容器，nodes 里不一定有它的正文；取不到时走下面的兜底。
+  if(best&&bs>=40&&nodes[best]&&nodes[best].length){paras=nodes[best];}
   else{
     var body=document.body?document.body:document.documentElement;
     var els=body.querySelectorAll('p,h1,h2,h3,li');
