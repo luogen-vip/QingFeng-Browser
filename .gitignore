@@ -13,5 +13,5 @@ app/build
 *.apk
 *.hprof
 
-core
+/core
 *.hprof
