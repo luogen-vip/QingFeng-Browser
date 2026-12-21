@@ -15,3 +15,6 @@ app/build
 
 /core
 *.hprof
+
+# 私有测试版专用源码，不进入公开仓库
+/app/src/debug/

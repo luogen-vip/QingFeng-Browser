@@ -19,8 +19,12 @@ class PullFrameLayout(ctx: Context) : FrameLayout(ctx) {
     private var refreshing = false
     private var dragging = false
     private var lastY = 0f
+    private var lastX = 0f
+    private var startY = 0f
     private var offset = 0f
     private val threshold = ViewConfiguration.get(context).scaledTouchSlop * 4f
+    /** 只有从页面顶部区域开始下拉才判定为刷新；视频页面中部上下滑不会被拦截。 */
+    private val startZone = 96f * resources.displayMetrics.density
 
     private fun webView(): WebView? {
         for (i in 0 until childCount) {
@@ -34,12 +38,16 @@ class PullFrameLayout(ctx: Context) : FrameLayout(ctx) {
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         if (!pullEnabled) return false
         when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { lastY = ev.y; dragging = false }
+            MotionEvent.ACTION_DOWN -> { lastY = ev.y; lastX = ev.x; startY = ev.y; dragging = false }
             MotionEvent.ACTION_MOVE -> {
                 val wv = webView() ?: return false
-                val atTop = wv.scrollY == 0
+                val atTop = wv.scrollY == 0 && !wv.canScrollVertically(-1)
                 val dy = ev.y - lastY
-                if (!refreshing && atTop && dy > 0 && (dragging || dy > ViewConfiguration.get(context).scaledTouchSlop * 1.5f)) {
+                val dx = ev.x - lastX
+                lastX = ev.x
+                val vertical = kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.2f
+                if (!refreshing && atTop && startY <= startZone && vertical && dy > 0 &&
+                    (dragging || dy > ViewConfiguration.get(context).scaledTouchSlop * 1.5f)) {
                     dragging = true
                     lastY = ev.y
                     return true
@@ -52,7 +60,7 @@ class PullFrameLayout(ctx: Context) : FrameLayout(ctx) {
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { lastY = event.y; return true }
+            MotionEvent.ACTION_DOWN -> { lastY = event.y; lastX = event.x; return true }
             MotionEvent.ACTION_MOVE -> {
                 val dy = event.y - lastY
                 lastY = event.y

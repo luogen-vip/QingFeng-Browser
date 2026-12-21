@@ -53,9 +53,12 @@ object Weather {
     fun init(ctx: Context) {
         val sp = ctx.getSharedPreferences("weather", Context.MODE_PRIVATE)
         val cached = sp.getString("cache", null)
+        val tagNow = com.qingfeng.browser.core.DeviceRegion.weatherTag(com.qingfeng.browser.core.DeviceRegion.country())
         if (cached != null) {
             try {
                 val o = JSONObject(cached)
+                // 地名语言变化后旧缓存不再沿用，避免重启后仍显示上一种语言的地名。
+                if (o.optString("tag").isNotBlank() && o.optString("tag") != tagNow) return
                 _state.value = WeatherState(
                     city = o.optString("city"),
                     currentTemp = o.optDouble("temp", Double.NaN).takeIf { !it.isNaN() },
@@ -233,6 +236,7 @@ object Weather {
             o.put("high", st.high ?: JSONObject.NULL).put("low", st.low ?: JSONObject.NULL)
             o.put("humidity", st.humidity ?: JSONObject.NULL).put("wind", st.wind ?: JSONObject.NULL)
             o.put("updated", st.updated)
+            o.put("tag", com.qingfeng.browser.core.DeviceRegion.weatherTag(com.qingfeng.browser.core.DeviceRegion.country()))
             val a = org.json.JSONArray()
             st.daily.forEach { d ->
                 a.put(JSONObject().put("code", d.code).put("high", d.high).put("low", d.low).put("date", d.date))
@@ -260,7 +264,7 @@ object Weather {
         val query = q.trim()
         if (query.isEmpty()) return@withContext emptyList()
         val url = "https://geocoding-api.open-meteo.com/v1/search?name=" + java.net.URLEncoder.encode(query, "UTF-8") +
-            "&count=8&language=zh&format=json"
+            "&count=8&language=" + com.qingfeng.browser.core.DeviceRegion.weatherTag(com.qingfeng.browser.core.DeviceRegion.country()).substringBefore('-') + "&format=json"
         val o = try {
             JSONObject(get(url) ?: return@withContext emptyList())
         } catch (_: Exception) {
@@ -275,19 +279,21 @@ object Weather {
 
     /** 反向地理编码：城市名，失败返回 null */
     private fun reverseGeocode(lat: Double, lon: Double): String? {
-        // BigDataCloud 使用 localityLanguage 控制返回语言；之前的 localLanguage=zh 并不会生效。
-        val url = "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=$lat&longitude=$lon&localityLanguage=zh"
+        // 中国固定简体中文；其他地区按所在国家语言取地名，避免海外仍显示拼音或中文。
+        val preferred = com.qingfeng.browser.core.DeviceRegion.weatherTag(com.qingfeng.browser.core.DeviceRegion.country())
+        val url = "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=$lat&longitude=$lon&localityLanguage=$preferred"
         return try {
-            // 接口不可用（限流/无网络/返回空）时，直接用 Nominatim 的中文结果兜底。
-            val o = JSONObject(get(url) ?: return nominatim(lat, lon))
+            // 接口不可用（限流/无网络/返回空）时，直接用 Nominatim 的同语言结果兜底。
+            val o = JSONObject(get(url) ?: return nominatim(lat, lon, preferred))
             val city = o.optString("city").ifBlank { o.optString("locality") }
             val sub = o.optString("principalSubdivision")
             val country = o.optString("countryCode")
+            com.qingfeng.browser.core.DeviceRegion.cacheFromLocation(App.ctx, country)
             val cn = country.equals("CN", true)
             val chinese = (city + sub).any { it.code in 0x4E00..0x9FFF }
             if (cn && !chinese) {
                 // 少数网络/系统语言环境下接口仍返回拼音，改用 Nominatim 的中文结果。
-                nominatim(lat, lon)?.let { return it }
+                nominatim(lat, lon, "zh-CN")?.let { return it }
             }
             when {
                 cn && city.isNotBlank() && sub.isNotBlank() -> {
@@ -301,25 +307,26 @@ object Weather {
                 else -> o.optString("locality").ifBlank { null }
             }
         } catch (_: Exception) {
-            nominatim(lat, lon)
+            nominatim(lat, lon, preferred)
         }
     }
 
-    private fun nominatim(lat: Double, lon: Double): String? {
+    private fun nominatim(lat: Double, lon: Double, tag: String): String? {
         return try {
-            val url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=$lat&lon=$lon&accept-language=zh-CN"
+            val url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=$lat&lon=$lon&accept-language=$tag"
             val o = JSONObject(get(url) ?: return null)
             val a = o.optJSONObject("address") ?: return null
         val city = listOf("city", "town", "county", "village", "municipality")
             .map { a.optString(it) }.firstOrNull { it.isNotBlank() } ?: ""
         val state = a.optString("state")
         val text = when {
+            !tag.startsWith("zh") && city.isNotBlank() && state.isNotBlank() -> "$city, $state"
             state.isNotBlank() && city.isNotBlank() && !city.startsWith(state.removeSuffix("省").removeSuffix("市")) ->
                 state.removeSuffix("省").removeSuffix("市") + city.removeSuffix("市")
             city.isNotBlank() -> city.removeSuffix("市")
             else -> a.optString("display_name")
         }
-            text.takeIf { it.any { ch -> ch.code in 0x4E00..0x9FFF } }
+            text.takeIf { it.isNotBlank() && (!tag.startsWith("zh") || it.any { ch -> ch.code in 0x4E00..0x9FFF }) }
         } catch (_: Exception) {
             null
         }
@@ -354,6 +361,15 @@ object Weather {
         71, 73, 75, 77, 85, 86 -> "snow"
         95, 96, 99 -> "thunder"
         else -> "cloud"
+    }
+
+    /** 语言切换后地名缓存失效，立即按新语言重新取一次。 */
+    fun onLanguageChanged() {
+        try {
+            App.ctx.getSharedPreferences("weather", Context.MODE_PRIVATE).edit().remove("cache").apply()
+        } catch (_: Exception) { }
+        _state.value = _state.value.copy(city = "")
+        refresh()
     }
 
     /** 是否使用定位 */

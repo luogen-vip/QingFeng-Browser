@@ -102,8 +102,8 @@ class DownloadService : Service() {
             try {
                 val fallback = androidx.core.app.NotificationCompat.Builder(this, com.qingfeng.browser.core.Notifications.CH_DOWNLOAD)
                     .setSmallIcon(android.R.drawable.stat_sys_download)
-                    .setContentTitle(getString(com.qingfeng.browser.R.string.app_name))
-                    .setContentText("正在下载")
+                    .setContentTitle(com.qingfeng.browser.core.L("青枫浏览器"))
+                    .setContentText(com.qingfeng.browser.core.L("正在下载"))
                     .setOngoing(true)
                     .build()
                 startForeground(Downloads.NOTIF_PROGRESS, fallback)

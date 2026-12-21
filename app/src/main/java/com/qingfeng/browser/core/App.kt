@@ -19,5 +19,6 @@ object App {
     fun init(application: Application) {
         ctx = application.applicationContext
         SettingsStore.init(ctx)
+        DeviceRegion.init(ctx)
     }
 }

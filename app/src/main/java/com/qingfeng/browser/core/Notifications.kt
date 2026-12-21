@@ -21,8 +21,13 @@ object Notifications {
         if (Build.VERSION.SDK_INT < 26) return
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         fun ch(id: String, name: String, imp: Int) {
-            if (nm.getNotificationChannel(id) == null) {
+            val existing = nm.getNotificationChannel(id)
+            if (existing == null) {
                 nm.createNotificationChannel(NotificationChannel(id, name, imp))
+            } else if (existing.name != name) {
+                // 切换语言后同步更新通知通道名称；已发出的旧通知内容不会被系统改写。
+                existing.name = name
+                nm.createNotificationChannel(existing)
             }
         }
         ch(CH_DOWNLOAD, L("下载"), NotificationManager.IMPORTANCE_LOW)

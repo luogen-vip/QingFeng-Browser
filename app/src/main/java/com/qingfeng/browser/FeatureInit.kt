@@ -21,6 +21,8 @@ object SettingsModuleBridge {
         com.qingfeng.browser.features.profile.ProfileModule.init(ctx)
         com.qingfeng.browser.features.about.AboutModule.init(ctx)
         com.qingfeng.browser.features.WebToolsModule.init(ctx)
+        Strings.register(com.qingfeng.browser.i18n.qfSourceStrings)
+        Strings.register(com.qingfeng.browser.core.RegionPresets.siteTitles)
         Strings.register(com.qingfeng.browser.i18n.enCore)
         Strings.register(com.qingfeng.browser.i18n.enBookmarks)
         Strings.register(com.qingfeng.browser.i18n.enWebTools)
@@ -30,6 +32,7 @@ object SettingsModuleBridge {
         Strings.register(com.qingfeng.browser.i18n.enAbout)
         Strings.register(com.qingfeng.browser.i18n.enExtra)
         Strings.register(com.qingfeng.browser.i18n.enFestival)
+        Strings.register(com.qingfeng.browser.i18n.enLanguagePack)
         Strings.init()
         Tabs.init(ctx)
     }

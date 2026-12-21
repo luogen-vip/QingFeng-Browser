@@ -36,6 +36,11 @@ class ReaderService : Service() {
             }
         }
 
+        /** 语言切换后立即重建通知上的按钮文字。 */
+        fun refreshNotification() {
+            instance?.let { runCatching { it.updateNotification() } }
+        }
+
         /** 朗读已结束：让正在运行的服务退出 */
         fun finish(ctx: Context) {
             instance?.halt()

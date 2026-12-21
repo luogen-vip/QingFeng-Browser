@@ -51,7 +51,7 @@ fun UaPresetsScreen() {
             ) {
                 PRESETS.filterNot { it.desktop }.forEachIndexed { i, p ->
                     if (i > 0) Divider()
-                    UaRow(p.name, p.ua, s.userAgentMode == "custom" && s.customUA == p.ua && !s.desktopMode) {
+                    UaRow(L(p.name), p.ua, s.userAgentMode == "custom" && s.customUA == p.ua && !s.desktopMode) {
                         apply(p)
                     }
                 }
@@ -59,7 +59,7 @@ fun UaPresetsScreen() {
             SettingGroup(title = L("电脑 UA")) {
                 PRESETS.filter { it.desktop }.forEachIndexed { i, p ->
                     if (i > 0) Divider()
-                    UaRow(p.name, p.ua, s.userAgentMode == "custom" && s.customUA == p.ua && s.desktopMode) {
+                    UaRow(L(p.name), p.ua, s.userAgentMode == "custom" && s.customUA == p.ua && s.desktopMode) {
                         apply(p)
                     }
                 }

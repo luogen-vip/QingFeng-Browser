@@ -91,7 +91,7 @@ private fun fileCategory(name: String): String {
 }
 
 private fun dateKey(time: Long): String =
-    if (time <= 0) "更早" else SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(time))
+    if (time <= 0) L("更早") else SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(time))
 
 /** 下载管理页（路由 downloads） */
 @Composable

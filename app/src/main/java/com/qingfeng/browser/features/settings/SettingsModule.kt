@@ -21,6 +21,8 @@ object SettingsModule {
         Strings.register(enPasswords)
 
         Router.register("settings") { SettingsScreen() }
+        Router.register("language_packs") { LanguagePacksScreen() }
+        Router.register("language_pack_detail") { LanguagePackDetailScreen(it) }
         Router.register("search_engines") { SearchEnginesScreen() }
         Router.register("search_engine_edit") { SearchEngineEditScreen(it) }
         Router.register("toolbar_edit") { ToolbarEditScreen() }

@@ -12,10 +12,10 @@ import org.json.JSONObject
 object ImageSearch {
     fun open(name: String, src: String) {
         when {
-            name.contains("百度") -> baidu(src)
-            name.contains("Yandex") || name.contains("Sogou") || name.contains("搜狗") ->
+            name.contains("百度") || name.contains("Baidu", true) -> baidu(src)
+            name.contains("Yandex") || name.contains("Sogou", true) || name.contains("搜狗") ->
                 openUrl("https://yandex.com/images/search?rpt=imageview&url=" + Uri.encode(src))
-            name.contains("Bing") ->
+            name.contains("Bing", true) ->
                 openUrl("https://www.bing.com/images/searchbyimage/upload?cbir=sbi&imgurl=" + Uri.encode(src))
             else ->
                 openUrl("https://lens.google.com/uploadbyurl?url=" + Uri.encode(src))

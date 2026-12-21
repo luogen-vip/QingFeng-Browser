@@ -91,7 +91,7 @@ fun AddressInput(tab: Tab, initial: String, onDismiss: () -> Unit) {
         }
     }
     val suggestions = ArrayList<Suggestion>()
-    if (text.isNotBlank()) suggestions.add(Suggestion("search", text, settings.engine().name, "search"))
+    if (text.isNotBlank()) suggestions.add(Suggestion("search", text, settings.engine().displayName(), "search"))
     suggestions.addAll(local.value)
     remote.value.forEach { s -> if (local.value.none { it.text.equals(s, true) }) suggestions.add(Suggestion("search", s, L("搜索建议"), "search")) }
 
@@ -106,7 +106,7 @@ fun AddressInput(tab: Tab, initial: String, onDismiss: () -> Unit) {
                     Modifier.tap { enginePicker = true }.padding(start = 12.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    QText(settings.engine().name, fontSize = 14.sp)
+                    QText(settings.engine().displayName(), fontSize = 14.sp)
                     Icon("expand_more", tint = c.sub, size = 16.dp)
                 }
                 QTextField(
@@ -160,11 +160,11 @@ fun AddressInput(tab: Tab, initial: String, onDismiss: () -> Unit) {
     if (enginePicker) {
         ChoiceDialog(
             title = L("搜索引擎"),
-            options = settings.searchEngines.map { it.key to it.name } + ("__manage" to L("管理搜索引擎")),
-            selected = settings.defaultEngine,
+            options = settings.searchEngines.map { it.key to it.displayName() } + ("__manage" to L("管理搜索引擎")),
+            selected = settings.effectiveDefaultEngineKey(),
             onSelect = { key ->
                 enginePicker = false
-                if (key == "__manage") Router.push("search_engines") else SettingsStore.update { it.copy(defaultEngine = key) }
+                if (key == "__manage") Router.push("search_engines") else SettingsStore.update { it.copy(defaultEngine = key, defaultEngineCustomized = true) }
             },
             onDismiss = { enginePicker = false },
         )

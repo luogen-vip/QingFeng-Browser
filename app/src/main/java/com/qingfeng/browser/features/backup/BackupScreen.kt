@@ -98,7 +98,7 @@ fun BackupScreen() {
             item {
                 SettingGroup(title = L("选择要备份的内容")) {
                     Part.values().forEachIndexed { i, p ->
-                        PartCheckRow(p.label, p.key in checked, p.needsPass) { on ->
+                        PartCheckRow(L(p.label), p.key in checked, p.needsPass) { on ->
                             checked = if (on) checked + p.key else checked - p.key
                         }
                         if (i < Part.values().lastIndex) Divider(indent = 48.dp)
@@ -143,7 +143,7 @@ fun BackupScreen() {
                 item {
                     SettingGroup(title = L("选择要恢复的内容")) {
                         Part.values().filter { it.key in p.parts }.forEachIndexed { i, part ->
-                            PartCheckRow(part.label, part.key in importChecked, part.key in p.encrypted) { on ->
+                            PartCheckRow(L(part.label), part.key in importChecked, part.key in p.encrypted) { on ->
                                 importChecked = if (on) importChecked + part.key else importChecked - part.key
                             }
                             if (i < p.parts.size - 1) Divider(indent = 48.dp)

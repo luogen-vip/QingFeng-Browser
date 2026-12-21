@@ -36,6 +36,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qingfeng.browser.core.App
+import com.qingfeng.browser.core.DeviceRegion
+import com.qingfeng.browser.core.RegionPresets
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.Router
 import com.qingfeng.browser.core.SettingsStore
@@ -88,6 +90,16 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
     var editing by rememberSaveable("home-edit") { mutableStateOf(false) }
     var addDialog by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<com.qingfeng.browser.core.QuickSite?>(null) }
+    // 地区在进入首页前同步解析完成；未自定义时直接用对应国家的站点，不会先渲染默认再替换。
+    val regionCountry = remember(settings.regionCode) {
+        DeviceRegion.reset()
+        DeviceRegion.country()
+    }
+    val sites = if (settings.quickSitesCustomized) settings.quickSites
+        else remember(regionCountry) { RegionPresets.quickSites(regionCountry) }
+    val baseSites: () -> List<com.qingfeng.browser.core.QuickSite> = {
+        if (settings.quickSitesCustomized) settings.quickSites else RegionPresets.quickSites(DeviceRegion.country())
+    }
 
     // 编辑快捷网站时，系统返回应该先退出编辑态，而不是直接退出应用。
     BackHandler(enabled = editing) { editing = false }
@@ -176,7 +188,7 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            QText(settings.engine().name, fontSize = 14.sp, color = c.text)
+            QText(settings.engine().displayName(), fontSize = 14.sp, color = c.text)
             Icon("expand_more", tint = c.sub, size = 18.dp)
             Spacer(Modifier.width(10.dp))
             Box(Modifier.width(1.dp).height(18.dp).background(c.divider))
@@ -220,7 +232,6 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                 QText(L("快捷网站"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 QText(if (editing) L("完成") else L("编辑"), color = c.primary, fontSize = 14.sp, modifier = Modifier.tap { editing = !editing })
             }
-            val sites = settings.quickSites
             val columns = 4
             val rows = sites.chunked(columns)
             rows.forEach { row ->
@@ -242,7 +253,7 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                                 }
                             }
                             Spacer(Modifier.height(6.dp))
-                            QText(site.title, fontSize = 12.sp, color = c.text, maxLines = 1, modifier = Modifier.fillMaxWidth(), align = TextAlign.Center)
+                            QText(RegionPresets.titleFor(site), fontSize = 12.sp, color = c.text, maxLines = 1, modifier = Modifier.fillMaxWidth(), align = TextAlign.Center)
                         }
                     }
                     if (rows.last() == row && row.size < columns) {
@@ -279,7 +290,12 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                 }
             }
             if (editing) {
-                QText(L("长按网站可删除；“添加”可新增快捷网站"), color = c.sub, fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    QText(L("长按网站可删除；“添加”可新增快捷网站"), color = c.sub, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    QText(L("恢复地区推荐"), color = c.primary, fontSize = 12.sp, modifier = Modifier.tap {
+                        SettingsStore.update { it.copy(quickSites = emptyList(), quickSitesCustomized = false) }
+                    })
+                }
             }
             Spacer(Modifier.height(10.dp))
         }
@@ -325,7 +341,14 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                 val u = url.trim()
                 if (u.startsWith("http")) {
                     SiteIcon.load(u)
-                    SettingsStore.update { it.copy(quickSites = it.quickSites + com.qingfeng.browser.core.QuickSite(com.qingfeng.browser.core.hostOf(u).removePrefix("www."), u)) }
+                    val title = com.qingfeng.browser.core.hostOf(u).removePrefix("www.")
+                    val rk = RegionPresets.regionalKeyFor(u)
+                    SettingsStore.update {
+                        it.copy(
+                            quickSites = baseSites() + com.qingfeng.browser.core.QuickSite(title, u, regionalKey = rk),
+                            quickSitesCustomized = true,
+                        )
+                    }
                 }
             },
             onDismiss = { addDialog = false },
@@ -334,7 +357,10 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
     deleteTarget?.let { site ->
         ConfirmDialog(
             title = L("删除快捷网站"), message = site.title + "\n" + site.url, danger = true, confirmText = L("删除"),
-            onConfirm = { SettingsStore.update { it.copy(quickSites = it.quickSites - site) }; deleteTarget = null },
+            onConfirm = {
+                SettingsStore.update { it.copy(quickSites = baseSites() - site, quickSitesCustomized = true) }
+                deleteTarget = null
+            },
             onDismiss = { deleteTarget = null },
         )
     }

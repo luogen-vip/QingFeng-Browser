@@ -58,14 +58,14 @@ fun SearchEnginesScreen() {
                                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                QRadio(e.key == s.defaultEngine, {
-                                    SettingsStore.update { it.copy(defaultEngine = e.key) }
+                                QRadio(e.key == s.effectiveDefaultEngineKey(), {
+                                    SettingsStore.update { it.copy(defaultEngine = e.key, defaultEngineCustomized = true) }
                                 })
                                 Spacer(Modifier.width(8.dp))
                                 Column(Modifier.weight(1f).tap {
-                                    SettingsStore.update { it.copy(defaultEngine = e.key) }
+                                    SettingsStore.update { it.copy(defaultEngine = e.key, defaultEngineCustomized = true) }
                                 }) {
-                                    QText(e.name, fontSize = 15.sp)
+                                    QText(e.displayName(), fontSize = 15.sp)
                                     Spacer(Modifier.height(2.dp))
                                     QText(e.url, color = c.sub, fontSize = 12.sp, maxLines = 1)
                                 }
@@ -78,7 +78,13 @@ fun SearchEnginesScreen() {
                 if (hint != null) {
                     QText(hint!!, color = c.danger, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
                 }
-                SettingGroup(footer = L("“恢复预设”会把内置的百度、必应、DuckDuckGo、谷歌重新加入列表")) {
+                SettingGroup(footer = L("“恢复预设”会把内置的百度、必应、DuckDuckGo、谷歌、Yandex、Naver 重新加入列表")) {
+                    com.qingfeng.browser.ui.QButton(
+                        L("跟随所在地区自动选择"), {
+                            SettingsStore.update { it.copy(defaultEngineCustomized = false) }
+                        }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                    Divider()
                     com.qingfeng.browser.ui.QButton(
                         L("恢复预设"), {
                             SettingsStore.update { st ->
@@ -98,14 +104,14 @@ fun SearchEnginesScreen() {
     }
     confirmDelete?.let { e ->
         ConfirmDialog(
-            title = L("删除搜索引擎"), message = String.format(L("确定删除“%s”吗？"), e.name),
+            title = L("删除搜索引擎"), message = String.format(L("确定删除“%s”吗？"), e.displayName()),
             onConfirm = {
                 val key = e.key
                 confirmDelete = null
                 SettingsStore.update { st ->
                     val list = st.searchEngines.filter { it.key != key }
-                    val def = if (st.defaultEngine == key) (list.firstOrNull()?.key ?: "baidu") else st.defaultEngine
-                    st.copy(searchEngines = list, defaultEngine = def)
+                    val def = if (st.effectiveDefaultEngineKey() == key) (list.firstOrNull()?.key ?: "baidu") else st.defaultEngine
+                    st.copy(searchEngines = list, defaultEngine = def, defaultEngineCustomized = st.defaultEngineCustomized || st.effectiveDefaultEngineKey() == key)
                 }
             },
             onDismiss = { confirmDelete = null }, danger = true, confirmText = L("删除"),
@@ -125,7 +131,7 @@ fun SearchEngineEditScreen(args: Map<String, String>) {
     var icon by androidx.compose.runtime.remember(existing) { androidx.compose.runtime.mutableStateOf(existing?.iconUrl ?: "") }
     val c = colors()
     BackHandler { Router.pop() }
-    val valid = name.isNotBlank() && url.contains("{q}")
+    val valid = url.contains("{q}")
     Column(Modifier.fillMaxSize()) {
         ActionBar(L("编辑搜索引擎"), { Router.pop() }) {
             com.qingfeng.browser.ui.QButton(L("保存"), {
@@ -139,7 +145,7 @@ fun SearchEngineEditScreen(args: Map<String, String>) {
         }
         Column(Modifier.fillMaxSize()) {
             SettingGroup(title = L("名称")) {
-                com.qingfeng.browser.ui.QTextField(name, { name = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), placeholder = L("例如：百度"))
+                com.qingfeng.browser.ui.QTextField(name, { name = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), placeholder = L("留空则按网址自动识别，如 Google"))
             }
             SettingGroup(title = L("搜索地址模板"), footer = L("用 {q} 表示搜索词，例如 https://www.baidu.com/s?wd={q}")) {
                 com.qingfeng.browser.ui.QTextField(url, { url = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), placeholder = "https://example.com/s?q={q}")
@@ -150,7 +156,7 @@ fun SearchEngineEditScreen(args: Map<String, String>) {
             SettingGroup(title = L("图标地址（可选）")) {
                 com.qingfeng.browser.ui.QTextField(icon, { icon = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), placeholder = "https://example.com/favicon.ico")
             }
-            if (!valid) QText(L("名称不能为空，搜索地址需包含 {q}"), color = c.danger, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
+            if (!valid) QText(L("搜索地址需包含 {q}"), color = c.danger, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
         }
     }
 }

@@ -35,8 +35,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.qingfeng.browser.core.DeviceRegion
 import com.qingfeng.browser.core.Http
 import com.qingfeng.browser.core.L
+import com.qingfeng.browser.core.LanguageSwitch
+import com.qingfeng.browser.core.RegionPresets
 import com.qingfeng.browser.core.Router
 import com.qingfeng.browser.core.Settings
 import com.qingfeng.browser.core.SettingsStore
@@ -79,6 +82,7 @@ fun SettingsScreen() {
     var uaCustom by remember(s.customUA) { mutableStateOf(s.customUA) }
     var downloaderPicker by remember { mutableStateOf(false) }
     var countryPicker by remember { mutableStateOf(false) }
+    var regionPicker by remember { mutableStateOf(false) }
 
     val bgPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -146,8 +150,16 @@ fun SettingsScreen() {
             // ---- 搜索与浏览 ----
             SettingGroup(title = L("搜索与浏览")) {
                 SettingRow(
-                    L("搜索引擎"), summary = String.format(L("当前：%s"), s.engine().name), onClick = { Router.push("search_engines") },
+                    L("搜索引擎"), summary = String.format(L("当前：%s"), s.engine().displayName()), onClick = { Router.push("search_engines") },
                     leading = { Icon("search", tint = c.primary, size = 22.dp) },
+                )
+                Divider()
+                SettingRow(
+                    L("所在地区"),
+                    summary = if (s.regionCode == "auto") L("自动识别") + " · " + RegionPresets.regionName(DeviceRegion.country())
+                        else RegionPresets.regionName(s.regionCode),
+                    onClick = { regionPicker = true },
+                    leading = { Icon("globe", tint = c.primary, size = 22.dp) },
                 )
                 Divider()
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -217,8 +229,18 @@ fun SettingsScreen() {
 
             // ---- 通用 ----
             SettingGroup(title = L("通用")) {
-                SegRow(L("语言"), listOf(L("跟随系统"), L("简体中文"), L("English")), listOf("system", "zh", "en").indexOf(s.language).coerceAtLeast(0),
-                    { i -> upd { it.copy(language = listOf("system", "zh", "en")[i]) }; Strings.init() })
+                SegRow(
+                    L("语言"), listOf(L("跟随系统"), L("简体中文"), L("English")), listOf("system", "zh", "en").indexOf(s.language).coerceAtLeast(0),
+                    { i -> LanguageSwitch.apply(listOf("system", "zh", "en")[i]) },
+                    summary = if (Strings.usingPack()) String.format(L("正在使用：%s"), Strings.activePackName().orEmpty()) else null,
+                )
+                Divider()
+                SettingRow(
+                    L("自定义语言包"),
+                    summary = Strings.activePackName() ?: L("导入语言包，任意语言都能覆盖界面文字"),
+                    onClick = { Router.push("language_packs") },
+                    leading = { Icon("language", tint = c.primary, size = 22.dp) },
+                )
                 Divider()
                 SegRow(L("外观"), listOf(L("浅色"), L("深色"), L("跟随系统")), listOf("light", "dark", "system").indexOf(s.themeMode).coerceAtLeast(0),
                     { i -> upd { it.copy(themeMode = listOf("light", "dark", "system")[i]) } })
@@ -409,6 +431,23 @@ fun SettingsScreen() {
         )
     }
 
+    if (regionPicker) {
+        val codes = listOf("auto", "CN", "US", "GB", "JP", "KR", "IN", "DE", "FR", "RU", "CA", "AU", "BR",
+            "SG", "MY", "TH", "VN", "ID", "PH", "MX", "AE", "SA", "TR", "IT", "ES", "NL", "SE", "NO", "DK", "FI", "PL", "CH", "IE", "NZ", "ZA")
+        ListMenu(
+            items = codes.map { code ->
+                val label = if (code == "auto") L("自动识别") + " · " + RegionPresets.regionName(DeviceRegion.country())
+                    else RegionPresets.regionName(code)
+                MenuEntry(if (s.regionCode == code) "check" else "globe", label, {
+                    regionPicker = false
+                    upd { it.copy(regionCode = code) }
+                    DeviceRegion.reset()
+                })
+            },
+            onDismiss = { regionPicker = false },
+            title = L("首页快捷站点和默认搜索引擎会跟随所在地区"),
+        )
+    }
     if (resetAsk) {
         ConfirmDialog(
             title = L("恢复默认设置"), message = L("所有设置将恢复为默认值，书签、历史记录与密码不受影响。"),
@@ -417,6 +456,9 @@ fun SettingsScreen() {
                 releaseDirPermission(s.downloadDir)
                 SettingsStore.replace(Settings())
                 Strings.init()
+                DeviceRegion.reset()
+                com.qingfeng.browser.features.shortcuts.AppShortcuts.refresh(ctx)
+                com.qingfeng.browser.festival.HolidayIconSync.apply(ctx)
                 Toasts.show(L("已恢复默认设置"))
                 Router.clear()
             },

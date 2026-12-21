@@ -24,12 +24,45 @@ data class SearchEngine(
         val BING = SearchEngine("bing", "必应", "https://cn.bing.com/search?q={q}", "https://api.bing.com/qsonh.aspx?form=QBLH&q={q}")
         val DUCK = SearchEngine("duck", "DuckDuckGo", "https://duckduckgo.com/?q={q}", "https://duckduckgo.com/ac/?q={q}&type=list")
         val GOOGLE = SearchEngine("google", "谷歌", "https://www.google.com/search?q={q}", "https://suggestqueries.google.com/complete/search?client=firefox&q={q}")
-        val presets = listOf(BAIDU, BING, DUCK, GOOGLE)
+        val YANDEX = SearchEngine("yandex", "Yandex", "https://yandex.com/search/?text={q}", "")
+        val NAVER = SearchEngine("naver", "Naver", "https://search.naver.com/search.naver?query={q}", "")
+        val presets = listOf(BAIDU, BING, DUCK, GOOGLE, YANDEX, NAVER)
+    }
+
+    /** 显示名跟随界面语言；空名称时根据网址自动识别（如 google.com → Google / 谷歌）。 */
+    fun displayName(): String {
+        val source = name.ifBlank { derivedZhName() }
+        return Strings.t(source).ifBlank { source }
+    }
+
+    private fun derivedZhName(): String {
+        val host = try { java.net.URI(if (url.contains("://")) url else "https://$url").host.orEmpty() } catch (_: Exception) { "" }
+        val h = host.removePrefix("www.").lowercase()
+        return when {
+            h.contains("baidu.") -> "百度"
+            h.contains("bing.") -> "必应"
+            h.contains("google.") -> "谷歌"
+            h.contains("duckduckgo.") -> "DuckDuckGo"
+            h.contains("yandex.") -> "Yandex"
+            h.contains("naver.") -> "Naver"
+            h.contains("yahoo.") -> "Yahoo"
+            h.contains("sogou.") -> "搜狗"
+            h.contains("so.") && h.contains("360") -> "360搜索"
+            h.isBlank() -> ""
+            else -> h.substringBefore('.').replaceFirstChar { it.uppercase() }
+        }
     }
 }
 
 @Serializable
-data class QuickSite(val title: String, val url: String, /** 图标：http 地址或本地文件路径，空则自动抓取 */ val icon: String = "")
+data class QuickSite(
+    val title: String,
+    val url: String,
+    /** 图标：http 地址或本地文件路径，空则自动抓取 */
+    val icon: String = "",
+    /** 内置地区站点标识；非空时标题随界面语言变化 */
+    val regionalKey: String = "",
+)
 
 @Serializable
 data class ToolbarItem(val key: String, val enabled: Boolean = true)
@@ -40,7 +73,9 @@ data class ToolbarItem(val key: String, val enabled: Boolean = true)
 @Serializable
 data class Settings(
     // ---- 通用 ----
-    val language: String = "zh",                 // zh | en | system
+    val language: String = "zh",                 // zh | en | system | pack:<id>
+    /** 启用自定义语言包前使用的内置语言，停用语言包时恢复 */
+    val languageBeforePack: String = "zh",
     val themeMode: String = "system",            // light | dark | system
     val addressBarPosition: String = "top",      // top | bottom
     val exitPolicy: String = "keep",             // keep 退出保留标签 | close 退出关闭所有标签
@@ -48,16 +83,9 @@ data class Settings(
     val newLinkBehavior: String = "current",     // current | foreground | background
     val homepageMode: String = "grid",           // blank | grid
     val homeSearchBoxPosition: String = "center", // top | center | bottom
-    val quickSites: List<QuickSite> = listOf(
-        QuickSite("百度", "https://www.baidu.com"),
-        QuickSite("哔哩哔哩", "https://www.bilibili.com"),
-        QuickSite("淘宝", "https://www.taobao.com"),
-        QuickSite("京东", "https://www.jd.com"),
-        QuickSite("知乎", "https://www.zhihu.com"),
-        QuickSite("微博", "https://weibo.com"),
-        QuickSite("GitHub", "https://github.com"),
-        QuickSite("天猫", "https://www.tmall.com"),
-    ),
+    val quickSites: List<QuickSite> = emptyList(),
+    /** 用户是否手动增删/替换过快捷网站；未改过时按所在地区自动生成 */
+    val quickSitesCustomized: Boolean = false,
     val showWeather: Boolean = false,
     val weatherUseLocation: Boolean = true,
     val weatherCity: String = "",
@@ -74,6 +102,10 @@ data class Settings(
     // ---- 网页浏览 ----
     val searchEngines: List<SearchEngine> = SearchEngine.presets,
     val defaultEngine: String = "baidu",
+    /** 用户是否手动改过默认搜索引擎；未改过时按所在地区自动选择 */
+    val defaultEngineCustomized: Boolean = false,
+    /** 所在地区：auto 或 ISO 国家码 */
+    val regionCode: String = "auto",
     val searchSuggest: Boolean = true,
     val javaScript: Boolean = true,
     val loadImages: Boolean = true,
@@ -125,7 +157,17 @@ data class Settings(
     // 标签页总览是否使用宫格（true）或单卡左右滑动（false）
     val tabOverviewGrid: Boolean = false,
 ) {
-    fun engine(): SearchEngine = searchEngines.firstOrNull { it.key == defaultEngine } ?: SearchEngine.BAIDU
+    /** 未手动指定时，默认搜索引擎跟随设备所在国家/地区。 */
+    fun effectiveDefaultEngineKey(): String =
+        if (defaultEngineCustomized) defaultEngine else RegionPresets.defaultEngineKey(DeviceRegion.country())
+
+    fun engine(): SearchEngine {
+        val key = effectiveDefaultEngineKey()
+        return searchEngines.firstOrNull { it.key == key }
+            ?: SearchEngine.presets.firstOrNull { it.key == key }
+            ?: searchEngines.firstOrNull { it.key == "google" }
+            ?: SearchEngine.GOOGLE
+    }
     fun toolbarEnabled(key: String): Boolean = toolbarItems.firstOrNull { it.key == key }?.enabled ?: false
 }
 
@@ -142,6 +184,30 @@ object SettingsStore {
             try {
                 _settings.value = json.decodeFromString(Settings.serializer(), raw)
             } catch (_: Exception) {
+            }
+        }
+        // 1.0.7 起默认快捷站点和默认搜索引擎按地区自动生成；只有用户确实改过才保留。
+        run {
+            val legacy = listOf(
+                QuickSite("百度", "https://www.baidu.com"), QuickSite("哔哩哔哩", "https://www.bilibili.com"),
+                QuickSite("淘宝", "https://www.taobao.com"), QuickSite("京东", "https://www.jd.com"),
+                QuickSite("知乎", "https://www.zhihu.com"), QuickSite("微博", "https://weibo.com"),
+                QuickSite("GitHub", "https://github.com"), QuickSite("天猫", "https://www.tmall.com"),
+            )
+            val s = _settings.value
+            val customSites = s.quickSites.isNotEmpty() && s.quickSites != legacy
+            // 1.0.6 及以前默认是百度；存成其它值说明用户手动改过，升级后不要被地区默认覆盖。
+            val customEngine = s.defaultEngine != "baidu"
+            var cur = s
+            val regionalPresets = listOf(SearchEngine.YANDEX, SearchEngine.NAVER)
+            val missingRegional = regionalPresets.filter { p -> cur.searchEngines.none { it.key == p.key } }
+            if (missingRegional.isNotEmpty()) cur = cur.copy(searchEngines = cur.searchEngines + missingRegional)
+            if (customSites != cur.quickSitesCustomized || customEngine != cur.defaultEngineCustomized) {
+                cur = cur.copy(quickSitesCustomized = customSites, defaultEngineCustomized = customEngine)
+            }
+            if (cur != s) {
+                _settings.value = cur
+                sp.edit().putString("json", json.encodeToString(cur)).apply()
             }
         }
         // 1.0.3 起首页搜索框默认居中；老用户只迁移一次，之后仍可自行在设置里改。
