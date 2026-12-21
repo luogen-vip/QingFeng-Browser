@@ -2,6 +2,16 @@ package com.qingfeng.browser.i18n
 
 /** 1.0.5 新增与补齐的英文译文。 */
 val enExtra: Map<String, String> = mapOf(
+    "收听模式" to "Listen mode",
+    "正在收听网页音频" to "Listening to web audio",
+    "第 %d / %d 个视频" to "Video %d / %d",
+    "上下滑动可切换视频；部分网站没有字幕轨道" to "Swipe up or down to switch videos. Some sites do not provide subtitle tracks.",
+    "关闭字幕朗读" to "Turn off caption reading",
+    "字幕朗读" to "Read captions aloud",
+    "当前视频没有可读取的字幕" to "This video has no readable captions",
+    "看视频" to "Watch video",
+    "当前页面没有可播放的视频" to "No playable video on this page",
+    "暂无网页通知" to "No web notifications",
     "%d 项，点击查看详情" to "%d permissions, tap for details",
     "Bing 以图搜图" to "Bing reverse image",
     "Google  Lens" to "Google Lens",
