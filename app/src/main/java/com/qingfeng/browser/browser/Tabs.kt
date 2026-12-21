@@ -292,6 +292,8 @@ object Tabs {
                 val o = JSONObject()
                 o.put("id", t.id).put("url", t.main.url).put("title", t.main.title).put("home", t.showHome)
                 o.put("splitUrl", t.split?.url ?: "").put("splitActive", t.splitActive)
+                o.put("splitVertical", t.splitVertical).put("splitSwapped", t.splitSwapped)
+                o.put("splitRatio", t.splitRatio)
                 o.put("inc", t.incognito)
                 arr.put(o)
                 saveWebViewState(ctx, t.main, "w${t.id}_0")
@@ -335,6 +337,9 @@ object Tabs {
                     tab.split = PageState(tab.id, false)
                     tab.split!!.url = o.optString("splitUrl")
                     tab.splitActive = o.optBoolean("splitActive", false)
+                    tab.splitVertical = o.optBoolean("splitVertical", false)
+                    tab.splitSwapped = o.optBoolean("splitSwapped", false)
+                    tab.splitRatio = o.optDouble("splitRatio", 0.5).toFloat().coerceIn(0.25f, 0.75f)
                 }
                 tab.main.pendingRestore = "w${oldId}_0"
                 tab.split?.pendingRestore = "w${oldId}_1"
@@ -392,7 +397,7 @@ object Tabs {
     /** 把当前标签页的面板视图挂到容器 */
     fun attachCurrent(container: android.view.ViewGroup) {
         val tab = current ?: return
-        val key = "${tab.id}|${tab.split != null}|${tab.splitActive}|${System.identityHashCode(tab.main.webView)}|${System.identityHashCode(tab.split?.webView)}|${tab.showHome}"
+        val key = "${tab.id}|${tab.split != null}|${tab.splitVertical}|${tab.splitSwapped}|${System.identityHashCode(tab.main.webView)}|${System.identityHashCode(tab.split?.webView)}|${tab.showHome}"
         if (container.getTag(0x7f0f0001) == key) return
         container.setTag(0x7f0f0001, key)
         container.removeAllViews()
@@ -402,14 +407,60 @@ object Tabs {
             restoreIfPending(tab, tab.main)
             if (wv.parent !== container) { (wv.parent as? android.view.ViewGroup)?.removeView(wv); container.addView(wv) }
         } else {
-            val left = ensureWebView(tab, tab.main)
-            restoreIfPending(tab, tab.main)
-            val right = ensureWebView(tab, tab.split!!)
-            restoreIfPending(tab, tab.split!!)
-            val row = android.widget.LinearLayout(container.context).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
-            for (w in listOf(left, right)) {
+            val first = ensureWebView(tab, if (tab.splitSwapped) tab.split!! else tab.main)
+            restoreIfPending(tab, if (tab.splitSwapped) tab.split!! else tab.main)
+            val second = ensureWebView(tab, if (tab.splitSwapped) tab.main else tab.split!!)
+            restoreIfPending(tab, if (tab.splitSwapped) tab.main else tab.split!!)
+            val ctx = container.context
+            val horizontal = !tab.splitVertical
+            val row = android.widget.LinearLayout(ctx).apply {
+                orientation = if (horizontal) android.widget.LinearLayout.HORIZONTAL else android.widget.LinearLayout.VERTICAL
+            }
+            val density = ctx.resources.displayMetrics.density
+            val handlePx = (10 * density).toInt().coerceAtLeast(2)
+            fun lp(weight: Float): android.widget.LinearLayout.LayoutParams =
+                if (horizontal) android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.MATCH_PARENT, weight)
+                else android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, weight)
+            val w1 = tab.splitRatio.coerceIn(0.25f, 0.75f)
+            val lp1 = lp(w1)
+            val lp2 = lp(1f - w1)
+            for (w in listOf(first, second)) {
                 (w.parent as? android.view.ViewGroup)?.removeView(w)
-                row.addView(w, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+            }
+            row.addView(first, lp1)
+            val handle = android.view.View(ctx).apply {
+                val night = (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+                setBackgroundColor(if (night) 0xFF333A45.toInt() else 0xFFE1E5EB.toInt())
+            }
+            val hp = if (horizontal) android.widget.LinearLayout.LayoutParams(handlePx, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+            else android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, handlePx)
+            row.addView(handle, hp)
+            row.addView(second, lp2)
+            var startRatio = 0.5f
+            var startPos = 0f
+            handle.setOnTouchListener { v, e ->
+                when (e.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        startRatio = tab.splitRatio
+                        startPos = if (horizontal) e.rawX else e.rawY
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        val total = (if (horizontal) row.width else row.height).coerceAtLeast(1)
+                        val delta = ((if (horizontal) e.rawX else e.rawY) - startPos) / total
+                        val r = (startRatio + delta).coerceIn(0.25f, 0.75f)
+                        lp1.weight = r
+                        lp2.weight = 1f - r
+                        tab.splitRatio = r
+                        row.requestLayout()
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        scheduleSave()
+                        true
+                    }
+                    else -> false
+                }
             }
             container.addView(row)
         }
@@ -447,8 +498,11 @@ object Tabs {
     }
 
     /** 开启分屏：在当前标签页创建第二个面板 */
-    fun openSplit(tab: Tab) {
+    fun openSplit(tab: Tab, vertical: Boolean = false) {
         if (tab.split == null) tab.split = PageState(tab.id, tab.incognito)
+        tab.splitVertical = vertical
+        tab.splitRatio = 0.5f
+        tab.splitSwapped = false
         tab.splitActive = true
         tab.showHome = false
         if (tab.main.url.isBlank()) {
@@ -460,6 +514,13 @@ object Tabs {
         BrowserUi.addressing.value = true
     }
 
+    /** 交换分屏左右/上下面板（真实交换显示顺序，而不是只切换当前面板） */
+    fun swapSplit(tab: Tab) {
+        if (tab.split == null) return
+        tab.splitSwapped = !tab.splitSwapped
+        scheduleSave()
+    }
+
     /** 关闭分屏面板 */
     fun closeSplit(tab: Tab) {
         val p = tab.split ?: return
@@ -467,13 +528,36 @@ object Tabs {
         p.webView = null
         tab.split = null
         tab.splitActive = false
-        // 关闭右栏后必须显式恢复主面板；如果主面板本来在首页就回首页，否则重新挂载主页面，
-        // 不能留下一个空的 WebView 容器，否则会出现关闭分屏后白屏、之后搜索也白屏。
-        if (tab.main.url.isBlank()) {
+        tab.splitVertical = false
+        tab.splitSwapped = false
+        tab.splitRatio = 0.5f
+        // 关闭分屏后强制回到主面板并补一次加载，避免分屏容器被移除后留下白屏。
+        val main = tab.main
+        if (main.url.isBlank()) {
             tab.showHome = true
         } else {
             tab.showHome = false
-            if (tab.main.webView == null) ensureWebView(tab, tab.main)
+            if (main.webView == null) ensureWebView(tab, main)
+            tab.page.errorPage = null
+            tab.page.loading = true
+            tab.page.progress = 0.03f
+            main.webView?.loadUrl(main.url)
+        }
+        BrowserUi.addressing.value = false
+        BrowserUi.finding.value = false
+        // 立即把主 WebView 重新挂回容器，不等 Compose 下一帧，避免关闭分屏后出现短暂/持续白屏。
+        BrowserUi.pullContainer?.let { c ->
+            c.post {
+                try {
+                    c.removeAllViews()
+                    val wv = main.webView
+                    if (wv != null) {
+                        (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+                        c.addView(wv)
+                    }
+                    Tabs.attachCurrent(c)
+                } catch (_: Exception) { }
+            }
         }
         scheduleSave()
     }

@@ -106,6 +106,8 @@ class MainActivity : ComponentActivity() {
         App.foreground.value = true
         Tabs.init(this)
         AppShortcuts.refresh(this)
+        com.qingfeng.browser.festival.FestivalState.start()
+        com.qingfeng.browser.festival.HolidayIconSync.apply(this)
         handleIntent(intent)
         try {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
@@ -225,6 +227,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         App.foreground.value = true
+        com.qingfeng.browser.festival.FestivalState.refresh(true)
+        com.qingfeng.browser.festival.HolidayIconSync.apply(this)
         if (Build.VERSION.SDK_INT >= 33 && !Notifications.granted(this) && !isFinishing) {
             val sp = getSharedPreferences("permissions", MODE_PRIVATE)
             if (!sp.getBoolean("notif_asked", false)) {

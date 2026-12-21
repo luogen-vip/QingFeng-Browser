@@ -236,7 +236,7 @@ fun EventHosts(tab: Tab) {
             L("Google  Lens") to "https://lens.google.com/uploadbyurl?url=$encoded",
             L("百度识图") to "https://graph.baidu.com/upload?image=$encoded&tn=pc&from=pc",
             L("Bing 以图搜图") to "https://www.bing.com/images/searchbyimage/upload?cbir=sbi&imgurl=$encoded",
-            L("搜狗识图") to "https://pic.sogou.com/pic/searchByImage.jsp?picUrl=$encoded",
+            L("Yandex 以图搜图") to "https://yandex.com/images/search?rpt=imageview&url=$encoded",
         )
         QDialog(
             onDismiss = { imageSearchSrc = null },
@@ -250,8 +250,7 @@ fun EventHosts(tab: Tab) {
             engines.forEach { (name, url) ->
                 QButton(name, {
                     imageSearchSrc = null
-                    com.qingfeng.browser.core.Router.clear()
-                    Tabs.openUrl(url)
+                    com.qingfeng.browser.core.ImageSearch.open(name, src)
                 }, Modifier.fillMaxWidth(), style = BtnStyle.Outline, height = 40.dp, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
             }

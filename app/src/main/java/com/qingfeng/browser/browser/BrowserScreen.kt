@@ -170,6 +170,7 @@ fun BrowserScreen() {
         if (overview) TabOverview { BrowserUi.overview.value = false }
         if (menu) BrowserMenuSheet(tab)
         EventHosts(tab)
+        com.qingfeng.browser.festival.FestivalGreetingHost()
         ListenModeOverlay()
         if (tab.readerActive) com.qingfeng.browser.features.reader.ReaderSheet(tab.id) { tab.readerActive = false }
         // 关掉朗读面板后仍有一个常驻小条，随时暂停/继续，不用重新进菜单
@@ -394,9 +395,10 @@ private fun SplitBar(tab: Tab, modifier: Modifier) {
         modifier.fillMaxWidth().background(c.bar).padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        QText(L("分屏"), fontSize = 13.sp, color = c.sub)
+        QText(if (tab.splitVertical) L("上下分屏") else L("左右分屏"), fontSize = 13.sp, color = c.sub)
         Spacer(Modifier.weight(1f))
-        QIconButton("swap", { tab.splitActive = !tab.splitActive }, size = 36.dp, iconSize = 18.dp)
+        QIconButton("split", { tab.splitVertical = !tab.splitVertical; tab.splitRatio = 0.5f }, size = 36.dp, iconSize = 18.dp)
+        QIconButton("swap", { Tabs.swapSplit(tab) }, size = 36.dp, iconSize = 18.dp)
         QIconButton("close", { Tabs.closeSplit(tab) }, size = 36.dp, iconSize = 18.dp)
     }
 }

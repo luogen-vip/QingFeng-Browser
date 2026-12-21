@@ -3,6 +3,7 @@ package com.qingfeng.browser.ui.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
@@ -11,6 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import com.qingfeng.browser.core.App
+import com.qingfeng.browser.festival.FestivalState
+import com.qingfeng.browser.festival.FestivalTheme
 
 /**
  * 应用配色。国产浏览器风格：浅色为白底 + 浅灰背景 + 蓝色主色，深色为深灰背景。
@@ -35,7 +38,7 @@ data class C(
     val onBadge: Color,
     val chip: Color,        // 标签/角标底色
 ) {
-    val isDark: Boolean get() = bg == dark.bg
+    val isDark: Boolean get() = text != light.text
 
     companion object {
         val light = C(
@@ -97,12 +100,14 @@ fun colors(): C = LocalC.current
 fun QTheme(content: @Composable () -> Unit) {
     val mode = App.settings.collectAsState().value.themeMode
     val systemDark = isSystemInDarkTheme()
-    val c = remember(mode, systemDark) {
-        when (mode) {
+    val festival by FestivalState.active.collectAsState()
+    val c = remember(mode, systemDark, festival?.festival?.visual) {
+        val base = when (mode) {
             "light" -> C.light
             "dark" -> C.dark
             else -> if (systemDark) C.dark else C.light
         }
+        FestivalTheme.apply(base, festival?.festival?.visual, base.isDark)
     }
     val uiFont = App.settings.collectAsState().value.uiFont
     val family = remember(uiFont) {

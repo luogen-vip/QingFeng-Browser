@@ -57,6 +57,7 @@ fun BrowserMenuSheet(tab: Tab) {
     var textSize by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(settings.textZoom / 100f) }
     var siteInfo by remember { mutableStateOf(false) }
+    var splitChoice by remember { mutableStateOf(false) }
     val page = tab.page
     val hasPage = !tab.showHome && page.url.isNotBlank()
     val downloadTasks by com.qingfeng.browser.features.downloads.Downloads.tasks.collectAsState()
@@ -79,8 +80,8 @@ fun BrowserMenuSheet(tab: Tab) {
             MenuEntry("plus", L("新建标签"), { Tabs.newTab(incognito = Tabs.incognitoMode.value) }),
             MenuEntry("incognito", L("无痕模式"), { Tabs.newIncognito() }),
             MenuEntry(if (tab.split != null) "close" else "split", if (tab.split != null) L("关闭分屏") else L("分屏"), {
-                if (tab.split != null) Tabs.closeSplit(tab) else Tabs.openSplit(tab)
-            }),
+                if (tab.split != null) Tabs.closeSplit(tab) else splitChoice = true
+            }, keepOpen = true),
             MenuEntry("refresh", if (page.loading) L("停止加载") else L("刷新"), { if (page.loading) Tabs.nav(tab, "stop") else Tabs.nav(tab, "reload") }, show = hasPage),
             MenuEntry("share", L("分享网页"), { shareText(App.ctx, page.url) }, show = hasPage),
             MenuEntry("copy", L("复制链接"), { copyToClipboard(App.ctx, page.url) }, show = hasPage),
@@ -126,26 +127,26 @@ fun BrowserMenuSheet(tab: Tab) {
                     Toasts.show(if (next) L("已切换为电脑模式") else L("已切换为手机模式"))
                 },
             ),
-            MenuEntry("adblock", if (settings.blockAds) L("广告拦截：已开启") else L("广告拦截：已关闭"), {
+            MenuEntry("adblock", L("广告拦截"), {
                 val next = !settings.blockAds
                 SettingsStore.update { it.copy(blockAds = next) }
                 Toasts.show(if (next) L("广告拦截已开启") else L("广告拦截已关闭"))
-            }),
-            MenuEntry("image", if (settings.loadImages) L("加载图片：开") else L("省流量模式：开"), {
+            }, trailing = if (settings.blockAds) L("开") else L("关")),
+            MenuEntry("image", L("加载图片"), {
                 val next = !settings.loadImages
                 SettingsStore.update { it.copy(loadImages = next) }
                 Toasts.show(if (next) L("已恢复加载图片") else L("已开启省流量模式"))
-            }),
-            MenuEntry("code", if (settings.javaScript) L("JavaScript：开") else L("JavaScript：关"), {
+            }, trailing = if (settings.loadImages) L("开") else L("关")),
+            MenuEntry("code", L("JavaScript"), {
                 val next = !settings.javaScript
                 SettingsStore.update { it.copy(javaScript = next) }
                 Toasts.show(if (next) L("JavaScript 已开启") else L("JavaScript 已关闭"))
-            }),
-            MenuEntry("zoom_in", if (settings.forceZoom) L("强制缩放：开") else L("强制缩放：关"), {
+            }, trailing = if (settings.javaScript) L("开") else L("关")),
+            MenuEntry("zoom_in", L("强制缩放"), {
                 val next = !settings.forceZoom
                 SettingsStore.update { it.copy(forceZoom = next) }
                 Toasts.show(if (next) L("已开启强制缩放") else L("已关闭强制缩放"))
-            }),
+            }, trailing = if (settings.forceZoom) L("开") else L("关")),
             MenuEntry("file", L("保存为 MHTML"), { saveMhtml(tab) }, show = hasPage),
             MenuEntry("print", L("导出 PDF"), { exportPdf(tab) }, show = hasPage),
             MenuEntry("html", L("查看源码"), {
@@ -204,6 +205,29 @@ fun BrowserMenuSheet(tab: Tab) {
         }
     }
     if (siteInfo) SiteInfoDialog(tab) { siteInfo = false }
+    if (splitChoice) {
+        com.qingfeng.browser.ui.QDialog(
+            onDismiss = { splitChoice = false },
+            title = L("选择分屏方式"),
+            buttons = {
+                com.qingfeng.browser.ui.QButton(L("取消"), { splitChoice = false }, Modifier.fillMaxWidth(), style = com.qingfeng.browser.ui.BtnStyle.Outline)
+            },
+        ) {
+            QText(L("两个页面可拖动中间分隔条调整比例，底栏还能切换方向或交换位置。"), color = c.sub, fontSize = 12.sp)
+            Spacer(Modifier.height(12.dp))
+            com.qingfeng.browser.ui.QButton(L("左右分屏"), {
+                splitChoice = false
+                BrowserUi.menu.value = false
+                Tabs.openSplit(tab, vertical = false)
+            }, Modifier.fillMaxWidth(), style = com.qingfeng.browser.ui.BtnStyle.Primary, icon = "split")
+            Spacer(Modifier.height(8.dp))
+            com.qingfeng.browser.ui.QButton(L("上下分屏"), {
+                splitChoice = false
+                BrowserUi.menu.value = false
+                Tabs.openSplit(tab, vertical = true)
+            }, Modifier.fillMaxWidth(), style = com.qingfeng.browser.ui.BtnStyle.Outline, icon = "split")
+        }
+    }
 }
 
 private fun saveMhtml(tab: Tab) {

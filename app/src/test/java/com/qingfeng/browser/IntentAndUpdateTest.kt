@@ -26,7 +26,7 @@ class IntentAndUpdateTest {
     @Test fun aboutDoesNotOfferSameVersionAsUpdate() {
         val same = UpdateInfo("v1.0.5", "1.0.5", "", "", 0, "")
         assertFalse(UpdateChecker.isNewer(same))
-        val newer = UpdateInfo("v1.0.6", "1.0.6", "", "", 0, "")
+        val newer = UpdateInfo("v1.0.7", "1.0.7", "", "", 0, "")
         assertTrue(UpdateChecker.isNewer(newer))
     }
 }

@@ -46,6 +46,8 @@ import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.copyToClipboard
 import com.qingfeng.browser.core.shareText
 import com.qingfeng.browser.ui.Icon
+import com.qingfeng.browser.ui.ListMenu
+import com.qingfeng.browser.ui.MenuEntry
 import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QSlider
 import com.qingfeng.browser.ui.QText
@@ -74,6 +76,9 @@ fun ListenModeOverlay() {
     val count by Listen.count.collectAsState()
     val caption by Listen.caption.collectAsState()
     var dragPos by remember { mutableStateOf<Float?>(null) }
+    var pendingSeek by remember { mutableStateOf<Float?>(null) }
+    var selectedRate by remember { mutableStateOf<Float?>(null) }
+    var moreMenu by remember { mutableStateOf(false) }
     var speakCaptions by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val tts = remember {
@@ -93,6 +98,7 @@ fun ListenModeOverlay() {
         } catch (_: Exception) { }
     }
 
+    LaunchedEffect(index) { selectedRate = null; pendingSeek = null; dragPos = null }
     LaunchedEffect(active) {
         while (Listen.active.value) {
             delay(600)
@@ -115,7 +121,7 @@ fun ListenModeOverlay() {
         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
             QIconButton("chevron_down", { Listen.stop() }, tint = Color.White)
             QText(L("收听模式"), color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f), align = TextAlign.Center)
-            QIconButton("more", { Listen.command("toggle") }, tint = Color.White)
+            QIconButton("more", { moreMenu = true }, tint = Color.White)
         }
         Spacer(Modifier.height(16.dp))
         Box(
@@ -187,15 +193,20 @@ fun ListenModeOverlay() {
             color = Color(0x77FFFFFF), fontSize = 11.sp, modifier = Modifier.fillMaxWidth(), align = TextAlign.Center,
         )
         Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(0.75f, 1f, 1.25f, 1.5f, 2f).forEach { r ->
-                val selected = kotlin.math.abs(rate - r) < 0.01f
+                val shownRate = selectedRate ?: rate
+                val selected = kotlin.math.abs(shownRate - r) < 0.01f
                 Box(
-                    Modifier.padding(horizontal = 4.dp).clip(RoundedCornerShape(14.dp))
+                    Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(14.dp))
                         .background(if (selected) Color(0xFF3B5BFF) else Color(0x22FFFFFF))
-                        .tap { Listen.setRate(r) }.padding(horizontal = 12.dp, vertical = 7.dp),
+                        .tap { selectedRate = r; Listen.setRate(r) },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    QText(if (r == 1f) "1.0×" else "${r}×", color = Color.White, fontSize = 12.sp)
+                    QText(
+                        if (r == 1f) "1.0×" else "${r}×", color = Color.White, fontSize = 12.sp,
+                        maxLines = 1, align = TextAlign.Center,
+                    )
                 }
             }
         }
@@ -232,6 +243,18 @@ fun ListenModeOverlay() {
             }
         }
         Spacer(Modifier.height(14.dp))
+    }
+    if (moreMenu) {
+        ListMenu(
+            items = listOf(
+                MenuEntry("share", L("分享"), onClick = { shareText(App.ctx, Listen.pageUrl.value.ifBlank { "https://$host" }); moreMenu = false }),
+                MenuEntry("copy", L("复制链接"), onClick = { copyToClipboard(App.ctx, Listen.pageUrl.value.ifBlank { "https://$host" }); moreMenu = false }),
+                MenuEntry("video", L("回到视频"), onClick = { moreMenu = false; Listen.stop() }),
+                MenuEntry("refresh", L("重新读取"), onClick = { moreMenu = false; Listen.refresh() }),
+            ),
+            onDismiss = { moreMenu = false },
+            title = L("更多操作"),
+        )
     }
 }
 

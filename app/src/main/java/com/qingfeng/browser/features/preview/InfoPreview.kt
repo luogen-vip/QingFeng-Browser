@@ -3,6 +3,7 @@ package com.qingfeng.browser.features.preview
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -54,7 +55,54 @@ private fun iconBitmap(d: Drawable): android.graphics.Bitmap {
     return b
 }
 
-private data class ApkPermission(val name: String, val risky: Boolean)
+private data class ApkPermission(val name: String, val label: String, val risky: Boolean)
+
+/** 常见权限的中文可读名；系统能给出本地化 label 时优先用系统 label。 */
+private fun readablePermission(ctx: android.content.Context, name: String): String {
+    val zh = com.qingfeng.browser.core.Strings.lang.value == "zh"
+    val known = mapOf(
+        "android.permission.ACCESS_FINE_LOCATION" to "精确位置",
+        "android.permission.ACCESS_COARSE_LOCATION" to "大致位置",
+        "android.permission.CAMERA" to "相机",
+        "android.permission.RECORD_AUDIO" to "麦克风",
+        "android.permission.POST_NOTIFICATIONS" to "通知",
+        "android.permission.READ_CONTACTS" to "读取联系人",
+        "android.permission.WRITE_CONTACTS" to "修改联系人",
+        "android.permission.READ_CALENDAR" to "读取日历",
+        "android.permission.WRITE_CALENDAR" to "修改日历",
+        "android.permission.READ_SMS" to "读取短信",
+        "android.permission.SEND_SMS" to "发送短信",
+        "android.permission.RECEIVE_SMS" to "接收短信",
+        "android.permission.CALL_PHONE" to "拨打电话",
+        "android.permission.READ_PHONE_STATE" to "读取电话状态",
+        "android.permission.READ_EXTERNAL_STORAGE" to "读取存储",
+        "android.permission.WRITE_EXTERNAL_STORAGE" to "写入存储",
+        "android.permission.MANAGE_EXTERNAL_STORAGE" to "管理所有文件",
+        "android.permission.REQUEST_INSTALL_PACKAGES" to "安装应用",
+        "android.permission.SYSTEM_ALERT_WINDOW" to "悬浮窗",
+        "android.permission.ACCESS_BACKGROUND_LOCATION" to "后台位置",
+        "android.permission.BODY_SENSORS" to "身体传感器",
+        "android.permission.BLUETOOTH_CONNECT" to "蓝牙连接",
+        "android.permission.BLUETOOTH_SCAN" to "扫描蓝牙设备",
+        "android.permission.NEARBY_WIFI_DEVICES" to "附近 Wi-Fi 设备",
+        "android.permission.READ_MEDIA_IMAGES" to "读取图片",
+        "android.permission.READ_MEDIA_VIDEO" to "读取视频",
+        "android.permission.READ_MEDIA_AUDIO" to "读取音频",
+        "android.permission.FOREGROUND_SERVICE" to "前台服务",
+        "android.permission.VIBRATE" to "振动",
+        "android.permission.WAKE_LOCK" to "保持唤醒",
+        "android.permission.INTERNET" to "网络访问",
+        "android.permission.ACCESS_NETWORK_STATE" to "查看网络状态",
+    )
+    if (zh) known[name]?.let { return it }
+    return try {
+        val pi = ctx.packageManager.getPermissionInfo(name, 0)
+        val label = pi.loadLabel(ctx.packageManager).toString().trim()
+        if (label.isNotBlank() && label != name && !label.startsWith("android.permission.")) label else name.substringAfterLast('.')
+    } catch (_: Exception) {
+        name.substringAfterLast('.')
+    }
+}
 
 private data class ApkInfo(
     val label: String,
@@ -87,7 +135,7 @@ fun ApkPreview(path: String) {
                         val flags = pm.getPermissionInfo(name, 0).protection
                         (flags and android.content.pm.PermissionInfo.PROTECTION_DANGEROUS) != 0
                     } catch (_: Exception) { false }
-                    ApkPermission(name, risky)
+                    ApkPermission(name, readablePermission(ctx, name), risky)
                 }.sortedByDescending { it.risky }
                 ApkInfo(
                     try { ai.loadLabel(pm).toString() } catch (_: Exception) { File(path).name },
@@ -150,9 +198,22 @@ fun ApkPreview(path: String) {
                 QText(L("此安装包没有声明额外权限。"), color = colors().sub, fontSize = 13.sp)
             } else {
                 data.permissionList.forEach { p ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-                        QText(p.name, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        if (p.risky) QText(L("敏感"), color = colors().danger, fontSize = 11.sp)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.Top) {
+                        Column(Modifier.weight(1f)) {
+                            QText(p.label, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            if (p.label != p.name) {
+                                QText(p.name, fontSize = 10.sp, color = colors().sub, maxLines = 1)
+                            }
+                        }
+                        if (p.risky) {
+                            QText(
+                                L("敏感"), color = colors().danger, fontSize = 10.sp,
+                                modifier = Modifier.padding(start = 8.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(colors().danger.copy(alpha = 0.10f))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                            )
+                        }
                     }
                 }
             }

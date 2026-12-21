@@ -41,7 +41,7 @@
     </queries>
 
     <application
-        android:name=".QfApp"
+        android:name="com.qingfeng.browser.QfApp"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -57,7 +57,7 @@
         android:theme="@style/AppTheme">
 
         <activity
-            android:name=".MainActivity"
+            android:name="com.qingfeng.browser.MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density|locale|layoutDirection"
             android:exported="true"
             android:launchMode="singleTask"
@@ -65,10 +65,7 @@
             android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/AppTheme">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
+            <!-- 桌面入口由 LauncherDefault / 节日别名提供，主 Activity 继续接收网页链接。 -->
             <!-- 网页链接 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -123,11 +120,11 @@
         </activity>
 
         <service
-            android:name=".features.downloads.DownloadService"
+            android:name="com.qingfeng.browser.features.downloads.DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <service
-            android:name=".features.reader.ReaderService"
+            android:name="com.qingfeng.browser.features.reader.ReaderService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
@@ -141,7 +138,7 @@
                 android:resource="@xml/file_paths" />
         </provider>
         <receiver
-            android:name=".features.shortcuts.SearchWidgetProvider"
+            android:name="com.qingfeng.browser.features.shortcuts.SearchWidgetProvider"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -150,5 +147,96 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/search_widget_info" />
         </receiver>
+        <activity-alias
+            android:name=".LauncherDefault"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:targetActivity="com.qingfeng.browser.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherSpring"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/festival_icon_spring"
+            android:roundIcon="@mipmap/festival_icon_spring"
+            android:label="@string/app_name"
+            android:targetActivity="com.qingfeng.browser.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherDragon"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/festival_icon_dragon"
+            android:roundIcon="@mipmap/festival_icon_dragon"
+            android:label="@string/app_name"
+            android:targetActivity="com.qingfeng.browser.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherMoon"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/festival_icon_moon"
+            android:roundIcon="@mipmap/festival_icon_moon"
+            android:label="@string/app_name"
+            android:targetActivity="com.qingfeng.browser.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherNational"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/festival_icon_national"
+            android:roundIcon="@mipmap/festival_icon_national"
+            android:label="@string/app_name"
+            android:targetActivity="com.qingfeng.browser.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherNewyear"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/festival_icon_newyear"
+            android:roundIcon="@mipmap/festival_icon_newyear"
+            android:label="@string/app_name"
+            android:targetActivity="com.qingfeng.browser.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherChristmas"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/festival_icon_christmas"
+            android:roundIcon="@mipmap/festival_icon_christmas"
+            android:label="@string/app_name"
+            android:targetActivity="com.qingfeng.browser.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

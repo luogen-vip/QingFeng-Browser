@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -17,6 +19,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import com.qingfeng.browser.festival.iconRes
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
@@ -45,6 +49,12 @@ object AppIconCache {
 @Composable
 fun AppIcon(modifier: Modifier = Modifier, size: Dp = 48.dp) {
     val ctx = LocalContext.current
+    val active by com.qingfeng.browser.festival.FestivalState.active.collectAsState()
+    val festivalIcon = active?.festival?.visual?.let { it.iconRes() }
+    if (festivalIcon != null) {
+        Image(painterResource(festivalIcon), null, modifier.size(size), contentScale = ContentScale.Fit)
+        return
+    }
     // 图标很小，直接同步取缓存即可；不再先渲染旧 AppLogo 再异步替换，避免返回首页时闪图。
     val img = remember(ctx.packageName) { AppIconCache.get(ctx) }
     if (img != null) {

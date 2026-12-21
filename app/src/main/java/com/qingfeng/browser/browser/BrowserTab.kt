@@ -98,6 +98,12 @@ class Tab(val id: Int, val incognito: Boolean) {
     val main = PageState(id, incognito)
     var split: PageState? by mutableStateOf(null)
     var splitActive by mutableStateOf(false)
+    /** 分屏方向：true 为上下，false 为左右 */
+    var splitVertical by mutableStateOf(false)
+    /** 是否交换两个面板的显示顺序（不改变主/副面板承载的内容） */
+    var splitSwapped by mutableStateOf(false)
+    /** 左右分屏时左侧占比 / 上下分屏时上方占比 */
+    var splitRatio by mutableStateOf(0.5f)
     /** 显示首页（空白页 / 快捷网站）而不是网页 */
     var showHome by mutableStateOf(true)
     var adCount by mutableIntStateOf(0)

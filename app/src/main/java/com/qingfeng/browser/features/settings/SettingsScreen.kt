@@ -46,7 +46,10 @@ import com.qingfeng.browser.features.ads.AdBlocker
 import com.qingfeng.browser.ui.ActionBar
 import com.qingfeng.browser.ui.ConfirmDialog
 import com.qingfeng.browser.ui.Divider
+import com.qingfeng.browser.festival.FestivalState
 import com.qingfeng.browser.ui.Icon
+import com.qingfeng.browser.ui.ListMenu
+import com.qingfeng.browser.ui.MenuEntry
 import com.qingfeng.browser.ui.InputDialog
 import com.qingfeng.browser.ui.QButton
 import com.qingfeng.browser.ui.QDialog
@@ -68,11 +71,30 @@ private fun upd(block: (Settings) -> Settings) = SettingsStore.update(block)
 fun SettingsScreen() {
     val s by SettingsStore.settings.collectAsState()
     val c = colors()
+    val ctx = LocalContext.current
+    val debuggable = (ctx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
     BackHandler { Router.pop() }
     var repoEdit by remember { mutableStateOf(false) }
     var resetAsk by remember { mutableStateOf(false) }
     var uaCustom by remember(s.customUA) { mutableStateOf(s.customUA) }
     var downloaderPicker by remember { mutableStateOf(false) }
+    var countryPicker by remember { mutableStateOf(false) }
+
+    val bgPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                val dest = File(ctx.filesDir, "home_background.img")
+                ctx.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { out -> input.copyTo(out) }
+                }
+                upd { it.copy(homeBackground = dest.absolutePath) }
+                FestivalState.refresh(false)
+                Toasts.show(L("已设置首页背景"))
+            } catch (_: Exception) {
+                Toasts.show(L("背景图片读取失败"))
+            }
+        }
+    }
 
     val dirPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -228,6 +250,50 @@ fun SettingsScreen() {
                 SettingRow(L("天气设置"), onClick = { Router.push("weather") })
             }
 
+            // ---- 首页背景与节日 ----
+            SettingGroup(title = L("首页背景与节日")) {
+                SettingRow(
+                    L("首页背景"),
+                    summary = if (s.homeBackground.isNotBlank() && File(s.homeBackground).exists()) L("自定义图片（自动裁剪适配屏幕）") else L("跟随节日自动更换；也可以上传自己的图片"),
+                    onClick = { bgPicker.launch(arrayOf("image/*")) },
+                    leading = { Icon("image", tint = c.primary, size = 22.dp) },
+                )
+                if (s.homeBackground.isNotBlank()) {
+                    Divider()
+                    SettingRow(L("恢复默认背景"), summary = L("删除已上传的背景图"), onClick = {
+                        try { File(s.homeBackground).delete() } catch (_: Exception) { }
+                        upd { it.copy(homeBackground = "") }
+                    }, leading = { Icon("trash", tint = c.danger, size = 22.dp) })
+                }
+                Divider()
+                SwitchRow(L("节日祝福与节日皮肤"), s.festivalEnabled, { v ->
+                    upd { it.copy(festivalEnabled = v) }
+                    FestivalState.refresh(v)
+                }, summary = L("节日当天自动更换背景、配色、图标并显示祝福"))
+                Divider()
+                if (debuggable) {
+                    Divider()
+                    SettingRow(
+                        L("节日效果测试（仅测试版）"),
+                        summary = L("强制预览任意节日的背景、皮肤、图标和祝福"),
+                        onClick = {
+                            try {
+                                ctx.startActivity(Intent().setClassName(ctx.packageName, "com.qingfeng.browser.debug.HolidayTestActivity"))
+                            } catch (_: Exception) {
+                                Toasts.show(L("测试页只随私有测试版提供"))
+                            }
+                        },
+                        leading = { Icon("star", tint = c.primary, size = 22.dp) },
+                    )
+                }
+                SettingRow(
+                    L("节日地区"),
+                    summary = if (s.festivalCountry == "auto") L("自动识别") + " · " + FestivalState.countryName(FestivalState.country()) else FestivalState.countryName(s.festivalCountry),
+                    onClick = { countryPicker = true },
+                    leading = { Icon("globe", tint = c.primary, size = 22.dp) },
+                )
+            }
+
             // ---- 隐私与安全 ----
             SettingGroup(title = L("隐私与安全")) {
                 SwitchRow(L("允许第三方 Cookie"), s.thirdPartyCookies, { v -> upd { it.copy(thirdPartyCookies = v) } }, summary = L("关闭后部分网站的登录状态可能无法保持"))
@@ -326,6 +392,23 @@ fun SettingsScreen() {
             onDismiss = { repoEdit = false }, hint = L("格式：用户名/仓库名"),
         )
     }
+    if (countryPicker) {
+        val options = listOf("auto" to L("自动识别"), "CN" to L("中国"), "US" to L("美国"), "GB" to L("英国"),
+            "IN" to L("印度"), "JP" to L("日本"), "KR" to L("韩国"), "DE" to L("德国"), "FR" to L("法国"),
+            "CA" to L("加拿大"), "AU" to L("澳大利亚"), "BR" to L("巴西"), "RU" to L("俄罗斯"))
+        ListMenu(
+            items = options.map { (code, label) ->
+                MenuEntry(if (s.festivalCountry == code) "check" else "globe", label, {
+                    countryPicker = false
+                    upd { it.copy(festivalCountry = code) }
+                    FestivalState.refresh(true)
+                })
+            },
+            onDismiss = { countryPicker = false },
+            title = L("只显示所选国家/地区的节日"),
+        )
+    }
+
     if (resetAsk) {
         ConfirmDialog(
             title = L("恢复默认设置"), message = L("所有设置将恢复为默认值，书签、历史记录与密码不受影响。"),

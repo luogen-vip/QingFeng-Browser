@@ -7,6 +7,7 @@
     android:updatePeriodMillis="0"
     android:initialLayout="@layout/widget_search"
     android:previewLayout="@layout/widget_search"
+    android:previewImage="@drawable/widget_search_preview"
     android:resizeMode="horizontal"
     android:widgetCategory="home_screen"
     android:description="@string/widget_search_desc" />

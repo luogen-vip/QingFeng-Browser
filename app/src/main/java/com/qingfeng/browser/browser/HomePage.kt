@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -80,6 +81,7 @@ object SearchHistory {
 fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
     val settings by App.settings.collectAsState()
     val c = colors()
+    val festival by com.qingfeng.browser.festival.FestivalState.active.collectAsState()
     val bookmarksVersion by Bookmarks.changed.collectAsState()
     var historyVersion by remember { mutableIntStateOf(0) }
     val history = remember(tab.id, historyVersion) { SearchHistory.all(10) }
@@ -98,14 +100,17 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
             hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         }
     }
-    val greeting = when (hour) {
+    val timeGreeting = when (hour) {
         in 5..10 -> L("早上好")
         in 11..12 -> L("中午好")
         in 13..17 -> L("下午好")
         in 18..22 -> L("晚上好")
         else -> L("夜深了")
     }
+    val greeting = festival?.greeting() ?: timeGreeting
 
+    Box(Modifier.fillMaxSize()) {
+        com.qingfeng.browser.festival.FestivalBackdrop()
     Column(
         Modifier
             .fillMaxWidth()
@@ -123,7 +128,10 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
             Column(Modifier.weight(1f)) {
                 QText(greeting + (if (java.util.Locale.getDefault().language.startsWith("zh")) "，" else ", ") + name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 Spacer(Modifier.height(3.dp))
-                QText(L("干净、快速的浏览体验"), color = c.sub, fontSize = 12.sp, maxLines = 1)
+                QText(
+                    if (festival != null) timeGreeting + " · " + festival!!.name() else L("干净、快速的浏览体验"),
+                    color = c.sub, fontSize = 12.sp, maxLines = 1,
+                )
             }
             Icon("chevron_right", tint = c.sub, size = 18.dp)
         }
@@ -178,6 +186,20 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
             QText(L("搜索或输入网址"), color = c.sub, fontSize = 15.sp, modifier = Modifier.weight(1f))
         }
         Spacer(Modifier.height(10.dp))
+        if (festival != null) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.card.copy(alpha = 0.92f))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon("star", tint = c.primary, size = 16.dp)
+                Spacer(Modifier.width(8.dp))
+                QText(festival!!.name(), color = c.primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.width(8.dp))
+                QText(festival!!.festival.note(), color = c.sub, fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(10.dp))
+        }
         // 搜索历史
         if (history.isNotEmpty()) {
             FlowChips(history, onClear = { SearchHistory.clear(); historyVersion++ }) { term ->
@@ -292,6 +314,7 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
             Spacer(Modifier.height(10.dp))
         }
         Spacer(Modifier.height(80.dp))
+    }
     }
 
     if (addDialog) {

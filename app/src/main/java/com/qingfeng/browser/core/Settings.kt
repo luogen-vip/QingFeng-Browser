@@ -116,6 +116,12 @@ data class Settings(
     // ---- 个人 ----
     val profileName: String = "",
     val profileAvatar: String = "",
+    // ---- 首页背景与节日 ----
+    val homeBackground: String = "",              // 用户自定义首页背景图片路径
+    val festivalEnabled: Boolean = true,          // 节日祝福、皮肤、背景、图标
+    val festivalCountry: String = "auto",         // auto 或 ISO 国家码
+    val festivalTestId: String = "",              // 仅调试/测试版使用：强制预览某个节日
+    val lastFestivalGreeted: String = "",         // 已弹过祝福的节日标识，避免同一天重复弹
     // 标签页总览是否使用宫格（true）或单卡左右滑动（false）
     val tabOverviewGrid: Boolean = false,
 ) {

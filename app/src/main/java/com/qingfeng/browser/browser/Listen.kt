@@ -1,17 +1,28 @@
 package com.qingfeng.browser.browser
 
+import android.graphics.BitmapFactory
+import android.util.Base64
+import android.webkit.CookieManager
 import android.webkit.WebView
+import com.qingfeng.browser.core.AppScope
+import com.qingfeng.browser.core.Http
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.Toasts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Request
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.io.ByteArrayOutputStream
 
 /**
  * “把网页视频当音频听”。
  *
- * 不下载、不转码，直接复用网页里的 <video>：保留原站的登录态、广告拦截和播放权限。
- * 原生层只负责显示封面/标题/进度并调用页面内的小段 JS，因此对绝大多数 H5 播放器都有效。
+ * 直接复用网页里的 &lt;video&gt;：保留原站登录态、广告拦截和播放权限。
+ * 列表页会枚举所有可播放视频，上一曲/下一曲会暂停并释放上一个视频的缓冲。
  */
 object Listen {
     val active = MutableStateFlow(false)
@@ -26,22 +37,96 @@ object Listen {
     val cover = MutableStateFlow<String?>(null)
     val loading = MutableStateFlow(false)
     val pageUrl = MutableStateFlow("")
-    /** 当前视频字幕（原生 textTracks 优先，其次页面里的字幕 DOM） */
     val caption = MutableStateFlow("")
     val muted = MutableStateFlow(false)
 
     private var webView: WebView? = null
+    private var coverJob: Job? = null
+    private var lastCoverUrl = ""
+    private var seekHoldUntil = 0L
+    private var rateHoldUntil = 0L
+    private var oldGesture = true
 
     private const val SCRIPT = """(function(){
       if(window.__qfListen) return 'ok';
       var list=[];var cur=0;
-      function all(){try{return Array.prototype.slice.call(document.querySelectorAll('video')).filter(function(v){return (v.currentSrc||v.src||v.querySelector('source'))&&isFinite(v.duration)&&v.duration>0;});}catch(e){return [];}}
-      function info(){var v=list[cur];return {ok:!!v,index:cur,count:list.length,current:v?(v.currentTime||0):0,duration:v?(v.duration||0):0,paused:v?v.paused:true,rate:v?v.playbackRate:1,title:document.title||'',host:location.hostname||''};}
-      window.__qfListenStart=function(){
+      function resolve(u){try{return new URL(u,location.href).href}catch(e){return u||''}}
+      function all(){
+        try{
+          var a=Array.prototype.slice.call(document.querySelectorAll('video'));
+          return a.filter(function(v){
+            try{
+              var src=v.currentSrc||v.src||v.getAttribute('src')||v.__qfSrc||(v.querySelector('source')&&v.querySelector('source').src)||'';
+              if(!src) return false;
+              if(v.__qfDead) return false;
+              if(v.error) return false;
+              var r=v.getBoundingClientRect();
+              if(r.width<36||r.height<20) return false;
+              return true;
+            }catch(e){return false;}
+          });
+        }catch(e){return [];}
+      }
+      function posterOf(v){
+        try{
+          var p=v.poster||v.getAttribute('data-poster')||v.getAttribute('data-cover')||'';
+          if(p) return resolve(p);
+          var p0=v.parentElement;
+          for(var i=0;i<4&&p0;i++){
+            var im=p0.querySelector('img');
+            if(im&&(im.currentSrc||im.src)) return resolve(im.currentSrc||im.src);
+            p0=p0.parentElement;
+          }
+          var m=document.querySelector('meta[property="og:image"],meta[name="twitter:image"]');
+          if(m&&m.content) return resolve(m.content);
+        }catch(e){}
+        return '';
+      }
+      function titleOf(v){
+        try{
+          var t=v.getAttribute('data-title')||v.title||v.getAttribute('aria-label')||'';
+          if(t&&t.length>1) return t;
+          var p0=v.parentElement;
+          for(var i=0;i<5&&p0;i++){
+            var es=p0.querySelectorAll('h1,h2,h3,[class*="title"],[class*="Title"]');
+            for(var j=0;j<es.length;j++){
+              var x=(es[j].innerText||es[j].textContent||'').replace(/\s+/g,' ').trim();
+              if(x&&x.length>1&&x.length<120) return x;
+            }
+            p0=p0.parentElement;
+          }
+          var first=(v.parentElement&&v.parentElement.innerText||'').split('\n')[0].trim();
+          if(first&&first.length<120) return first;
+        }catch(e){}
+        return document.title||'';
+      }
+      function info(){
+        var v=list[cur];
+        return {ok:!!v,index:cur,count:list.length,current:v?(v.currentTime||0):0,
+          duration:v?(isFinite(v.duration)?v.duration:0):0,paused:v?v.paused:true,
+          rate:v?v.playbackRate:1,title:v?titleOf(v):(document.title||''),host:location.hostname||'',
+          poster:v?posterOf(v):''};
+      }
+      function wake(v){
+        try{
+          if(v.__qfSrc){v.src=v.__qfSrc;v.load();}
+          v.__qfDead=false;
+        }catch(e){}
+      }
+      function sleep(v){
+        try{
+          if(!v.__qfSrc) v.__qfSrc=v.currentSrc||v.src||v.getAttribute('src')||'';
+          v.pause();v.removeAttribute('src');v.load();
+        }catch(e){}
+      }
+      function play(v){
+        try{v.muted=false;v.volume=1;var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}
+      }
+      window.__qfListenStart=function(startAt){
         list=all();
         if(!list.length) return JSON.stringify({ok:false,count:0});
-        cur=0;var v=list[cur];
-        try{v.muted=false;v.volume=1;var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}
+        cur=Math.max(0,Math.min(list.length-1,Number(startAt)||0));
+        wake(list[cur]);play(list[cur]);
         return JSON.stringify(info());
       };
       window.__qfListenState=function(){return JSON.stringify(info());};
@@ -63,19 +148,19 @@ object Listen {
       window.__qfListenCmd=function(cmd,arg){
         var v=list[cur];if(!v)return JSON.stringify({ok:false});
         try{
-          if(cmd==='toggle'){if(v.paused){var p=v.play();if(p&&p.catch)p.catch(function(){});}else v.pause();}
+          if(cmd==='toggle'){if(v.paused)play(v);else v.pause();}
           else if(cmd==='pause'){v.pause();}
           else if(cmd==='mute'){v.muted=!!Number(arg);}
           else if(cmd==='seek'){v.currentTime=Number(arg)||0;}
           else if(cmd==='rate'){v.playbackRate=Number(arg)||1;}
           else if(cmd==='next'||cmd==='prev'){
-            try{v.pause();}catch(e){}
+            sleep(v);
             var n=list.length;
             cur=(cur+(cmd==='next'?1:n-1)+n)%n;
-            v=list[cur];try{var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}
+            v=list[cur];wake(v);play(v);
           }
-          else if(cmd==='cover'){
-            try{var c=document.createElement('canvas');c.width=360;c.height=200;c.getContext('2d').drawImage(v,0,0,360,200);return c.toDataURL('image/jpeg',0.72);}catch(e){return '';}
+          else if(cmd==='select'){
+            sleep(v);cur=Number(arg)||0;v=list[cur];wake(v);play(v);
           }
         }catch(e){}
         return JSON.stringify(info());
@@ -87,19 +172,23 @@ object Listen {
         val wv = tab.page.webView
         if (wv == null) { Toasts.show(L("当前页面没有可播放的视频")); return }
         loading.value = true
+        try {
+            oldGesture = wv.settings.mediaPlaybackRequiresUserGesture
+            wv.settings.mediaPlaybackRequiresUserGesture = false
+        } catch (_: Exception) { }
         wv.evaluateJavascript(SCRIPT) {
-            wv.evaluateJavascript("window.__qfListenStart&&window.__qfListenStart()") { r ->
+            wv.evaluateJavascript("window.__qfListenStart&&window.__qfListenStart(0)") { r ->
                 val o = obj(r)
                 if (o?.optBoolean("ok") == true) {
                     webView = wv
                     pageUrl.value = tab.page.url
-                    apply(o)
+                    apply(o, force = true)
                     active.value = true
                     loading.value = false
                     refresh()
-                    captureCover()
                 } else {
                     loading.value = false
+                    restoreGesture()
                     Toasts.show(L("当前页面没有可播放的视频"))
                 }
             }
@@ -108,8 +197,8 @@ object Listen {
 
     fun stop(pause: Boolean = true) {
         if (pause) webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('pause')", null)
-        // 退出收听模式后恢复网页视频声音，避免下次直接播放时还是静音。
         webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('mute',0)", null)
+        restoreGesture()
         active.value = false
         cover.value = null
         caption.value = ""
@@ -117,30 +206,32 @@ object Listen {
         webView = null
     }
 
-    fun command(cmd: String) {
-        webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('$cmd')") { r ->
-            obj(r)?.let { apply(it) }
-            if (cmd == "next" || cmd == "prev") captureCover()
-        }
+    private fun restoreGesture() {
+        try { webView?.settings?.mediaPlaybackRequiresUserGesture = oldGesture } catch (_: Exception) { }
     }
 
-    private fun captureCover() {
-        webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('cover')") { c ->
-            val s = str(c)
-            cover.value = if (s.startsWith("data:image")) s else null
+    fun command(cmd: String, arg: Int = 0) {
+        webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('$cmd',$arg)") { r ->
+            obj(r)?.let { apply(it, force = true) }
         }
     }
 
     fun seek(seconds: Float) {
-        webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('seek',${seconds})") { r -> obj(r)?.let { apply(it) } }
+        position.value = seconds.coerceAtLeast(0f)
+        seekHoldUntil = System.currentTimeMillis() + 1800
+        webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('seek',${seconds})") { r ->
+            obj(r)?.let { apply(it) }
+        }
     }
 
     fun setRate(value: Float) {
-        webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('rate',${value})") { r -> obj(r)?.let { apply(it) } }
         rate.value = value
+        rateHoldUntil = System.currentTimeMillis() + 2200
+        webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('rate',${value})") { r ->
+            obj(r)?.let { apply(it) }
+        }
     }
 
-    /** 静音网页视频，只保留字幕朗读的声音。 */
     fun setMuted(on: Boolean) {
         muted.value = on
         webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('mute',${if (on) 1 else 0})", null)
@@ -155,15 +246,64 @@ object Listen {
         }
     }
 
-    private fun apply(o: JSONObject) {
+    private fun apply(o: JSONObject, force: Boolean = false) {
         title.value = o.optString("title")
         host.value = o.optString("host")
-        position.value = o.optDouble("current", 0.0).toFloat()
+        val now = System.currentTimeMillis()
+        val oldIndex = index.value
+        val newIndex = o.optInt("index", 0)
+        if (force || newIndex != oldIndex) {
+            position.value = o.optDouble("current", 0.0).toFloat()
+            seekHoldUntil = 0
+        } else if (now >= seekHoldUntil) {
+            position.value = o.optDouble("current", 0.0).toFloat()
+        }
         duration.value = o.optDouble("duration", 0.0).toFloat()
         paused.value = o.optBoolean("paused", true)
-        rate.value = o.optDouble("rate", 1.0).toFloat()
-        index.value = o.optInt("index", 0)
+        if (force || now >= rateHoldUntil) rate.value = o.optDouble("rate", 1.0).toFloat()
+        index.value = newIndex
         count.value = o.optInt("count", 0)
+        val p = o.optString("poster", "")
+        if (p.isNotBlank() && p != lastCoverUrl) loadCover(p)
+        if (p.isBlank()) { lastCoverUrl = ""; cover.value = null }
+    }
+
+    /** 封面优先用视频 poster/列表卡片图片；下载时带上页面 Cookie/Referer，避免 CDN 403。 */
+    private fun loadCover(url: String) {
+        lastCoverUrl = url
+        coverJob?.cancel()
+        if (url.startsWith("data:image")) {
+            cover.value = url
+            return
+        }
+        coverJob = AppScope.launch {
+            val data = withContext(Dispatchers.IO) {
+                try {
+                    val referer = pageUrl.value
+                    val builder = Request.Builder().url(url)
+                        .header("User-Agent", Http.ua())
+                        .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                    if (referer.isNotBlank()) builder.header("Referer", referer)
+                    try {
+                        CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let { builder.header("Cookie", it) }
+                    } catch (_: Exception) { }
+                    Http.client.newCall(builder.build()).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use null
+                        val bytes = resp.body?.bytes() ?: return@use null
+                        if (bytes.size > 8 * 1024 * 1024) return@use null
+                        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
+                        val w = 720
+                        val h = (bmp.height.toFloat() / bmp.width * w).toInt().coerceAtLeast(1)
+                        val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, w, h, true)
+                        val out = ByteArrayOutputStream()
+                        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+                        "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                    }
+                } catch (_: Exception) { null }
+            }
+            if (data != null && lastCoverUrl == url) cover.value = data
+            else if (lastCoverUrl == url) cover.value = null
+        }
     }
 
     private fun str(result: String?): String {
