@@ -99,6 +99,9 @@ object RegionPresets {
         (byCountry.values.flatten() + world).associate { it.zh to it.en }
     }
 
+    /** 可在设置中手动选择的地区，与内置站点表保持一致。 */
+    val codes: List<String> = byCountry.keys.toList()
+
     fun sites(country: String): List<RegionalSite> = byCountry[country.uppercase(Locale.US)] ?: world
 
     fun quickSites(country: String): List<QuickSite> = sites(country).map { it.toQuickSite(country) }

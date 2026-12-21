@@ -432,8 +432,9 @@ fun SettingsScreen() {
     }
 
     if (regionPicker) {
-        val codes = listOf("auto", "CN", "US", "GB", "JP", "KR", "IN", "DE", "FR", "RU", "CA", "AU", "BR",
-            "SG", "MY", "TH", "VN", "ID", "PH", "MX", "AE", "SA", "TR", "IT", "ES", "NL", "SE", "NO", "DK", "FI", "PL", "CH", "IE", "NZ", "ZA")
+        val codes = listOf("auto") + listOf("CN", "US", "GB", "JP", "KR", "IN", "DE", "FR", "RU", "CA", "AU", "BR",
+            "SG", "MY", "TH", "VN", "ID", "PH", "MX", "AE", "SA", "TR", "IT", "ES", "NL", "SE", "NO", "DK", "FI", "PL", "CH", "AT", "BE", "IE", "NZ", "ZA",
+            "NG", "KE", "EG", "HK", "MO", "TW")
         ListMenu(
             items = codes.map { code ->
                 val label = if (code == "auto") L("自动识别") + " · " + RegionPresets.regionName(DeviceRegion.country())
