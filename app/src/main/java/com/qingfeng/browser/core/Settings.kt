@@ -139,7 +139,6 @@ data class Settings(
     val mcpEnabled: Boolean = false,
     val mcpPort: Int = 9222,
     val mcpToken: String = "",
-    val clipboardSyncEnabled: Boolean = false,
     // ---- 更新 ----
     val autoCheckUpdate: Boolean = true,
     val updateRepo: String = "luogen-vip/QingFeng-Browser",

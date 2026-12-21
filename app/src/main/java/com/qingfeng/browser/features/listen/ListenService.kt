@@ -104,7 +104,7 @@ class ListenService : Service() {
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setContentIntent(Notifications.appIntent(this))
+            .setContentIntent(Notifications.appIntent(this, "com.qingfeng.browser.LISTEN_OPEN", null, 100))
             .addAction(com.qingfeng.browser.R.drawable.ic_stat_qf, L("上一首"), Notifications.serviceIntent(this, ListenService::class.java, ACTION_PREV, 11))
             .addAction(com.qingfeng.browser.R.drawable.ic_stat_qf, if (Listen.paused.value) L("继续") else L("暂停"), Notifications.serviceIntent(this, ListenService::class.java, ACTION_TOGGLE, 12))
             .addAction(com.qingfeng.browser.R.drawable.ic_stat_qf, L("下一首"), Notifications.serviceIntent(this, ListenService::class.java, ACTION_NEXT, 13))

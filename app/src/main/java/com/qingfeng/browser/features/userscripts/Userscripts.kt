@@ -36,6 +36,7 @@ data class UserScript(
     val runAt: String,
     val grants: List<String>,
     val requires: List<String>,
+    val connects: List<String>,
     val source: String,
     val enabled: Boolean,
 )
@@ -55,6 +56,7 @@ data class ScriptMeta(
     val runAt: String,
     val grants: List<String>,
     val requires: List<String>,
+    val connects: List<String>,
 )
 
 /**
@@ -97,7 +99,7 @@ object Userscripts {
                             id = c.long("id"), name = m.name, namespace = m.namespace, version = m.version,
                             description = m.description, author = m.author, homepage = m.homepage, icon = m.icon,
                             matches = m.matches, includes = m.includes, excludes = m.excludes, runAt = m.runAt,
-                            grants = m.grants, requires = m.requires, source = src, enabled = c.int("enabled") != 0,
+                            grants = m.grants, requires = m.requires, connects = m.connects, source = src, enabled = c.int("enabled") != 0,
                         ),
                     )
                 }
@@ -118,6 +120,7 @@ object Userscripts {
         val excludes = ArrayList<String>()
         val grants = ArrayList<String>()
         val requires = ArrayList<String>()
+        val connects = ArrayList<String>()
         for (raw in block.lines()) {
             val line = raw.trim()
             if (!line.startsWith("//")) continue
@@ -133,6 +136,7 @@ object Userscripts {
                 "exclude" -> excludes.add(value)
                 "grant" -> grants.add(value)
                 "require" -> requires.add(value)
+                "connect" -> connects.add(value)
                 "name", "namespace", "version", "description", "author", "homepageURL", "icon", "run-at" ->
                     if (!single.containsKey(key)) single[key] = value
             }
@@ -149,7 +153,7 @@ object Userscripts {
             icon = single["icon"] ?: "",
             matches = matches, includes = includes, excludes = excludes,
             runAt = if (single["run-at"] == "document-start") "start" else "end",
-            grants = grants, requires = requires,
+            grants = grants, requires = requires, connects = connects,
         )
     }
 
@@ -345,4 +349,28 @@ object Userscripts {
 
     /** 只允许确实匹配当前网址的那个脚本调用 GM 桥 */
     fun scriptAllowed(id: Long, url: String): Boolean = scriptsFor(url).any { it.id == id }
+
+    /** GM_xmlhttpRequest 的 @connect 白名单校验。跨域未声明白名单一律拒绝。 */
+    fun connectAllowed(scriptId: Long, targetUrl: String, pageUrl: String): Boolean {
+        val target = hostOnly(targetUrl) ?: return false
+        val page = hostOnly(pageUrl)
+        if (target == page) return true
+        val script = _installed.value.firstOrNull { it.id == scriptId } ?: return false
+        if (script.connects.isEmpty()) return false
+        return script.connects.any { raw ->
+            val value = raw.trim()
+            if (value == "*") return@any true
+            val host = if (value == "self") page else hostOnly(value) ?: value.substringBefore(':').lowercase(Locale.ROOT)
+            if (host.isNullOrBlank()) return@any false
+            if (host == "*") return@any true
+            if (host.startsWith("*.")) target.endsWith(host.removePrefix("*")) || target == host.removePrefix("*.").removePrefix(".")
+            else target == host || target.endsWith(".$host")
+        }
+    }
+
+    private fun hostOnly(raw: String): String? = runCatching {
+        val text = raw.trim().substringAfter("://", raw.trim())
+        if (text.startsWith("*.")) return@runCatching text.substringBefore('/').substringBefore(':').lowercase(Locale.ROOT)
+        java.net.URI(if (raw.contains("://")) raw else "https://$raw").host?.lowercase(Locale.ROOT)
+    }.getOrNull()
 }

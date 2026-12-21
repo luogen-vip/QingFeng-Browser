@@ -103,7 +103,7 @@ fun EventHosts(tab: Tab) {
         val p = pendingPerm
         pendingPerm = null
         if (p != null) {
-            val granted = result.values.all { it }
+            val granted = result.values.any { it }
             resolvePerm(p, if (granted) "allow" else "deny", pendingRemember)
         }
     }
@@ -142,7 +142,7 @@ fun EventHosts(tab: Tab) {
     }
 
     perm?.let { p ->
-        val what = when (p.kind) { "location" -> L("位置信息"); "camera" -> L("摄像头"); "microphone" -> L("麦克风"); else -> L("发送通知") }
+        val what = when (p.kind) { "location" -> L("位置信息"); "camera" -> L("摄像头"); "microphone" -> L("麦克风"); "camera_mic" -> L("摄像头和麦克风"); else -> L("发送通知") }
         QDialog(
             onDismiss = { resolvePerm(p, "deny", false) },
             title = L("网页权限请求"),
@@ -234,7 +234,7 @@ fun EventHosts(tab: Tab) {
     imageSearchSrc?.let { src ->
         val encoded = Uri.encode(src)
         val engines = listOf(
-            L("Google  Lens") to "https://lens.google.com/uploadbyurl?url=$encoded",
+            L("Google Lens") to "https://lens.google.com/uploadbyurl?url=$encoded",
             L("百度识图") to "https://graph.baidu.com/upload?image=$encoded&tn=pc&from=pc",
             L("Bing 以图搜图") to "https://www.bing.com/images/searchbyimage/upload?cbir=sbi&imgurl=$encoded",
             L("Yandex 以图搜图") to "https://yandex.com/images/search?rpt=imageview&url=$encoded",
@@ -269,8 +269,7 @@ fun EventHosts(tab: Tab) {
     }
     LaunchedEffect(chooser) {
         val req = chooser ?: return@LaunchedEffect
-        val types = req.acceptTypes.split(",").map { it.trim() }.filter { it.isNotBlank() }.toTypedArray()
-        val mimes = if (types.isEmpty() || types.contains("*/*")) arrayOf("*/*") else types
+        val mimes = acceptToMimes(req.acceptTypes)
         if (req.multiple) multi.launch(mimes) else single.launch(mimes)
     }
 
@@ -314,6 +313,10 @@ private fun runtimePermissions(p: UiEvents.PermReq): List<String> {
             }
         }
         "microphone" -> out.add(Manifest.permission.RECORD_AUDIO)
+        "camera_mic" -> {
+            out.add(Manifest.permission.CAMERA)
+            out.add(Manifest.permission.RECORD_AUDIO)
+        }
         "notifications" -> if (Build.VERSION.SDK_INT >= 33) out.add(Manifest.permission.POST_NOTIFICATIONS)
     }
     return out
@@ -321,15 +324,26 @@ private fun runtimePermissions(p: UiEvents.PermReq): List<String> {
 
 private fun resolvePerm(p: UiEvents.PermReq, value: String, remember: Boolean) {
     UiEvents.permission.value = null
-    if (remember) SitePermissions.set(p.host, p.kind, value)
     when (p.kind) {
-        "location" -> p.geo?.invoke(p.url, value == "allow", false)
-        "notifications" -> p.onNotifResult?.invoke(if (value == "allow") "allow" else "deny")
+        "location" -> if (remember) SitePermissions.set(p.host, p.kind, value)
+        "notifications" -> if (remember) SitePermissions.set(p.host, p.kind, value)
         else -> {
+            if (remember) {
+                if (p.kind == "camera_mic") {
+                    SitePermissions.set(p.host, SitePermissions.KIND_CAMERA, value)
+                    SitePermissions.set(p.host, SitePermissions.KIND_MIC, value)
+                } else SitePermissions.set(p.host, p.kind, value)
+            }
             val req = p.request ?: return
             if (value == "allow") {
-                val res = req.resources.filter { it == android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE || it == android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE }
-                req.grant(res.toTypedArray())
+                val ctx = App.ctx
+                val cam = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                val mic = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                val res = req.resources.filter {
+                    (it == android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE && cam) ||
+                        (it == android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE && mic)
+                }
+                if (res.isEmpty()) req.deny() else req.grant(res.toTypedArray())
             } else req.deny()
         }
     }
@@ -358,4 +372,62 @@ fun UpdatePromptHost() {
             )
         }
     }
+}
+
+/** 把网页 accept 里的扩展名转成 MIME；Android 文件选择器只认 MIME，直接传 ".pdf" 会选不到文件。 */
+private fun acceptToMimes(accept: String): Array<String> {
+    val raw = accept.split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() }
+    if (raw.isEmpty() || raw.contains("*/*")) return arrayOf("*/*")
+    val out = LinkedHashSet<String>()
+    for (t in raw) {
+        if (t.contains("/")) { out.add(t); continue }
+        val ext = t.removePrefix(".")
+        val mime = when (ext) {
+            "jpg", "jpeg", "jpe" -> "image/jpeg"
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "bmp" -> "image/bmp"
+            "ico", "cur" -> "image/x-icon"
+            "svg", "svgz" -> "image/svg+xml"
+            "avif" -> "image/avif"
+            "heic", "heif" -> "image/heic"
+            "tif", "tiff" -> "image/tiff"
+            "pdf" -> "application/pdf"
+            "txt", "log", "md" -> "text/plain"
+            "html", "htm", "mhtml", "mht" -> "text/html"
+            "css" -> "text/css"
+            "csv" -> "text/csv"
+            "xml" -> "application/xml"
+            "json" -> "application/json"
+            "doc", "docx" -> "application/msword"
+            "xls", "xlsx" -> "application/vnd.ms-excel"
+            "ppt", "pptx" -> "application/vnd.ms-powerpoint"
+            "zip" -> "application/zip"
+            "rar" -> "application/x-rar-compressed"
+            "7z" -> "application/x-7z-compressed"
+            "tar" -> "application/x-tar"
+            "gz", "tgz" -> "application/gzip"
+            "apk" -> "application/vnd.android.package-archive"
+            "xapk", "apks", "apkm" -> "application/octet-stream"
+            "mp3" -> "audio/mpeg"
+            "m4a", "aac" -> "audio/mp4"
+            "wav" -> "audio/wav"
+            "ogg", "oga" -> "audio/ogg"
+            "flac" -> "audio/flac"
+            "mp4", "m4v" -> "video/mp4"
+            "webm" -> "video/webm"
+            "mkv" -> "video/x-matroska"
+            "avi" -> "video/x-msvideo"
+            "mov" -> "video/quicktime"
+            "ttf" -> "font/ttf"
+            "otf" -> "font/otf"
+            "woff" -> "font/woff"
+            "woff2" -> "font/woff2"
+            "epub" -> "application/epub+zip"
+            else -> "application/octet-stream"
+        }
+        out.add(mime)
+    }
+    return out.toTypedArray()
 }

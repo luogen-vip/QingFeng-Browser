@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,6 +65,7 @@ import com.qingfeng.browser.ui.SettingRow
 import com.qingfeng.browser.ui.SwitchRow
 import com.qingfeng.browser.ui.theme.colors
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import kotlin.math.roundToInt
 import java.io.File
 
@@ -470,13 +472,21 @@ fun SettingsScreen() {
         val ctx = LocalContext.current
         val apps = remember(downloaderPicker) {
             try {
-                val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
-                ctx.packageManager.queryIntentActivities(probe, PackageManager.MATCH_ALL)
-                    .map { it.activityInfo.packageName to it.loadLabel(ctx.packageManager).toString() }
-                    .filter { it.first != ctx.packageName }
-                    .distinctBy { it.first }
-                    .sortedBy { it.second.lowercase() }
-            } catch (_: Exception) { emptyList<Pair<String, String>>() }
+                // 只查 https 会让 IDM、ADM、1DM 等多线程下载器不出现；把 http/file/content/安装包等入口一起查。
+                val probes = listOf(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE),
+                    Intent(Intent.ACTION_VIEW, Uri.parse("http://example.com")).addCategory(Intent.CATEGORY_BROWSABLE),
+                    Intent(Intent.ACTION_VIEW, Uri.parse("file:///sdcard/test.zip")),
+                    Intent(Intent.ACTION_VIEW, Uri.parse("content://media/external/file/1")),
+                    Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://example/app.apk"), "application/vnd.android.package-archive"),
+                    Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://example/file.bin"), "application/octet-stream"),
+                )
+                probes.flatMap { p -> ctx.packageManager.queryIntentActivities(p, PackageManager.MATCH_ALL) }
+                    .map { ExternalApp(it.activityInfo.packageName, it.loadLabel(ctx.packageManager).toString()) }
+                    .filter { it.pkg != ctx.packageName }
+                    .distinctBy { it.pkg }
+                    .sortedBy { it.label.lowercase() }
+            } catch (_: Exception) { emptyList<ExternalApp>() }
         }
         QDialog(
             onDismiss = { downloaderPicker = false },
@@ -491,14 +501,15 @@ fun SettingsScreen() {
                 L("内置下载器"), summary = if (s.externalDownloader.isBlank()) L("当前使用") else "",
                 onClick = { upd { it.copy(externalDownloader = "") }; downloaderPicker = false; Toasts.show(L("已切换为内置下载器")) },
             )
-            apps.forEach { (pkg, label) ->
+            apps.forEach { app ->
                 Divider()
                 SettingRow(
-                    label, summary = if (s.externalDownloader == pkg) L("当前使用") else pkg,
+                    app.label, summary = if (s.externalDownloader == app.pkg) L("当前使用") else app.pkg,
+                    leading = { AppIcon(app.pkg) },
                     onClick = {
-                        upd { it.copy(externalDownloader = pkg) }
+                        upd { it.copy(externalDownloader = app.pkg) }
                         downloaderPicker = false
-                        Toasts.show(L("已选择 %s").format(label))
+                        Toasts.show(L("已选择 %s").format(app.label))
                     },
                 )
             }
@@ -507,6 +518,25 @@ fun SettingsScreen() {
                 QText(L("没有找到可以处理下载链接的其他应用。"), color = colors().sub, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
             }
         }
+    }
+}
+
+private data class ExternalApp(val pkg: String, val label: String)
+
+@Composable
+private fun AppIcon(pkg: String) {
+    val ctx = LocalContext.current
+    val bmp = remember(pkg) {
+        try { ctx.packageManager.getApplicationIcon(pkg).toBitmap(48, 48) } catch (_: Exception) { null }
+    }
+    if (bmp != null) {
+        androidx.compose.foundation.Image(
+            bmp.asImageBitmap(), null,
+            modifier = Modifier.size(28.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(7.dp)),
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+        )
+    } else {
+        com.qingfeng.browser.ui.Icon("download", tint = colors().sub, size = 24.dp)
     }
 }
 

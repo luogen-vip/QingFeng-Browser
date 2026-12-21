@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -294,6 +296,8 @@ data class MenuEntry(
     val trailing: String = "",
     /** 打开二级弹窗时保持面板不动，避免面板先被移除导致弹窗状态丢失。 */
     val keepOpen: Boolean = false,
+    /** 长按快捷操作；未设置时长按等同点击 */
+    val onLongClick: (() -> Unit)? = null,
 )
 
 /** 居中列表菜单（长按网页、更多操作等） */
@@ -357,9 +361,17 @@ fun ToolSheet(
                             Modifier
                                 .weight(1f)
                                 .height(98.dp)
-                                .tap {
-                                    if (!item.keepOpen) onDismiss()
-                                    item.onClick()
+                                .pointerInput(item) {
+                                    detectTapGestures(
+                                        onTap = {
+                                            if (!item.keepOpen) onDismiss()
+                                            item.onClick()
+                                        },
+                                        onLongPress = {
+                                            if (!item.keepOpen) onDismiss()
+                                            (item.onLongClick ?: item.onClick).invoke()
+                                        },
+                                    )
                                 }
                                 .padding(horizontal = 2.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,

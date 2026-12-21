@@ -156,6 +156,10 @@ class MainActivity : ComponentActivity() {
                 if (!url.isNullOrBlank()) { Router.clear(); Tabs.openUrl(url) }
                 return
             }
+            "com.qingfeng.browser.LISTEN_OPEN" -> {
+                com.qingfeng.browser.browser.Listen.expand()
+                return
+            }
             Intent.ACTION_VIEW -> {
                 if (data != null) {
                     if (data.scheme == "http" || data.scheme == "https") {
@@ -272,6 +276,7 @@ class MainActivity : ComponentActivity() {
 
     /** 返回键在首页时的退出 */
     fun exitBrowser() {
+        try { com.qingfeng.browser.features.WebToolsModule.flush() } catch (_: Exception) { }
         val s = App.settings.value
         if (s.clearHistoryOnExit) com.qingfeng.browser.features.history.History.clearAll()
         if (s.exitPolicy == "close") {

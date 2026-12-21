@@ -27,9 +27,9 @@ import com.qingfeng.browser.ui.SettingGroup
 import com.qingfeng.browser.ui.SettingRow
 import com.qingfeng.browser.ui.theme.colors
 
-private data class UaPreset(val name: String, val ua: String, val desktop: Boolean = false)
+data class UaPreset(val name: String, val ua: String, val desktop: Boolean = false)
 
-private val PRESETS = listOf(
+val UA_PRESETS = listOf(
     UaPreset("Android Chrome（手机）", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36"),
     UaPreset("iPhone Safari（手机）", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"),
     UaPreset("Android Firefox（手机）", "Mozilla/5.0 (Android 14; Mobile; rv:124.0) Gecko/124.0 Firefox/124.0"),
@@ -54,20 +54,20 @@ fun UaPresetsScreen() {
                 title = L("手机 UA"),
                 footer = L("部分网站会按 UA 返回手机版页面。切换后新打开的网页生效，已打开页面会自动刷新。"),
             ) {
-                PRESETS.filterNot { it.desktop }.forEachIndexed { i, p ->
+                UA_PRESETS.filterNot { it.desktop }.forEachIndexed { i, p ->
                     if (i > 0) Divider()
                     UaRow(L(p.name), p.ua, justSelected == p.ua || (s.userAgentMode == "custom" && s.customUA == p.ua && !s.desktopMode)) {
                         justSelected = p.ua
-                        apply(p)
+                        applyUaPreset(p)
                     }
                 }
             }
             SettingGroup(title = L("电脑 UA")) {
-                PRESETS.filter { it.desktop }.forEachIndexed { i, p ->
+                UA_PRESETS.filter { it.desktop }.forEachIndexed { i, p ->
                     if (i > 0) Divider()
                     UaRow(L(p.name), p.ua, justSelected == p.ua || (s.userAgentMode == "custom" && s.customUA == p.ua && s.desktopMode)) {
                         justSelected = p.ua
-                        apply(p)
+                        applyUaPreset(p)
                     }
                 }
             }
@@ -103,7 +103,7 @@ private fun UaRow(name: String, ua: String, selected: Boolean, onClick: () -> Un
     )
 }
 
-private fun apply(p: UaPreset) {
+fun applyUaPreset(p: UaPreset) {
     SettingsStore.update { it.copy(userAgentMode = "custom", customUA = p.ua, desktopMode = p.desktop) }
     com.qingfeng.browser.browser.Engine.applyRuntimeSettings()
     Toasts.show(L("已切换为 %s").format(p.name))

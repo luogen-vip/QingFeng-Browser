@@ -322,16 +322,34 @@ object BackupEngine {
                         val url = t.str(r, "url")
                         if (url.isBlank()) { skipped++; continue }
                         val cv = t.cv(r)
-                        val n = db.update(
-                            "history",
-                            ContentValues().apply {
-                                put("time", t.num(r, "time"))
-                                put("visits", t.num(r, "visits").toInt())
-                                put("title", t.str(r, "title"))
-                            },
-                            "url=? AND time<?", arrayOf(url, t.num(r, "time").toString()),
-                        )
-                        if (n > 0) skipped++ else { db.insert("history", cv); imported++ }
+                        val backupTime = t.num(r, "time")
+                        var existingTime = 0L
+                        var existingVisits = 0
+                        val exists = db.q("SELECT time, visits FROM history WHERE url=? ORDER BY time DESC LIMIT 1", arrayOf(url)).use {
+                            if (it.moveToFirst()) {
+                                existingTime = it.getLong(0)
+                                existingVisits = it.getInt(1)
+                                true
+                            } else false
+                        }
+                        if (exists) {
+                            // 历史记录按 URL 只保留一条；同一 URL 的旧备份不应再插入第二条。
+                            if (backupTime > existingTime) {
+                                db.update(
+                                    "history",
+                                    ContentValues().apply {
+                                        put("time", backupTime)
+                                        put("title", t.str(r, "title"))
+                                        put("visits", maxOf(existingVisits, t.num(r, "visits").toInt()))
+                                    },
+                                    "url=?", arrayOf(url),
+                                )
+                            }
+                            skipped++
+                        } else {
+                            db.insert("history", cv)
+                            imported++
+                        }
                     }
                 }
                 History.trim()

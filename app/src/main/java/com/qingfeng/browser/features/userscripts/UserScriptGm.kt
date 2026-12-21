@@ -9,7 +9,9 @@ import com.qingfeng.browser.core.Notifications
 import com.qingfeng.browser.core.WebMessages
 import com.qingfeng.browser.core.copyToClipboard
 import com.qingfeng.browser.core.evalJs
+import com.qingfeng.browser.core.hostOf
 import com.qingfeng.browser.core.jsString
+import com.qingfeng.browser.features.permissions.SitePermissions
 import com.qingfeng.browser.ui.Icons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -21,7 +23,29 @@ import kotlin.concurrent.thread
 
 /** 用户脚本注入与 GM_* 桥接 */
 object UserScriptGm {
-    /** 已在页面上注入过脚本的地址（用于 GM 桥的粗略权限检查） */
+    private data class Grant(val script: Long, val pageUrl: String, val at: Long)
+    private val grants = java.util.concurrent.ConcurrentHashMap<String, Grant>()
+    private val random = java.security.SecureRandom()
+
+    /** 每次注入生成不可枚举的一次性令牌；页面主上下文只能看到自己闭包里的令牌。 */
+    private fun newGrant(script: Long, pageUrl: String): String {
+        if (grants.size > 4096) {
+            val oldest = grants.entries.minByOrNull { it.value.at }?.key
+            if (oldest != null) grants.remove(oldest)
+        }
+        val bytes = ByteArray(18).also { random.nextBytes(it) }
+        val token = android.util.Base64.encodeToString(bytes, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
+        grants[token] = Grant(script, pageUrl, System.currentTimeMillis())
+        return token
+    }
+
+    private fun grantFor(token: String?, pageUrl: String): Grant? {
+        if (token.isNullOrBlank()) return null
+        val g = grants[token] ?: return null
+        val a = pageUrl.substringBefore('#')
+        val b = g.pageUrl.substringBefore('#')
+        return if (a == b) g else null
+    }
 
     /**
      * GM API 垫片。每个脚本调用 __qfGm(id, key) 得到自己的一组函数。
@@ -30,7 +54,6 @@ object UserScriptGm {
 (function(){
   if(window.__qfGm) return;
   var pending={},seq=0,menu={},lseq=0;
-  function send(type,data,scriptId){ try{ (window.QF&&window.QF.postMessage||function(){ })(JSON.stringify({type:type,data:data,script:scriptId})); }catch(e){} }
   function parseHeaders(s){
     var o={};
     if(!s) return o;
@@ -41,8 +64,10 @@ object UserScriptGm {
     });
     return o;
   }
-  window.__qfGm=function(id,key){
-    var P='__qfGM_'+key+'_';
+  window.__qfGm=function(token){
+    var TOKEN=String(token||'');
+    function send(type,data){ try{ (window.QF&&window.QF.postMessage||function(){ })(JSON.stringify({type:type,data:data,token:TOKEN})); }catch(e){} }
+    var P='__qfGM_'+token.substring(0,Math.min(8,token.length))+'_';
     var listeners=[];
     function raw(k){ try{ return localStorage.getItem(P+k); }catch(e){ return null; } }
     function put(k,v){ try{ localStorage.setItem(P+k,v); }catch(e){} }
@@ -113,10 +138,10 @@ object UserScriptGm {
         val list = Userscripts.scriptsFor(url).filter { it.runAt == runAt }
         if (list.isEmpty()) return null
         val sb = StringBuilder(SHIM_JS).append('\n')
-        for ((n, s) in list.withIndex()) {
-            val key = (s.namespace.ifBlank { "" } + "/" + s.name).replace(Regex("[^\\w\\-./ ]"), "_")
+        for (s in list) {
+            val token = newGrant(s.id, url)
             sb.append("(function(){\n")
-            sb.append("var GM=window.__qfGm(").append(s.id).append(',').append(jsString(key)).append(");\n")
+            sb.append("var GM=window.__qfGm(").append(jsString(token)).append(");\n")
             val names = listOf(
                 "GM_setValue", "GM_getValue", "GM_deleteValue", "GM_listValues", "GM_addStyle", "GM_openInTab",
                 "GM_setClipboard", "GM_notification", "GM_addValueChangeListener", "GM_removeValueChangeListener",
@@ -151,8 +176,9 @@ object UserScriptGm {
 
     private fun handle(msg: com.qingfeng.browser.core.WebMsg) {
         if (msg.incognito) return
-        val allowed = msg.type in setOf("gmClipboard", "gmNotify", "gmOpen", "gmRequest", "gmAbort") &&
-            msg.script >= 0 && Userscripts.scriptAllowed(msg.script, msg.url)
+        val grant = grantFor(msg.token, msg.url) ?: return
+        if (!Userscripts.scriptAllowed(grant.script, msg.url)) return
+        val allowed = msg.type in setOf("gmClipboard", "gmNotify", "gmOpen", "gmRequest", "gmAbort")
         if (!allowed) return
         val data = try {
             JSONObject(msg.data)
@@ -161,16 +187,23 @@ object UserScriptGm {
         }
         when (msg.type) {
             "gmClipboard" -> copyToClipboard(App.ctx, data.optString("text"))
-            "gmNotify" -> notify(msg.tabId, data.optString("title"), data.optString("text"), data.optString("url").ifBlank { msg.url })
+            "gmNotify" -> notify(msg.tabId, msg.url, data.optString("title"), data.optString("text"), data.optString("url").ifBlank { msg.url })
             "gmOpen" -> {
                 val url = data.optString("url")
                 if (url.startsWith("http://") || url.startsWith("https://")) Tabs.openUrl(url, newTab = true)
             }
-            "gmRequest" -> request(msg.tabId, data)
+            "gmRequest" -> request(msg.tabId, data, grant.script, grant.pageUrl)
+            "gmAbort" -> {
+                val rid = data.optInt("id", -1)
+                if (rid >= 0) active.remove(rid)?.cancel()
+            }
         }
     }
 
-    private fun notify(tabId: Int, title: String, text: String, url: String) {
+    private fun notify(tabId: Int, pageUrl: String, title: String, text: String, url: String) {
+        // 用户脚本不能绕过站点通知权限：站点没有明确允许通知时不弹。
+        val host = hostOf(pageUrl)
+        if (SitePermissions.get(host, SitePermissions.KIND_NOTIFICATIONS) != "allow") return
         val ctx = App.ctx
         val tap = if (url.startsWith("http")) Notifications.appIntent(ctx, "open", url, 2000 + (tabId % 1000)) else Notifications.appIntent(ctx)
         val n = Notifications.builder(ctx, Notifications.CH_WEB)
@@ -186,19 +219,31 @@ object UserScriptGm {
 
     private val active = java.util.concurrent.ConcurrentHashMap<Int, okhttp3.Call>()
 
-    private fun request(tabId: Int, d: JSONObject) {
+    private fun request(tabId: Int, d: JSONObject, scriptId: Long, pageUrl: String) {
         val rid = d.optInt("id", -1)
         val url = d.optString("url")
         if (rid < 0 || !(url.startsWith("http://") || url.startsWith("https://"))) return
+        if (!Userscripts.connectAllowed(scriptId, url, pageUrl)) {
+            val refused = JSONObject().put("error", "network").put("message", "目标域名未在 @connect 中授权")
+            deliver(tabId, rid, refused)
+            return
+        }
         thread(name = "gm-request") {
             val result = JSONObject()
             try {
                 val method = d.optString("method", "GET")
                 val builder = Request.Builder().url(url).header("User-Agent", Http.ua())
                 val headers = d.optJSONObject("headers")
-                if (headers != null) for (k in headers.keys()) builder.header(k, headers.optString(k))
-                val cookie = CookieManager.getInstance().getCookie(url)
-                if (!cookie.isNullOrBlank()) builder.header("Cookie", cookie)
+                if (headers != null) for (k in headers.keys()) {
+                    val lower = k.lowercase()
+                    if (lower == "cookie" || lower == "host" || lower == "content-length") continue
+                    builder.header(k, headers.optString(k))
+                }
+                // 跨域请求默认不带浏览器 Cookie，避免用户脚本读取已登录站点的私有数据。
+                if (hostOf(url) == hostOf(pageUrl)) {
+                    val cookie = CookieManager.getInstance().getCookie(url)
+                    if (!cookie.isNullOrBlank()) builder.header("Cookie", cookie)
+                }
                 val body = if (d.isNull("body")) null else d.optString("body")
                 val req = when (method) {
                     "GET" -> builder.get().build()
@@ -211,14 +256,14 @@ object UserScriptGm {
                 active[rid] = call
                 try {
                     call.execute().use { resp ->
-                        CookieManager.getInstance().let { cm ->
-                            resp.headers("Set-Cookie").forEach { cm.setCookie(url, it) }
-                        }
+                        val finalUrl = resp.request.url.toString()
+                        if (!Userscripts.connectAllowed(scriptId, finalUrl, pageUrl)) throw java.io.IOException("redirect not allowed")
+                        // 不把响应 Set-Cookie 写回浏览器 CookieJar，防止脚本跨域污染登录态。
                         val bytes = resp.body?.bytes() ?: ByteArray(0)
                         val text = String(if (bytes.size > 5_000_000) bytes.copyOf(5_000_000) else bytes, Charsets.UTF_8)
                         result.put("status", resp.code).put("statusText", resp.message)
                             .put("responseHeaders", resp.headers.joinToString("\r\n") { "${it.first}: ${it.second}" })
-                            .put("finalUrl", resp.request.url.toString()).put("responseText", text)
+                            .put("finalUrl", finalUrl).put("responseText", text)
                     }
                 } finally {
                     active.remove(rid)

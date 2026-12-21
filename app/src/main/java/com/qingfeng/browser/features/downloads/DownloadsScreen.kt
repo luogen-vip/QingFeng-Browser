@@ -25,6 +25,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -56,6 +57,8 @@ import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.QTextField
 import com.qingfeng.browser.ui.Segmented
 import com.qingfeng.browser.ui.theme.colors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -71,16 +74,16 @@ private val CATEGORIES = listOf(
     "other" to "其他",
 )
 
-private val IMAGE_EXT = setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "avif", "svg", "ico")
-private val VIDEO_EXT = setOf("mp4", "mkv", "m4v", "avi", "mov", "wmv", "flv", "webm", "3gp", "ts", "mpg", "mpeg")
-private val AUDIO_EXT = setOf("mp3", "flac", "m4a", "aac", "ogg", "wav", "wma", "amr", "aiff", "opus")
-private val DOC_EXT = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "html", "htm", "csv", "json", "xml", "epub")
-private val ARCHIVE_EXT = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "apks", "xapk")
+private val IMAGE_EXT = setOf("jpg", "jpeg", "jpe", "jfif", "png", "apng", "gif", "webp", "heic", "heif", "bmp", "avif", "svg", "svgz", "ico", "cur", "tif", "tiff")
+private val VIDEO_EXT = setOf("mp4", "mkv", "m4v", "avi", "mov", "wmv", "flv", "webm", "3gp", "3g2", "ts", "m2ts", "mts", "mpg", "mpeg", "ogv", "rmvb", "rm", "vob", "asf", "f4v")
+private val AUDIO_EXT = setOf("mp3", "flac", "m4a", "m4b", "aac", "ogg", "oga", "wav", "wma", "amr", "aiff", "aif", "opus", "ape", "wv", "mid", "midi", "caf", "mka")
+private val DOC_EXT = setOf("pdf", "doc", "docx", "odt", "rtf", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "txt", "md", "html", "htm", "mhtml", "mht", "csv", "json", "xml", "epub")
+private val ARCHIVE_EXT = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "tgz", "cab", "lz", "lzma", "apks", "xapk", "apkm")
 
 private fun fileCategory(name: String): String {
     val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
     return when {
-        ext == "apk" -> "apk"
+        ext in setOf("apk", "xapk", "apks", "apkm") -> "apk"
         ext in IMAGE_EXT -> "image"
         ext in VIDEO_EXT -> "video"
         ext in AUDIO_EXT -> "audio"
@@ -266,6 +269,41 @@ private fun NewDownloadDialog(onDismiss: () -> Unit) {
     }
 }
 
+private fun isPackageFile(name: String): Boolean =
+    name.substringAfterLast('.', "").lowercase(Locale.ROOT) in setOf("apk", "xapk", "apks", "apkm")
+
+/** 读取 APK/XAPK/APKS/APKM 的版本号；识别不了就返回 null，不显示假信息。 */
+private fun packageVersion(path: String, fileName: String): String? {
+    val ctx = com.qingfeng.browser.core.App.ctx
+    val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    try {
+        if (ext == "apk") {
+            val info = ctx.packageManager.getPackageArchiveInfo(path, 0) ?: return null
+            val name = info.versionName ?: return null
+            return "v$name"
+        }
+        java.util.zip.ZipFile(path).use { zip ->
+            for (entryName in listOf("manifest.json", "info.json", "meta.json")) {
+                val e = zip.getEntry(entryName) ?: continue
+                val text = zip.getInputStream(e).bufferedReader().use { it.readText().take(200_000) }
+                val json = try { org.json.JSONObject(text) } catch (_: Exception) { continue }
+                val v = json.optString("versionName").ifBlank { json.optString("version_name") }
+                    .ifBlank { json.optString("version") }
+                if (v.isNotBlank()) return if (v.startsWith("v")) v else "v$v"
+            }
+            val base = zip.getEntry("base.apk") ?: zip.entries().asSequence().firstOrNull { it.name.endsWith(".apk") } ?: return null
+            val tmp = java.io.File(ctx.cacheDir, "ver_${java.util.UUID.randomUUID()}.apk")
+            try {
+                zip.getInputStream(base).use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                val info = ctx.packageManager.getPackageArchiveInfo(tmp.path, 0) ?: return null
+                val name = info.versionName ?: return null
+                return "v$name"
+            } finally { tmp.delete() }
+        }
+    } catch (_: Exception) { }
+    return null
+}
+
 @Composable
 private fun DownloadRow(
     t: DownloadTask,
@@ -278,7 +316,12 @@ private fun DownloadRow(
     install: () -> Unit,
 ) {
     val c = colors()
-    val pct = if (t.totalBytes > 0) (t.receivedBytes * 100f / t.totalBytes) else 0f
+    val pct = if (t.totalBytes > 0) (t.receivedBytes.toFloat() / t.totalBytes).coerceIn(0f, if (t.status == DownloadTask.STATUS_DONE) 1f else 0.999f) else 0f
+    val version by produceState<String?>(initialValue = null, t.filePath, t.fileName, t.status) {
+        value = if (t.status == DownloadTask.STATUS_DONE && isPackageFile(t.fileName)) withContext(Dispatchers.IO) {
+            packageVersion(t.filePath, t.fileName)
+        } else null
+    }
     val line2: String
     var lineColor = c.sub
     when (t.status) {
@@ -290,7 +333,7 @@ private fun DownloadRow(
         }
         DownloadTask.STATUS_WAITING -> line2 = L("等待中")
         DownloadTask.STATUS_PAUSED -> line2 = t.error.ifEmpty { L("已暂停") }
-        DownloadTask.STATUS_DONE -> line2 = fmtSize(t.totalBytes) + "  ·  " + fmtTime(t.finishTime)
+        DownloadTask.STATUS_DONE -> line2 = fmtSize(t.totalBytes) + "  ·  " + fmtTime(t.finishTime) + (version?.let { "  ·  $it" } ?: "")
         else -> { line2 = t.error.ifEmpty { L("下载失败") }; lineColor = c.danger }
     }
     Box(

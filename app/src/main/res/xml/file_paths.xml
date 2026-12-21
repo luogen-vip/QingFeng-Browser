@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <external-path name="external" path="." />
-    <external-files-path name="ext_files" path="." />
-    <files-path name="files" path="." />
-    <cache-path name="cache" path="." />
+    <!-- 只暴露实际需要分享/打开的目录，避免 FileProvider 把整块外部存储根目录暴露出去 -->
+    <external-files-path name="downloads" path="downloads/" />
+    <files-path name="app_files" path="." />
+    <cache-path name="web_cache" path="web/" />
+    <cache-path name="tmp_cache" path="tmp/" />
 </paths>

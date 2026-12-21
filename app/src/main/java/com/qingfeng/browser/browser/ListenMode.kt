@@ -3,6 +3,7 @@ package com.qingfeng.browser.browser
 import android.graphics.BitmapFactory
 import android.speech.tts.TextToSpeech
 import android.util.Base64
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -66,7 +67,9 @@ private fun fmtTime(sec: Float): String {
 @Composable
 fun ListenModeOverlay() {
     val active by Listen.active.collectAsState()
-    if (!active) return
+    val visible by Listen.panelVisible.collectAsState()
+    if (!active || !visible) return
+    BackHandler { Listen.minimize() }
     val title by Listen.title.collectAsState()
     val host by Listen.host.collectAsState()
     val pos by Listen.position.collectAsState()
@@ -120,7 +123,7 @@ fun ListenModeOverlay() {
             .padding(horizontal = 24.dp),
     ) {
         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-            QIconButton("chevron_down", { Listen.stop() }, tint = Color.White)
+            QIconButton("chevron_down", { Listen.minimize() }, tint = Color.White)
             QText(L("收听模式"), color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f), align = TextAlign.Center)
             QIconButton("more", { moreMenu = true }, tint = Color.White)
         }
@@ -262,6 +265,42 @@ fun ListenModeOverlay() {
             onDismiss = { moreMenu = false },
             title = L("更多操作"),
         )
+    }
+}
+
+@Composable
+fun ListenMiniBar(modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val active by Listen.active.collectAsState()
+    if (!active) return
+    val visible by Listen.panelVisible.collectAsState()
+    if (visible) return
+    val title by Listen.title.collectAsState()
+    val host by Listen.host.collectAsState()
+    val paused by Listen.paused.collectAsState()
+    val c = com.qingfeng.browser.ui.theme.colors()
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (c.isDark) Color(0xEE1B2230) else Color(0xF2FFFFFF))
+            .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF3B5BFF)),
+            contentAlignment = Alignment.Center,
+        ) { Icon("music", tint = Color.White, size = 19.dp) }
+        Column(
+            Modifier.weight(1f).padding(horizontal = 10.dp).tap { onClick() },
+        ) {
+            QText(title.ifBlank { host }.ifBlank { L("收听模式") }, fontSize = 13.sp, maxLines = 1, fontWeight = FontWeight.Medium)
+            QText(
+                if (paused) L("已暂停 · 点按返回播放页") else L("正在后台播放 · 点按返回播放页"),
+                color = c.sub, fontSize = 11.sp, maxLines = 1,
+            )
+        }
+        QIconButton(if (paused) "play" else "pause", { Listen.command("toggle") }, size = 36.dp, iconSize = 18.dp, tint = c.primary)
+        QIconButton("close", { Listen.stop() }, size = 34.dp, iconSize = 16.dp, tint = c.sub)
     }
 }
 

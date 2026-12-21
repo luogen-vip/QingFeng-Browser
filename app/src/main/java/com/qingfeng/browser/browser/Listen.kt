@@ -28,6 +28,10 @@ import java.io.ByteArrayOutputStream
  */
 object Listen {
     val active = MutableStateFlow(false)
+    /** 播放页是否展示；返回键只把它收起，音频继续后台播放。 */
+    val panelVisible = MutableStateFlow(false)
+    /** 当前承载 <video> 的标签页，用于关闭/回收标签前停止收听。 */
+    val hostTabId = MutableStateFlow(-1)
     val title = MutableStateFlow("")
     val host = MutableStateFlow("")
     val position = MutableStateFlow(0f)
@@ -47,6 +51,8 @@ object Listen {
     private var lastCoverUrl = ""
     private var seekHoldUntil = 0L
     private var rateHoldUntil = 0L
+    /** 用户点选过倍速后，轮询结果不能把选中态改回 1x。 */
+    private var rateChosen = false
     private var oldGesture = true
     private val coverCache = HashMap<Int, String>()
     private var lastCaptureAt = 0L
@@ -213,6 +219,7 @@ object Listen {
         coverCache.clear()
         lastCoverUrl = ""
         lastCaptureAt = 0L
+        rateChosen = false
         try {
             oldGesture = wv.settings.mediaPlaybackRequiresUserGesture
             wv.settings.mediaPlaybackRequiresUserGesture = false
@@ -223,8 +230,10 @@ object Listen {
                 if (o?.optBoolean("ok") == true) {
                     webView = wv
                     pageUrl.value = tab.page.url
+                    hostTabId.value = tab.id
                     apply(o, force = true)
                     active.value = true
+                    panelVisible.value = true
                     loading.value = false
                     refresh()
                     ListenService.start(App.ctx)
@@ -238,10 +247,13 @@ object Listen {
     }
 
     fun stop(pause: Boolean = true) {
-        if (pause) webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('pause')", null)
-        webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('mute',0)", null)
+        if (pause) eval("window.__qfListenCmd&&window.__qfListenCmd('pause')")
+        eval("window.__qfListenCmd&&window.__qfListenCmd('mute',0)")
         restoreGesture()
         active.value = false
+        panelVisible.value = false
+        hostTabId.value = -1
+        rateChosen = false
         cover.value = null
         caption.value = ""
         muted.value = false
@@ -250,44 +262,81 @@ object Listen {
         ListenService.stop(App.ctx)
     }
 
+    /** 返回键/收起按钮：只退出播放页，网页视频继续播放。 */
+    fun minimize() {
+        panelVisible.value = false
+    }
+
+    /** 从常驻播放条或通知重新进入播放页。 */
+    fun expand() {
+        if (active.value) panelVisible.value = true
+    }
+
+    fun isHost(tabId: Int): Boolean = active.value && hostTabId.value == tabId
+
+    /** 标签页即将销毁时调用，音源不存在了就停止，避免按钮对已 destroy 的 WebView 发命令。 */
+    fun stopIfTab(tabId: Int) {
+        if (isHost(tabId)) stop()
+    }
+
+    /** 分屏面板关闭时只结束使用该面板音源的收听，主面板视频不受影响。 */
+    fun stopIfWebView(wv: WebView?) {
+        if (active.value && wv != null && webView === wv) stop()
+    }
+
+    private fun eval(js: String) {
+        try {
+            webView?.evaluateJavascript(js, null)
+        } catch (_: Exception) { }
+    }
+
     private fun restoreGesture() {
         try { webView?.settings?.mediaPlaybackRequiresUserGesture = oldGesture } catch (_: Exception) { }
     }
 
     fun command(cmd: String, arg: Int = 0) {
-        webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('$cmd',$arg)") { r ->
-            obj(r)?.let { apply(it, force = true) }
-        }
+        try {
+            webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('$cmd',$arg)") { r ->
+                obj(r)?.let { apply(it, force = true) }
+            }
+        } catch (_: Exception) { }
     }
 
     fun seek(seconds: Float) {
         position.value = seconds.coerceAtLeast(0f)
         seekHoldUntil = System.currentTimeMillis() + 1800
-        webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('seek',${seconds})") { r ->
-            obj(r)?.let { apply(it) }
-        }
+        try {
+            webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('seek',${seconds})") { r ->
+                obj(r)?.let { apply(it) }
+            }
+        } catch (_: Exception) { }
     }
 
     fun setRate(value: Float) {
         rate.value = value
+        rateChosen = true
         rateHoldUntil = System.currentTimeMillis() + 2200
-        webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('rate',${value})") { r ->
-            obj(r)?.let { apply(it) }
-        }
+        try {
+            webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('rate',${value})") { r ->
+                obj(r)?.let { apply(it) }
+            }
+        } catch (_: Exception) { }
     }
 
     fun setMuted(on: Boolean) {
         muted.value = on
-        webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('mute',${if (on) 1 else 0})", null)
+        eval("window.__qfListenCmd&&window.__qfListenCmd('mute',${if (on) 1 else 0})")
     }
 
     fun refresh() {
-        webView?.evaluateJavascript("window.__qfListenState&&window.__qfListenState()") { r ->
-            obj(r)?.let { if (it.optBoolean("ok")) apply(it) }
-        }
-        webView?.evaluateJavascript("window.__qfListenCaption&&window.__qfListenCaption()") { c ->
-            caption.value = str(c)
-        }
+        try {
+            webView?.evaluateJavascript("window.__qfListenState&&window.__qfListenState()") { r ->
+                obj(r)?.let { if (it.optBoolean("ok")) apply(it) }
+            }
+            webView?.evaluateJavascript("window.__qfListenCaption&&window.__qfListenCaption()") { c ->
+                caption.value = str(c)
+            }
+        } catch (_: Exception) { }
     }
 
     private fun apply(o: JSONObject, force: Boolean = false) {
@@ -304,7 +353,7 @@ object Listen {
         }
         duration.value = o.optDouble("duration", 0.0).toFloat()
         paused.value = o.optBoolean("paused", true)
-        if (now >= rateHoldUntil) rate.value = o.optDouble("rate", 1.0).toFloat()
+        if (!rateChosen && now >= rateHoldUntil) rate.value = o.optDouble("rate", 1.0).toFloat()
         index.value = newIndex
         count.value = o.optInt("count", 0)
         ListenService.refresh()

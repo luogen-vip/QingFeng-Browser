@@ -37,7 +37,7 @@ object Tabs {
     val currentId = MutableStateFlow(-1)
     val fullscreen = MutableStateFlow(-1)
     val pendingDownload = MutableStateFlow<PendingDownload?>(null)
-    val pendingProceed = ConcurrentHashMap<Int, () -> Unit>()
+    val pendingProceed = ConcurrentHashMap<String, () -> Unit>()
 
     /** 当前显示首页的标签页需要加载的地址（由界面消费） */
     private var seq = 0
@@ -85,7 +85,7 @@ object Tabs {
         // 保留当前标签和最近使用的页面，其余保存状态后销毁，切回时再恢复。
         val alive = all().flatMap { t -> t.allPages().map { p -> t to p } }.filter { it.second.webView != null }
         if (alive.size <= 6) return
-        val victims = alive.filter { it.first.id != currentId.value }
+        val victims = alive.filter { it.first.id != currentId.value && !Listen.isHost(it.first.id) }
             .sortedBy { lastUsed[it.first.id] ?: 0L }
         for ((t, p) in victims.take(alive.size - 6)) {
             if (p.webView == null) continue
@@ -179,11 +179,14 @@ object Tabs {
 
     fun closeTab(id: Int, keepEmpty: Boolean = true) {
         val tab = byId(id) ?: return
+        // 音源 WebView 即将销毁，先结束收听，避免界面继续向已 destroy 的 WebView 发命令。
+        Listen.stopIfTab(id)
+        com.qingfeng.browser.features.passwords.PasswordAutofill.dropTab(id)
         val flow = listFlow(tab.incognito)
         val list = flow.value
         val idx = list.indexOfFirst { it.id == id }
         if (idx < 0) return
-        Tabs.pendingProceed.remove(id)
+        Tabs.pendingProceed.keys.removeIf { it.startsWith("$id:") }
         for (p in tab.allPages()) {
             try { p.webView?.let { it.stopLoading(); it.destroy() } } catch (_: Exception) { }
             p.webView = null
@@ -324,6 +327,14 @@ object Tabs {
             val root = JSONObject(f.readText())
             val savedSeq = root.optInt("seq", 0)
             val arr = root.optJSONArray("tabs") ?: return
+            val savedIds = HashSet<Int>()
+            for (i in 0 until arr.length()) savedIds.add(arr.getJSONObject(i).optInt("id"))
+            try {
+                webStateDir(ctx).listFiles()?.forEach { f ->
+                    val id = f.name.removePrefix("w").substringBefore('_').toIntOrNull()
+                    if (id == null || id !in savedIds) f.delete()
+                }
+            } catch (_: Exception) { }
             val idMap = HashMap<Int, Int>()
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
@@ -477,6 +488,7 @@ object Tabs {
             }
             val parcel = android.os.Parcel.obtain()
             val bytes = f.readBytes()
+            try { f.delete() } catch (_: Exception) { }
             parcel.unmarshall(bytes, 0, bytes.size)
             parcel.setDataPosition(0)
             val b = parcel.readBundle(javaClass.classLoader)
@@ -524,6 +536,7 @@ object Tabs {
     /** 关闭分屏面板 */
     fun closeSplit(tab: Tab) {
         val p = tab.split ?: return
+        Listen.stopIfWebView(p.webView)
         try { p.webView?.let { it.stopLoading(); it.destroy() } } catch (_: Exception) { }
         p.webView = null
         tab.split = null

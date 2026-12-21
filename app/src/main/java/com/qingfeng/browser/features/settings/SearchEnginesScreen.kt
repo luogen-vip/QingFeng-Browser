@@ -64,7 +64,7 @@ fun SearchEnginesScreen() {
                                 })
                                 Spacer(Modifier.width(8.dp))
                                 // 有图标地址就用图标地址；否则按搜索引擎域名取站点 favicon，识别不出来时显示首字母。
-                                SiteIcon(e.iconUrl.ifBlank { e.url }, 30.dp, radius = 8.dp, placeholder = "search")
+                                SiteIcon(e.iconUrl.ifBlank { e.url }, 30.dp, radius = 8.dp, placeholder = "search", direct = e.iconUrl.isNotBlank())
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f).tap {
                                     SettingsStore.update { it.copy(defaultEngine = e.key, defaultEngineCustomized = true) }
@@ -157,8 +157,18 @@ fun SearchEngineEditScreen(args: Map<String, String>) {
             SettingGroup(title = L("联想接口模板（可选）"), footer = L("用 {q} 表示搜索词，接口需返回 JSON 数组")) {
                 com.qingfeng.browser.ui.QTextField(suggest, { suggest = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), placeholder = "https://example.com/sug?q={q}")
             }
-            SettingGroup(title = L("图标地址（可选）")) {
+            SettingGroup(title = L("图标地址（可选）"), footer = L("填入可直接打开的图片地址（含 ico、svg、webp 等），保存后列表会优先显示这张图")) {
                 com.qingfeng.browser.ui.QTextField(icon, { icon = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), placeholder = "https://example.com/favicon.ico")
+                if (icon.isNotBlank()) {
+                    androidx.compose.foundation.layout.Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SiteIcon(icon.trim(), 40.dp, radius = 10.dp, placeholder = "image", direct = true)
+                        Spacer(Modifier.width(12.dp))
+                        QText(L("图标预览"), color = c.sub, fontSize = 12.sp)
+                    }
+                }
             }
             if (!valid) QText(L("搜索地址需包含 {q}"), color = c.danger, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
         }

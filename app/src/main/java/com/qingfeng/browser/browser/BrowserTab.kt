@@ -88,10 +88,12 @@ class PageState(val tabId: Int, val incognito: Boolean) {
     /** 待恢复的 WebView 状态文件名 */
     var pendingRestore: String? = null
     var reloadKey: String = ""
-    val requests = ArrayDeque<NetEntry>()
-    val console = ArrayDeque<String>()
+    val requests = java.util.concurrent.ConcurrentLinkedDeque<NetEntry>()
+    val console = java.util.concurrent.ConcurrentLinkedDeque<String>()
 
     fun host(): String = hostOf(url)
+    /** 分屏两个面板可能同时出现证书错误页，用面板身份而不是 tabId 作为待继续动作的键。 */
+    fun proceedKey(): String = "$tabId:${System.identityHashCode(this)}"
 }
 
 class Tab(val id: Int, val incognito: Boolean) {
@@ -126,7 +128,7 @@ class WebBridgeHost(private val tabId: Int, private val page: PageState) {
             val type = o.optString("type")
             val data = o.optJSONObject("data")?.toString() ?: "{}"
             if (!handleNative(tab, type, data)) {
-                WebMessages.flow.tryEmit(com.qingfeng.browser.core.WebMsg(tabId, type, data, p.url, tab.incognito, o.optLong("script", -1L)))
+                WebMessages.flow.tryEmit(com.qingfeng.browser.core.WebMsg(tabId, type, data, p.url, tab.incognito, o.optLong("script", -1L), o.optString("token")))
             }
         } catch (_: Exception) { }
     }
@@ -199,7 +201,7 @@ class ErrorBridge(private val tabId: Int, private val page: PageState) {
         tab.showHome = true
     }
     @android.webkit.JavascriptInterface
-    fun proceed() { Tabs.pendingProceed.remove(tabId)?.invoke() }
+    fun proceed() { Tabs.pendingProceed.remove(page.proceedKey())?.invoke() }
 }
 
 /** 无痕模式访问过的站点，用于关闭无痕时清理 Cookie */
@@ -262,7 +264,6 @@ object Engine {
         wv.setDownloadListener { url, ua, disposition, mime, length ->
             val referer = page.url
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-            val targets = ctx.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
             if (mime == "application/xhtml+xml" || mime == "text/html") {
                 page.webView!!.loadUrl(url)
             } else {
@@ -503,7 +504,7 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
     private fun showWarning(kind: String, url: String, detail: String = "") {
         page.errorPage = kind
         page.failedUrl = url
-        Tabs.pendingProceed[tab.id] = {
+        Tabs.pendingProceed[page.proceedKey()] = {
             if (kind == "ssl") SslBypass.hosts.add(hostOf(url))
             page.errorPage = null
             page.webView!!.loadUrl(url)
@@ -748,30 +749,30 @@ class PageChrome(val tab: Tab, val page: PageState) : WebChromeClient() {
         val resources = request.resources
         val wantsCamera = resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
         val wantsMic = resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+        if (!wantsCamera && !wantsMic) { request.deny(); return }
+        val camPerm = SitePermissions.get(host, SitePermissions.KIND_CAMERA)
+        val micPerm = SitePermissions.get(host, SitePermissions.KIND_MIC)
+        val camRuntime = ContextCompat.checkSelfPermission(App.ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val micRuntime = ContextCompat.checkSelfPermission(App.ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        // 摄像头和麦克风必须分别校验站点权限；麦克风设为拒绝时不能因为摄像头允许而一起放行。
+        val granted = ArrayList<String>()
+        if (wantsCamera && camPerm == "allow" && camRuntime) granted.add(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+        if (wantsMic && micPerm == "allow" && micRuntime) granted.add(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+        if (granted.isNotEmpty()) {
+            request.grant(granted.toTypedArray())
+            return
+        }
+        val askCamera = wantsCamera && (camPerm == "ask" || (camPerm == "allow" && !camRuntime))
+        val askMic = wantsMic && (micPerm == "ask" || (micPerm == "allow" && !micRuntime))
         val kind = when {
-            wantsCamera && !wantsMic -> "camera"
-            wantsMic && !wantsCamera -> "microphone"
-            wantsCamera && wantsMic -> "camera"
+            askCamera && askMic -> "camera_mic"
+            askCamera -> "camera"
+            askMic -> "microphone"
             else -> { request.deny(); return }
         }
-        val perm = SitePermissions.get(host, if (kind == "camera") SitePermissions.KIND_CAMERA else SitePermissions.KIND_MIC)
-        val hasRuntime = when (kind) {
-            "camera" -> ContextCompat.checkSelfPermission(App.ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
-                (!wantsMic || ContextCompat.checkSelfPermission(App.ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
-            else -> ContextCompat.checkSelfPermission(App.ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        }
-        when {
-            perm == "deny" -> request.deny()
-            perm == "allow" && hasRuntime -> {
-                val granted = resources.filter { it == PermissionRequest.RESOURCE_VIDEO_CAPTURE || it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
-                request.grant(granted.toTypedArray())
-            }
-            else -> {
-                val cur = UiEvents.permission.value
-                if (cur == null) UiEvents.permission.value = UiEvents.PermReq(tab.id, kind, host, request.origin.toString(), null, request)
-                else request.deny()
-            }
-        }
+        val cur = UiEvents.permission.value
+        if (cur == null) UiEvents.permission.value = UiEvents.PermReq(tab.id, kind, host, request.origin.toString(), null, request)
+        else request.deny()
     }
 
     override fun onPermissionRequestCanceled(request: PermissionRequest) {
@@ -845,6 +846,8 @@ object WebNotifier {
     /** 本次运行收到的网页通知，可在 设置 → 网页通知 中查看 */
     val history: kotlinx.coroutines.flow.StateFlow<List<WebNotification>> = _history
 
+    private val nextNotificationId = java.util.concurrent.atomic.AtomicLong(0)
+
     fun clearHistory() { _history.value = emptyList() }
 
     fun show(tab: Tab, title: String, body: String, iconUrl: String, url: String) {
@@ -868,7 +871,7 @@ object WebNotifier {
                 } catch (_: Exception) { }
             }
             withContext(Dispatchers.Main) {
-                val id = (System.currentTimeMillis() % 100000).toInt()
+                val id = 400000 + (nextNotificationId.incrementAndGet() % 100000).toInt()
                 val n = Notifications.builder(ctx, Notifications.CH_WEB)
                     .setContentTitle(if (host.isNotBlank()) "$title · $host" else title)
                     .setContentText(body.ifBlank { title })

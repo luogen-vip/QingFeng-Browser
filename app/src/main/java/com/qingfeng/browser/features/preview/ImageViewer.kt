@@ -35,17 +35,25 @@ object ImageViewer {
                 Http.client.newCall(builder.build()).execute().use { resp ->
                     if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                     val body = resp.body ?: throw IllegalStateException("empty")
-                    val mime = resp.header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
-                    if (mime.isNotBlank() && !mime.startsWith("image/")) {
-                        throw IllegalStateException(mime)
-                    }
+                    val headerMime = resp.header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
                     val bytes = body.bytes()
                     if (bytes.isEmpty()) throw IllegalStateException("empty")
+                    // 以文件头为准识别图片格式：ICO/SVG/AVIF/HEIC 等 MIME 不规范的站点也能正确保存和预览。
+                    val mime = com.qingfeng.browser.core.ImageDecode.mimeOf(bytes, headerMime)
+                    if (mime.isNotBlank() && !mime.startsWith("image/")) throw IllegalStateException(mime)
                     val ext = when {
                         mime.contains("png") -> "png"
+                        mime.contains("jpeg") -> "jpg"
                         mime.contains("webp") -> "webp"
                         mime.contains("gif") -> "gif"
-                        else -> "jpg"
+                        mime.contains("svg") -> "svg"
+                        mime.contains("icon") || mime.contains("ico") -> "ico"
+                        mime.contains("bmp") -> "bmp"
+                        mime.contains("avif") -> "avif"
+                        mime.contains("heic") || mime.contains("heif") -> "heic"
+                        mime.contains("tiff") -> "tiff"
+                        mime.contains("jxl") -> "jxl"
+                        else -> "img"
                     }
                     val file = File(Files.cacheDir(App.ctx), "image_${sha1(url)}.$ext")
                     file.writeBytes(bytes)

@@ -1,8 +1,6 @@
 package com.qingfeng.browser.features.update
 
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.Http
 import com.qingfeng.browser.core.L
@@ -217,4 +215,3 @@ object UpdateChecker {
     }
 }
 
-private val handler = Handler(Looper.getMainLooper())

@@ -116,14 +116,17 @@ fun QTheme(content: @Composable () -> Unit) {
         ) else null
     }
     androidx.compose.runtime.SideEffect { FontHolder.family = family }
-    CompositionLocalProvider(LocalC provides c) {
+    CompositionLocalProvider(LocalC provides c, LocalQFont provides family) {
         androidx.compose.foundation.layout.Box(
             modifier = androidx.compose.ui.Modifier.background(c.bg),
         ) { content() }
     }
 }
 
-/** 当前界面字体（由 QTheme 同步，供基础文本控件使用） */
+/** 当前界面字体。CompositionLocal 会让字体设置页自身也在选择后立即重组生效。 */
+val LocalQFont = compositionLocalOf<androidx.compose.ui.text.font.FontFamily?> { null }
+
+/** 兼容旧调用；基础文本控件已改用 LocalQFont */
 object FontHolder {
     @Volatile
     var family: androidx.compose.ui.text.font.FontFamily? = null

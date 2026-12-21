@@ -14,6 +14,8 @@ data class WebMsg(
     val incognito: Boolean,
     /** 发起消息的用户脚本 id；普通页面脚本为 -1 */
     val script: Long = -1,
+    /** 用户脚本一次性令牌，原生侧用它校验消息来源和页面 */
+    val token: String = "",
 )
 
 /**

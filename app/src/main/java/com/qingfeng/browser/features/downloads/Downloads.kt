@@ -244,14 +244,17 @@ object Downloads {
         // 用户指定了外部下载器时，把下载链接直接交给它处理；应用内更新等内部任务仍走内置下载。
         val external = App.settings.value.externalDownloader
         if (!skipConfirm && external.isNotBlank()) {
-            val sent = try {
-                val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                    setPackage(external)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                ctx.startActivity(i)
+            fun send(intent: Intent): Boolean = try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(intent)
                 true
             } catch (_: Exception) { false }
+            val sent = send(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply { setPackage(external) }) ||
+                send(Intent(Intent.ACTION_SEND).apply {
+                    setPackage(external)
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, url)
+                })
             if (sent) {
                 Toasts.show(L("已交给外部下载器"))
                 return -1

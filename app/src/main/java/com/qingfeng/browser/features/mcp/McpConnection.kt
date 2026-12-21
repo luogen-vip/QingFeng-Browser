@@ -126,11 +126,12 @@ internal class McpConnection(
         "page.dom" -> cap(evalText(resolveTab(p)?.id, "document.documentElement.outerHTML"), 2_000_000)
         "page.text" -> cap(evalText(resolveTab(p)?.id, "document.body ? document.body.innerText : ''"), 1_000_000)
         "page.requests" -> onMain {
-            JSONArray((resolveTab(p)?.page?.requests ?: emptyList()).takeLast(500).map { e ->
+            val items = (resolveTab(p)?.page?.requests?.toList() ?: emptyList<com.qingfeng.browser.browser.NetEntry>()).takeLast(500)
+            JSONArray(items.map { e ->
                 JSONObject().put("time", e.time).put("method", e.method).put("url", e.url).put("type", e.type)
             })
         }
-        "page.console" -> onMain { JSONArray((resolveTab(p)?.page?.console ?: emptyList()).takeLast(500)) }
+        "page.console" -> onMain { JSONArray((resolveTab(p)?.page?.console?.toList() ?: emptyList<String>()).takeLast(500)) }
         else -> null
     }
 

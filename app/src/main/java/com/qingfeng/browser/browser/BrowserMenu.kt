@@ -36,6 +36,10 @@ import com.qingfeng.browser.ui.InputDialog
 import com.qingfeng.browser.ui.ListMenu
 import com.qingfeng.browser.ui.MenuEntry
 import com.qingfeng.browser.ui.QText
+import com.qingfeng.browser.ui.tap
+import com.qingfeng.browser.ui.QButton
+import com.qingfeng.browser.ui.QDialog
+import com.qingfeng.browser.ui.QTextField
 import com.qingfeng.browser.ui.QIconButton
 import androidx.compose.runtime.key
 import com.qingfeng.browser.core.Toasts
@@ -58,6 +62,11 @@ fun BrowserMenuSheet(tab: Tab) {
     var zoom by remember { mutableFloatStateOf(settings.textZoom / 100f) }
     var siteInfo by remember { mutableStateOf(false) }
     var splitChoice by remember { mutableStateOf(false) }
+    var quickSiteDialog by remember { mutableStateOf(false) }
+    var uaQuick by remember { mutableStateOf(false) }
+    var historyQuick by remember { mutableStateOf(false) }
+    var downloadQuick by remember { mutableStateOf(false) }
+    var bookmarkQuick by remember { mutableStateOf(false) }
     val page = tab.page
     val hasPage = !tab.showHome && page.url.isNotBlank()
     val downloadTasks by com.qingfeng.browser.features.downloads.Downloads.tasks.collectAsState()
@@ -89,14 +98,11 @@ fun BrowserMenuSheet(tab: Tab) {
             MenuEntry("home", L("添加到桌面"), {
                 com.qingfeng.browser.features.shortcuts.SiteShortcut.pin(App.ctx, page.title, page.url)
             }, show = hasPage),
-            MenuEntry("star", L("添加到首页快捷网站"), {
-                val ok = com.qingfeng.browser.core.QuickSites.add(page.title, page.url)
-                com.qingfeng.browser.core.Toasts.show(if (ok) L("已添加到首页快捷网站") else L("该网站已在首页快捷网站"))
-            }, show = hasPage),
+            MenuEntry("star", L("添加到首页快捷网站"), { quickSiteDialog = true }, show = hasPage, keepOpen = true),
             MenuEntry(if (Bookmarks.isBookmarked(page.url)) "star_filled" else "star", L("收藏书签"), { bookmarkDialog = true }, show = hasPage, keepOpen = true),
-            MenuEntry("bookmark", L("书签"), { Router.push("bookmarks") }),
-            MenuEntry("history", L("历史记录"), { Router.push("history") }),
-            MenuEntry("download", L("下载管理"), { Router.push("downloads") }, trailing = if (activeDownloads > 0) activeDownloads.toString() else ""),
+            MenuEntry("bookmark", L("书签"), { BrowserUi.menu.value = false; Router.push("bookmarks") }, keepOpen = true, onLongClick = { bookmarkQuick = true }),
+            MenuEntry("history", L("历史记录"), { BrowserUi.menu.value = false; Router.push("history") }, keepOpen = true, onLongClick = { historyQuick = true }),
+            MenuEntry("download", L("下载管理"), { BrowserUi.menu.value = false; Router.push("downloads") }, trailing = if (activeDownloads > 0) activeDownloads.toString() else "", keepOpen = true, onLongClick = { downloadQuick = true }),
             MenuEntry("find", L("页内查找"), { BrowserUi.finding.value = true }, show = hasPage),
             MenuEntry("arrow_up", L("回到顶部"), {
                 val wv = tab.page.webView
@@ -129,7 +135,10 @@ fun BrowserMenuSheet(tab: Tab) {
                     SettingsStore.update { it.copy(desktopMode = next, userAgentMode = if (next) "desktop" else "mobile") }
                     Engine.applyRuntimeSettings()
                     Toasts.show(if (next) L("已切换为电脑模式") else L("已切换为手机模式"))
+                    BrowserUi.menu.value = false
                 },
+                keepOpen = true,
+                onLongClick = { uaQuick = true },
             ),
             MenuEntry("adblock", L("广告拦截"), {
                 val next = !settings.blockAds
@@ -168,6 +177,109 @@ fun BrowserMenuSheet(tab: Tab) {
         ),
     )
 
+    if (uaQuick) {
+        val current = if (settings.userAgentMode == "custom") settings.customUA else ""
+        ListMenu(
+            com.qingfeng.browser.features.settings.UA_PRESETS.map { p ->
+                MenuEntry(
+                    if (p.desktop) "desktop" else "mobile", L(p.name),
+                    { com.qingfeng.browser.features.settings.applyUaPreset(p); uaQuick = false; BrowserUi.menu.value = false },
+                    trailing = if (current == p.ua) "✓" else "",
+                )
+            },
+            onDismiss = { uaQuick = false },
+            title = L("长按快捷切换浏览器标识"),
+        )
+    }
+    if (historyQuick) {
+        val items = remember(historyQuick) { com.qingfeng.browser.features.history.History.all().take(15) }
+        ListMenu(
+            items.map { h ->
+                MenuEntry("history", h.title.ifBlank { h.url }, {
+                    historyQuick = false; BrowserUi.menu.value = false
+                    Tabs.openUrl(h.url, newTab = false)
+                }, trailing = com.qingfeng.browser.core.fmtTime(h.time))
+            } + MenuEntry("list", L("查看全部历史记录"), { historyQuick = false; BrowserUi.menu.value = false; Router.push("history") }),
+            onDismiss = { historyQuick = false },
+            title = L("最近的历史记录"),
+        )
+    }
+    if (bookmarkQuick) {
+        val items = remember(bookmarkQuick) { Bookmarks.all().filter { it.isFolder == 0 }.take(15) }
+        ListMenu(
+            items.map { b ->
+                MenuEntry("bookmark", b.title.ifBlank { b.url }, {
+                    bookmarkQuick = false; BrowserUi.menu.value = false
+                    Tabs.openUrl(b.url, newTab = false)
+                })
+            } + MenuEntry("list", L("管理全部书签"), { bookmarkQuick = false; BrowserUi.menu.value = false; Router.push("bookmarks") }),
+            onDismiss = { bookmarkQuick = false },
+            title = L("书签"),
+        )
+    }
+    if (downloadQuick) {
+        val active = downloadTasks.filter { it.active && !Downloads.isConfirming(it.id) }.take(8)
+        val done = downloadTasks.filter { it.status == com.qingfeng.browser.features.downloads.DownloadTask.STATUS_DONE }.take(8)
+        QDialog(
+            onDismiss = { downloadQuick = false },
+            title = L("下载任务"),
+            buttons = {
+                QButton(L("打开下载管理"), { downloadQuick = false; BrowserUi.menu.value = false; Router.push("downloads") }, Modifier.fillMaxWidth(), style = com.qingfeng.browser.ui.BtnStyle.Primary)
+            },
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                if (active.isEmpty() && done.isEmpty()) QText(L("还没有下载任务"), color = c.sub, fontSize = 13.sp)
+                (active + done).take(10).forEach { t ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 7.dp).tap {
+                            downloadQuick = false; BrowserUi.menu.value = false
+                            if (t.status == com.qingfeng.browser.features.downloads.DownloadTask.STATUS_DONE && t.filePath.isNotBlank()) {
+                                Router.push("preview", mapOf("path" to t.filePath, "name" to t.fileName))
+                            } else Router.push("downloads")
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        com.qingfeng.browser.features.preview.FileThumb(t.filePath, t.fileName, 36.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            QText(t.fileName, fontSize = 13.sp, maxLines = 1)
+                            QText(
+                                if (t.status == com.qingfeng.browser.features.downloads.DownloadTask.STATUS_DONE) L("已完成")
+                                else L("下载中") + " " + (if (t.totalBytes > 0) "${(t.receivedBytes * 100 / t.totalBytes)}%" else com.qingfeng.browser.core.fmtSize(t.receivedBytes)),
+                                color = c.sub, fontSize = 11.sp,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (quickSiteDialog) {
+        var qsName by remember(page.url) { mutableStateOf(page.title.ifBlank { page.host() }) }
+        var qsUrl by remember(page.url) { mutableStateOf(page.url) }
+        QDialog(
+            onDismiss = { quickSiteDialog = false },
+            title = L("添加到首页快捷网站"),
+            buttons = {
+                QButton(L("取消"), { quickSiteDialog = false }, Modifier.weight(1f), style = com.qingfeng.browser.ui.BtnStyle.Outline)
+                QButton(L("添加"), {
+                    val ok = com.qingfeng.browser.core.QuickSites.add(qsName, qsUrl)
+                    Toasts.show(if (ok) L("已添加到首页快捷网站") else L("该网站已在首页快捷网站"))
+                    if (ok) { quickSiteDialog = false; BrowserUi.menu.value = false }
+                }, Modifier.weight(1f), style = com.qingfeng.browser.ui.BtnStyle.Primary, enabled = qsUrl.trim().startsWith("http"))
+            },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                com.qingfeng.browser.browser.SiteIcon(qsUrl.trim(), 44.dp, radius = 10.dp, placeholder = "star")
+                Spacer(Modifier.width(12.dp))
+                QText(L("确认名称和地址后添加；图标会自动抓取，抓不到时显示首字母。"), color = c.sub, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(12.dp))
+            QTextField(qsName, { qsName = it }, Modifier.fillMaxWidth(), placeholder = L("网站名称"), singleLine = true)
+            Spacer(Modifier.height(8.dp))
+            QTextField(qsUrl, { qsUrl = it }, Modifier.fillMaxWidth(), placeholder = "https://example.com", singleLine = true)
+        }
+    }
     if (bookmarkDialog) {
         val existing = Bookmarks.titleOf(page.url)
         if (existing != null) {
@@ -252,6 +364,7 @@ private fun saveMhtml(tab: Tab) {
                 val id = Downloads.saveLocalFile(target, target.name, "multipart/related")
                 withContext(Dispatchers.Main) {
                     Toasts.show(if (id > 0) L("已保存为 MHTML 文件") else L("文件已保存，但下载记录写入失败"))
+                    if (id > 0) Router.push("preview", mapOf("path" to target.absolutePath, "name" to target.name, "mime" to "multipart/related"))
                 }
             } else {
                 withContext(Dispatchers.Main) { Toasts.show(L("保存失败")) }

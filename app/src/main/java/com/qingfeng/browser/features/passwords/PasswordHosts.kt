@@ -205,7 +205,9 @@ fun AutoFillHost() {
                 Column(Modifier.weight(1f)) {
                     QText(L("一键填入表单信息"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(2.dp))
-                    QText(ff.fields.keys.joinToString(" · ") { FormData.labelOf(it) }, color = c.sub, fontSize = 12.sp, maxLines = 2)
+                    QText(ff.host, color = c.sub, fontSize = 12.sp, maxLines = 1)
+                    Spacer(Modifier.height(2.dp))
+                    QText(ff.fields.keys.joinToString(" · ") { FormData.labelOf(it) }, color = c.sub, fontSize = 11.sp, maxLines = 1)
                 }
                 QIconButton("close", { PasswordAutofill.dismissFormFill(ff.key) }, size = 32.dp, iconSize = 18.dp)
             }

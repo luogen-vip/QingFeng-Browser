@@ -50,10 +50,24 @@ fun FilePreviewScreen(path: String) {
         }
     }
     var imageMenu by remember { mutableStateOf(false) }
-    val share = { shareFile(ctx, file, mimeOf(file.name)) }
+    // 有些图片 URL 的扩展名不可靠（下载后是 .img/.bin），按文件头再识别一次，确保仍进入图片预览。
+    val sniffMime = remember(path) {
+        try {
+            file.inputStream().use { input ->
+                val buf = ByteArray(512)
+                val n = input.read(buf).coerceAtLeast(0)
+                com.qingfeng.browser.core.ImageDecode.mimeOf(if (n == 512) buf else buf.copyOf(n))
+            }
+        } catch (_: Exception) { "" }
+    }
+    val kind = remember(path, sniffMime) {
+        if (sniffMime.startsWith("image/")) "image" else iconFor(file.name)
+    }
+    val shareMime = sniffMime.ifBlank { mimeOf(file.name) }
+    val share = { shareFile(ctx, file, shareMime) }
     val openWith = {
         try {
-            val i = Intent(Intent.ACTION_VIEW).setDataAndType(fileUri(ctx, file), mimeOf(file.name))
+            val i = Intent(Intent.ACTION_VIEW).setDataAndType(fileUri(ctx, file), shareMime)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             ctx.startActivity(Intent.createChooser(i, L("打开方式")))
         } catch (_: Exception) {
@@ -66,17 +80,18 @@ fun FilePreviewScreen(path: String) {
             QIconButton("open_in_new", openWith)
         }
         Box(Modifier.fillMaxSize()) {
-            when (iconFor(file.name)) {
-                "image" -> if (extOf2(file.name) == "svg") OtherPreview(path, share) else ImagePreview(path) { imageMenu = true }
+            when (kind) {
+                "image" -> ImagePreview(path) { imageMenu = true }
                 "video" -> MediaPreview(path, true)
                 "music" -> MediaPreview(path, false)
-                "file_text", "html" -> TextPreview(path)
+                "html" -> HtmlPreview(path)
+                "file_text" -> TextPreview(path)
                 "pdf" -> PdfPreview(path)
                 "apk" -> ApkPreview(path)
                 else -> OtherPreview(path, share)
             }
         }
-        if (imageMenu && iconFor(file.name) == "image") {
+        if (imageMenu && kind == "image") {
             QDialog(onDismiss = { imageMenu = false }, title = L("图片操作")) {
                 Column(Modifier.fillMaxWidth()) {
                     QButton(L("保存到下载目录"), {
@@ -103,3 +118,26 @@ fun FilePreviewScreen(path: String) {
 }
 
 private fun extOf2(name: String): String = name.substringAfterLast('.', "").lowercase()
+
+/** 本地 HTML / MHTML 预览：用 WebView 直接渲染，生成后可立即查看。 */
+@Composable
+private fun HtmlPreview(path: String) {
+    val ctx = LocalContext.current
+    var webView by remember { mutableStateOf<android.webkit.WebView?>(null) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { webView?.destroy(); webView = null }
+    }
+    androidx.compose.ui.viewinterop.AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = {
+            android.webkit.WebView(it).apply {
+                webView = this
+                settings.javaScriptEnabled = false
+                settings.allowFileAccess = true
+                settings.allowContentAccess = true
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                try { loadUrl(File(path).toURI().toString()) } catch (_: Exception) { }
+            }
+        },
+    )
+}

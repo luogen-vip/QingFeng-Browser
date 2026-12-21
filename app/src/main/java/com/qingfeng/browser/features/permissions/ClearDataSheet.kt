@@ -210,6 +210,19 @@ object ClearData {
     }
 }
 
+/** 记住上次勾选的清除项，避免再次进入被默认勾选误导 */
+private object ClearPrefs {
+    private const val SP = "clear_data_selection"
+    private fun sp() = App.ctx.getSharedPreferences(SP, android.content.Context.MODE_PRIVATE)
+    fun load(): Set<String> {
+        val raw = sp().getString("kinds", null) ?: return setOf(ClearKinds.COOKIES, ClearKinds.CACHE, ClearKinds.HISTORY)
+        return raw.split(',').filter { it in ClearKinds.ALL }.toSet()
+    }
+    fun save(kinds: Set<String>) {
+        sp().edit().putString("kinds", kinds.joinToString(",")).apply()
+    }
+}
+
 /** 清除内容（底部弹层与整页共用） */
 @Composable
 fun ClearDataContent(
@@ -267,16 +280,20 @@ fun ClearDataContent(
 /** 清除浏览数据底部弹层 */
 @Composable
 fun ClearDataSheet(onDismiss: () -> Unit) {
-    var selected by remember { mutableStateOf(setOf(ClearKinds.COOKIES, ClearKinds.CACHE, ClearKinds.HISTORY)) }
+    var selected by remember { mutableStateOf(ClearPrefs.load()) }
     var range by remember { mutableStateOf(0) }
     var deleteFiles by remember { mutableStateOf(false) }
     var sizes by remember { mutableStateOf<Map<String, Long>?>(null) }
     var confirm by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    val toggle: (String, Boolean) -> Unit = { k, v ->
+        selected = if (v) selected + k else selected - k
+        ClearPrefs.save(selected)
+    }
     LaunchedEffect(Unit) { sizes = try { ClearData.sizes() } catch (_: Exception) { null } }
     Sheet(onDismiss) {
         SheetHeader(L("清除浏览数据"), onDismiss)
-        ClearDataContent(selected, { k, v -> selected = if (v) selected + k else selected - k }, range, { range = it }, deleteFiles, { deleteFiles = it }, sizes)
+        ClearDataContent(selected, toggle, range, { range = it }, deleteFiles, { deleteFiles = it }, sizes)
         Spacer(Modifier.height(12.dp))
         QButton(
             L("清除数据"), { if (!busy) confirm = true }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -313,17 +330,21 @@ private fun doClear(kinds: Set<String>, rangeMs: Long?, deleteFiles: Boolean, do
 /** 清除浏览数据整页（route "clear_data"） */
 @Composable
 fun ClearDataScreen() {
-    var selected by remember { mutableStateOf(setOf(ClearKinds.COOKIES, ClearKinds.CACHE, ClearKinds.HISTORY)) }
+    var selected by remember { mutableStateOf(ClearPrefs.load()) }
     var range by remember { mutableStateOf(0) }
     var deleteFiles by remember { mutableStateOf(false) }
     var sizes by remember { mutableStateOf<Map<String, Long>?>(null) }
     var confirm by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    val toggle: (String, Boolean) -> Unit = { k, v ->
+        selected = if (v) selected + k else selected - k
+        ClearPrefs.save(selected)
+    }
     LaunchedEffect(Unit) { sizes = try { ClearData.sizes() } catch (_: Exception) { null } }
     BackHandler { Router.pop() }
     Column(Modifier.fillMaxSize()) {
         ActionBar(L("清除浏览数据"), { Router.pop() })
-        ClearDataContent(selected, { k, v -> selected = if (v) selected + k else selected - k }, range, { range = it }, deleteFiles, { deleteFiles = it }, sizes)
+        ClearDataContent(selected, toggle, range, { range = it }, deleteFiles, { deleteFiles = it }, sizes)
         Spacer(Modifier.height(16.dp))
         QButton(
             L("清除数据"), { if (!busy) confirm = true }, Modifier.fillMaxWidth(),

@@ -217,7 +217,7 @@ fun QText(
     androidx.compose.foundation.text.BasicText(
         text = text,
         modifier = modifier,
-        style = TextStyle(color = color, fontSize = fontSize, fontWeight = fontWeight, textAlign = align, fontFamily = com.qingfeng.browser.ui.theme.FontHolder.family),
+        style = TextStyle(color = color, fontSize = fontSize, fontWeight = fontWeight, textAlign = align, fontFamily = com.qingfeng.browser.ui.theme.LocalQFont.current),
         maxLines = maxLines,
         overflow = overflow,
     )
@@ -383,7 +383,7 @@ fun QTextField(
                 singleLine = singleLine,
                 maxLines = maxLines,
                 enabled = enabled,
-                textStyle = TextStyle(color = c.text, fontSize = fontSize, fontFamily = com.qingfeng.browser.ui.theme.FontHolder.family),
+                textStyle = TextStyle(color = c.text, fontSize = fontSize, fontFamily = com.qingfeng.browser.ui.theme.LocalQFont.current),
                 cursorBrush = SolidColor(c.primary),
                 keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
                 keyboardActions = action,

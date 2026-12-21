@@ -31,6 +31,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -46,26 +47,37 @@ fun ImagePreview(path: String, onLongPress: (() -> Unit)? = null) {
         var imgW by remember { mutableStateOf(0) }
         var imgH by remember { mutableStateOf(0) }
         var failed by remember { mutableStateOf(false) }
+        var webFallback by remember { mutableStateOf(false) }
+        var webView by remember { mutableStateOf<android.webkit.WebView?>(null) }
         LaunchedEffect(path) {
             val r: Triple<BitmapRegionDecoder?, Int, Int>? = withContext(Dispatchers.IO) {
                 try {
-                    val d = BitmapRegionDecoder.newInstance(path, false)
-                    if (d != null) Triple(d, d.width, d.height)
-                    else {
-                        val b = BitmapFactory.decodeFile(path) ?: return@withContext null
-                        Triple<BitmapRegionDecoder?, Int, Int>(null, b.width, b.height)
+                    val f = File(path)
+                    if (!f.exists() || f.length() == 0L) return@withContext null
+                    val ico = f.inputStream().use { input ->
+                        val head = ByteArray(4)
+                        if (input.read(head) != 4) false else com.qingfeng.browser.core.ImageDecode.isIco(head)
                     }
+                    if (!ico) {
+                        val d = BitmapRegionDecoder.newInstance(path, false)
+                        if (d != null) return@withContext Triple(d, d.width, d.height)
+                    }
+                    val b = com.qingfeng.browser.core.ImageDecode.decode(f) ?: return@withContext null
+                    Triple<BitmapRegionDecoder?, Int, Int>(null, b.width, b.height)
                 } catch (_: Exception) {
-                    null
+                    try {
+                        val b = com.qingfeng.browser.core.ImageDecode.decode(File(path)) ?: return@withContext null
+                        Triple<BitmapRegionDecoder?, Int, Int>(null, b.width, b.height)
+                    } catch (_: Exception) { null }
                 }
             }
-            if (r == null) failed = true
+            if (r == null) { failed = true; webFallback = true }
             else {
                 if (r.first != null) {
                     decoder = r.first; imgW = r.second; imgH = r.third
                 } else {
-                    whole = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(path) }
-                    if (whole == null) failed = true else { imgW = whole!!.width; imgH = whole!!.height }
+                    whole = withContext(Dispatchers.IO) { com.qingfeng.browser.core.ImageDecode.decode(File(path)) }
+                    if (whole == null) { failed = true; webFallback = true } else { imgW = whole!!.width; imgH = whole!!.height }
                 }
             }
         }
@@ -73,6 +85,8 @@ fun ImagePreview(path: String, onLongPress: (() -> Unit)? = null) {
             onDispose {
                 decoder?.recycle()
                 whole?.recycle()
+                webView?.destroy()
+                webView = null
             }
         }
 
@@ -155,8 +169,26 @@ fun ImagePreview(path: String, onLongPress: (() -> Unit)? = null) {
             }
         }
         if (failed) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                com.qingfeng.browser.ui.QText(com.qingfeng.browser.core.L("无法预览此图片"), color = Color.White)
+            if (webFallback) {
+                // SVG、AVIF 等 BitmapFactory 不支持的格式交给 WebView 渲染，保证“能打开就能预览”。
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        android.webkit.WebView(ctx).apply {
+                            webView = this
+                            settings.javaScriptEnabled = false
+                            settings.allowFileAccess = true
+                            settings.loadWithOverviewMode = true
+                            settings.useWideViewPort = true
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            try { loadUrl(File(path).toURI().toString()) } catch (_: Exception) { }
+                        }
+                    },
+                )
+            } else {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    com.qingfeng.browser.ui.QText(com.qingfeng.browser.core.L("无法预览此图片"), color = Color.White)
+                }
             }
         }
     }

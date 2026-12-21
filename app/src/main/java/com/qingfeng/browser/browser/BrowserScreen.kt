@@ -94,6 +94,8 @@ fun BrowserScreen() {
     val menu by BrowserUi.menu.collectAsState()
     val finding by BrowserUi.finding.collectAsState()
     val hidden by BrowserUi.toolbarHidden.collectAsState()
+    val listenActive by Listen.active.collectAsState()
+    val listenPanel by Listen.panelVisible.collectAsState()
     val pull by BrowserUi.pullOffset.collectAsState()
     val refreshing by BrowserUi.pullRefreshing.collectAsState()
     val ctx = LocalContext.current
@@ -119,7 +121,8 @@ fun BrowserScreen() {
     }
 
     BackHandler {
-        if (Listen.active.value) { Listen.stop(); return@BackHandler }
+        // 收听播放页只收起，不停止音频；返回键继续按网页历史/首页逻辑处理。
+        if (Listen.active.value && Listen.panelVisible.value) { Listen.minimize(); return@BackHandler }
         val fs = Tabs.fullscreen.value
         if (fs != -1) { MainActivityRef.get()?.exitFullscreen(fs); return@BackHandler }
         if (addressing) { BrowserUi.addressing.value = false; return@BackHandler }
@@ -175,8 +178,14 @@ fun BrowserScreen() {
         com.qingfeng.browser.festival.FestivalGreetingHost()
         ListenModeOverlay()
         if (tab.readerActive) com.qingfeng.browser.features.reader.ReaderSheet(tab.id) { tab.readerActive = false }
+        // 返回键收起收听播放页后，底部保留常驻播放条，点按可重新进入播放页。
+        if (listenActive && !listenPanel) {
+            ListenMiniBar(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 74.dp, start = 16.dp, end = 16.dp),
+            ) { Listen.expand() }
+        }
         // 关掉朗读面板后仍有一个常驻小条，随时暂停/继续，不用重新进菜单
-        if (!tab.showHome && !tab.readerActive && tab.page.errorPage == null) {
+        if (!tab.showHome && !tab.readerActive && !listenActive && tab.page.errorPage == null) {
             com.qingfeng.browser.features.reader.ReaderMiniBar(
                 tab.id,
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 74.dp, start = 16.dp, end = 16.dp),
@@ -224,7 +233,7 @@ private fun ErrorOverlay(tab: Tab) {
         Spacer(Modifier.height(10.dp))
         if (kind == "ssl") {
             QButton(L("仍要继续访问（不安全）"), {
-                Tabs.pendingProceed.remove(tab.id)?.invoke()
+                Tabs.pendingProceed.remove(page.proceedKey())?.invoke()
             }, Modifier.fillMaxWidth(), style = BtnStyle.Danger)
             Spacer(Modifier.height(10.dp))
         }

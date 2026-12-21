@@ -77,7 +77,10 @@ object PasswordAutofill {
             val data = JSONObject(msg.data ?: "{}")
             when (msg.type) {
                 "loginSubmitted" -> if (s.autoFillPasswords) {
-                    val host = data.optString("host").ifBlank { hostOf(msg.url) }.lowercase()
+                    val pageHost = hostOf(msg.url).lowercase()
+                    val claimed = data.optString("host").lowercase()
+                    if (pageHost.isBlank() || (claimed.isNotBlank() && claimed != pageHost)) return
+                    val host = pageHost
                     val u = data.optString("username")
                     val p = data.optString("password")
                     if (host.isNotBlank() && p.isNotEmpty() && !isNeverHost(host)) {
@@ -85,13 +88,16 @@ object PasswordAutofill {
                     }
                 }
                 "formSubmitted" -> if (s.autoFillForms) {
-                    val host = data.optString("host").ifBlank { hostOf(msg.url) }.lowercase()
+                    val pageHost = hostOf(msg.url).lowercase()
+                    val claimed = data.optString("host").lowercase()
+                    if (pageHost.isBlank() || (claimed.isNotBlank() && claimed != pageHost)) return
+                    val host = pageHost
                     val fields = data.optJSONObject("fields") ?: return
                     val map = LinkedHashMap<String, String>()
                     fields.keys().forEach { k -> val v = fields.optString(k); if (v.isNotBlank()) map[k] = v }
                     if (host.isNotBlank() && map.isNotEmpty()) saveFormData(host, map)
                 }
-                "pageLoaded" -> onPageLoaded(msg.tabId, data.optString("host").lowercase(), data.optBoolean("hasPasswordField"), data.optJSONArray("keys"))
+                "pageLoaded" -> onPageLoaded(msg.tabId, hostOf(msg.url).lowercase(), data.optBoolean("hasPasswordField"), data.optJSONArray("keys"))
             }
         } catch (_: Exception) {
         }
@@ -149,6 +155,14 @@ object PasswordAutofill {
 
     private fun norm(s: String): String = s.lowercase().replace(Regex("[^a-z0-9一-龥]"), "")
 
+    private fun mark(set: HashSet<String>, key: String) {
+        set.add(key)
+        if (set.size > 512) {
+            val it = set.iterator()
+            while (set.size > 384 && it.hasNext()) { it.next(); it.remove() }
+        }
+    }
+
     private fun saveFormData(host: String, fields: Map<String, String>) {
         AppScope.launch(Dispatchers.IO) {
             try { FormData.save(host, fields) } catch (_: Exception) { }
@@ -157,7 +171,7 @@ object PasswordAutofill {
 
     fun dismissSave() {
         val p = _savePrompt.value ?: return
-        dismissedSave.add("${p.host}|${p.password.hashCode()}")
+        mark(dismissedSave, "${p.host}|${p.password.hashCode()}")
         candidates.remove(p.host)
         _savePrompt.value = null
     }
@@ -181,14 +195,14 @@ object PasswordAutofill {
     }
 
     fun dismissFill(key: String) {
-        dismissedFill.add(key)
+        mark(dismissedFill, key)
         if (_fillPrompt.value?.key == key) _fillPrompt.value = null
     }
 
     fun fill(tabId: Int, loginId: Long) {
         val prompt = _fillPrompt.value ?: return
         val login = try { PasswordStore.findFor(prompt.host).firstOrNull { it.id == loginId } } catch (_: Exception) { null } ?: return
-        dismissedFill.add(prompt.key)
+        mark(dismissedFill, prompt.key)
         _fillPrompt.value = null
         AppScope.launch(Dispatchers.Main) {
             try {
@@ -201,13 +215,13 @@ object PasswordAutofill {
     }
 
     fun dismissFormFill(key: String) {
-        dismissedFormFill.add(key)
+        mark(dismissedFormFill, key)
         if (_formFillPrompt.value?.key == key) _formFillPrompt.value = null
     }
 
     fun fillForm(tabId: Int) {
         val prompt = _formFillPrompt.value ?: return
-        dismissedFormFill.add(prompt.key)
+        mark(dismissedFormFill, prompt.key)
         _formFillPrompt.value = null
         AppScope.launch(Dispatchers.Main) {
             try {

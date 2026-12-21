@@ -14,7 +14,7 @@ val enExtra: Map<String, String> = mapOf(
     "暂无网页通知" to "No web notifications",
     "%d 项，点击查看详情" to "%d permissions, tap for details",
     "Bing 以图搜图" to "Bing reverse image",
-    "Google  Lens" to "Google Lens",
+    "Google Lens" to "Google Lens",
     "JavaScript 已关闭" to "JavaScript off",
     "JavaScript 已开启" to "JavaScript on",
     "PDF 已保存" to "PDF saved",
