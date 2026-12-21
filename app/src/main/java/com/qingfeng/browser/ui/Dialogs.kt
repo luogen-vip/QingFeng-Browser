@@ -269,7 +269,9 @@ fun <T> ChoiceDialog(
     onDismiss: () -> Unit,
 ) {
     QDialog(onDismiss = onDismiss, title = title) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
+        // QDialog 的内容区本身已经可滚动；这里再套 verticalScroll 会形成嵌套滚动，
+        // 在弹窗约束为无限高度时直接抛 IllegalStateException，导致点搜索引擎闪退。
+        Column {
             options.forEach { (value, label) ->
                 Row(
                     Modifier.fillMaxWidth().tap { onSelect(value) }.padding(vertical = 12.dp),

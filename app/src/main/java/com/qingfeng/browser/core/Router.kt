@@ -81,8 +81,21 @@ object Router {
         registry[name] = page
     }
 
+    private var lastPushAt = 0L
+
     fun push(name: String, args: Map<String, String> = emptyMap()) {
+        // 页面切换的同一帧里，手指抬起事件可能又落到新页面的某一行上，导致连续打开
+        // “关于 -> 意见反馈 -> 协议”这类层级。这里做一个很短的保护窗口，只拦连续 push。
+        val now = android.os.SystemClock.uptimeMillis()
+        if (lastPushAt != 0L && now - lastPushAt < 260) return
+        lastPushAt = now
         stack.value = stack.value + Page(name, args)
+    }
+
+    /** 从设置页进入二级页：把旧栈清掉，只保留 [settings, 目标页]，返回一定回到设置。 */
+    fun pushUnderSettings(name: String, args: Map<String, String> = emptyMap()) {
+        lastPushAt = android.os.SystemClock.uptimeMillis()
+        stack.value = listOf(Page("settings"), Page(name, args))
     }
 
     private var lastPopAt = 0L
@@ -90,7 +103,7 @@ object Router {
     /** 返回 true 表示已消费返回事件。250ms 防抖，避免页面与宿主同时响应一次返回键导致连退两层。 */
     fun pop(): Boolean {
         val now = android.os.SystemClock.uptimeMillis()
-        if (now - lastPopAt < 250) return false
+        if (lastPopAt != 0L && now - lastPopAt < 250) return false
         val s = stack.value
         if (s.isEmpty()) return false
         lastPopAt = now
@@ -98,7 +111,7 @@ object Router {
         return true
     }
 
-    fun clear() { stack.value = emptyList() }
+    fun clear() { stack.value = emptyList(); lastPushAt = 0L; lastPopAt = 0L }
     val top: Page? get() = stack.value.lastOrNull()
     fun isRoot() = stack.value.isEmpty()
 }

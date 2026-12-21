@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -92,6 +93,7 @@ private val cache = object : LruCache<String, Any>(12 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Any): Int = if (value is Bitmap) value.byteCount else 1
 }
 private val MISS = Any()
+private val LOADING = Any()
 
 private fun sampledImage(path: String): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -128,6 +130,20 @@ private fun scale(src: Bitmap, maxEdge: Int): Bitmap {
     return Bitmap.createScaledBitmap(src, (src.width * f).toInt().coerceAtLeast(1), (src.height * f).toInt().coerceAtLeast(1), true)
 }
 
+/** 读取 APK 内真实的 launcher 图标；损坏或非 APK 返回 null，由调用方退回安卓机器人。 */
+private fun apkIcon(path: String): Bitmap? {
+    return try {
+        val pm = com.qingfeng.browser.core.App.ctx.packageManager
+        val info = pm.getPackageArchiveInfo(path, 0) ?: return null
+        val ai = info.applicationInfo ?: return null
+        ai.sourceDir = path
+        ai.publicSourceDir = path
+        pm.getApplicationIcon(ai).toBitmap(160, 160)
+    } catch (_: Exception) {
+        null
+    }
+}
+
 private fun loadThumb(path: String, fileName: String): Any {
     val f = File(path)
     if (!f.isFile) return MISS
@@ -138,6 +154,7 @@ private fun loadThumb(path: String, fileName: String): Any {
         "image" -> sampledImage(path)
         "video" -> mediaThumb(path, true)
         "music" -> mediaThumb(path, false)
+        "apk" -> apkIcon(path)
         else -> null
     }
     val v = bmp ?: MISS
@@ -150,7 +167,7 @@ private fun loadThumb(path: String, fileName: String): Any {
 fun FileThumb(path: String, fileName: String, size: Dp, modifier: Modifier = Modifier) {
     val icon = iconFor(fileName)
     val file = remember(path) { File(path) }
-    val thumb by produceState<Any?>(initialValue = null, path, file.lastModified(), file.length()) {
+    val thumb by produceState<Any?>(initialValue = LOADING, path, file.lastModified(), file.length()) {
         value = withContext(Dispatchers.IO) { try { loadThumb(path, fileName) } catch (_: Exception) { MISS } }
     }
     val shape = RoundedCornerShape(8.dp)
@@ -158,14 +175,16 @@ fun FileThumb(path: String, fileName: String, size: Dp, modifier: Modifier = Mod
         modifier
             .size(size)
             .clip(shape)
-            .background(categoryColor(icon)),
+            .background(if (icon == "apk" || thumb === LOADING) com.qingfeng.browser.ui.theme.colors().field else categoryColor(icon)),
         contentAlignment = Alignment.Center,
     ) {
         val b = thumb as? Bitmap
         if (b != null) {
-            Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = if (icon == "apk") ContentScale.Fit else ContentScale.Crop)
+        } else if (thumb === LOADING) {
+            // 先占位，避免 APK 先闪一下绿色机器人再变真实图标
         } else {
-            Icon(icon, tint = Color.White, size = 24.dp)
+            Icon(icon, tint = if (icon == "apk") Color(0xFF8A919E) else Color.White, size = 24.dp)
         }
     }
 }

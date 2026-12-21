@@ -139,7 +139,7 @@ fun FeedbackScreen() {
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 QButton(
-                    L("提交到 GitHub（需登录）"),
+                    L("提交到 GitHub"),
                     {
                         when {
                             content.trim().length < 5 -> Toasts.show(L("请至少输入 5 个字的问题描述"))

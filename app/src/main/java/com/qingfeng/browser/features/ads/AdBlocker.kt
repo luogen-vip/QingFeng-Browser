@@ -20,6 +20,13 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * 广告拦截。规则加载完成前不拦截任何请求。
  */
+data class BlockedHit(
+    val url: String,
+    val pageHost: String,
+    val resourceType: String,
+    val time: Long,
+)
+
 object AdBlocker {
     private val engine = AtomicReference<RuleEngine?>(null)
     private val exceptions = AtomicReference<RuleEngine?>(null)
@@ -31,6 +38,7 @@ object AdBlocker {
     private val _blockedThisSession = MutableStateFlow(0L)
     private val _userRuleFiles = MutableStateFlow(0)
     private val _ruleCount = MutableStateFlow(0)
+    private val _recent = MutableStateFlow<List<BlockedHit>>(emptyList())
 
     /** 累计拦截数（ad_stats 表全部之和） */
     val blockedTotal: StateFlow<Long> = _blockedTotal
@@ -40,6 +48,8 @@ object AdBlocker {
     val userRuleFiles: StateFlow<Int> = _userRuleFiles
     /** 已加载的规则条数（不含用户文件） */
     val ruleCount: StateFlow<Int> = _ruleCount
+    /** 本次运行最近被拦截的具体请求（最多 200 条），用于在设置里查看广告来源。 */
+    val recent: StateFlow<List<BlockedHit>> = _recent
 
     private val pending = AtomicLong(0)
     private var flushJob: Job? = null
@@ -139,7 +149,13 @@ object AdBlocker {
     }
 
     /** 浏览器内核拦截到一个请求后调用 */
-    fun recordBlocked(pageHost: String) {
+    fun recordBlocked(pageHost: String, url: String = "", resourceType: String = "") {
+        if (url.isNotBlank()) {
+            val list = ArrayList<BlockedHit>(201)
+            list.add(BlockedHit(url.take(600), pageHost, resourceType, System.currentTimeMillis()))
+            list.addAll(_recent.value.take(199))
+            _recent.value = list
+        }
         val now = _blockedThisSession.value + 1
         _blockedThisSession.value = now
         _blockedTotal.value = _blockedTotal.value + 1

@@ -72,7 +72,15 @@ fun SourceViewerScreen(args: Map<String, String>) {
     var matches by remember { mutableStateOf<List<Int>>(emptyList()) }
     var wrap by remember { mutableStateOf(true) }
     var matchIndex by remember { mutableIntStateOf(-1) }
+    var lines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var parsing by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val horizontal = rememberScrollState()
+    // 关闭换行时，所有行使用同一宽度并共享同一个横向滚动状态：
+    // 拖动任意一行都是整片代码一起左右移动，而不是一行一行各自滚。
+    val codeWidth = remember(lines) {
+        ((lines.maxOfOrNull { it.length } ?: 1).coerceAtLeast(80) * 8.4f).dp
+    }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     fun load() {
@@ -114,7 +122,26 @@ fun SourceViewerScreen(args: Map<String, String>) {
     LaunchedEffect(mode) { if (mode == 0) loadDom() else load() }
     BackHandler { Router.pop() }
 
-    val lines = remember(text) { text.split("\n") }
+    // 5MB 源码在主线程 split 会直接 ANR；改到后台，并把超长单行切成小块，避免一行几十万字符把布局撑死。
+    LaunchedEffect(text) {
+        if (text.isEmpty()) { lines = emptyList(); parsing = false; return@LaunchedEffect }
+        parsing = true
+        lines = withContext(Dispatchers.Default) {
+            val out = ArrayList<String>(4096)
+            for (line in text.split("\n")) {
+                if (line.length <= 4000) out.add(line)
+                else {
+                    var i = 0
+                    while (i < line.length) {
+                        out.add(line.substring(i, minOf(i + 4000, line.length)))
+                        i += 4000
+                    }
+                }
+            }
+            out
+        }
+        parsing = false
+    }
     // 源码可能有几万行，搜索必须在后台做，并且限制命中数量；否则每输入一个字符都会卡死/被系统杀掉。
     LaunchedEffect(lines, search) {
         if (search.isBlank()) {
@@ -169,7 +196,7 @@ fun SourceViewerScreen(args: Map<String, String>) {
         }
         Spacer(Modifier.height(6.dp))
         when {
-            loading -> Column(Modifier.fillMaxWidth().padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) { Loading(); Spacer(Modifier.height(10.dp)); QText(L("正在加载…"), color = c.sub, fontSize = 13.sp) }
+            loading || parsing -> Column(Modifier.fillMaxWidth().padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) { Loading(); Spacer(Modifier.height(10.dp)); QText(L("正在加载…"), color = c.sub, fontSize = 13.sp) }
             error != null -> Column(Modifier.fillMaxWidth()) {
                 EmptyView(error!!, icon = "warning")
                 QButtonRetry { if (mode == 0) loadDom() else load() }
@@ -177,14 +204,14 @@ fun SourceViewerScreen(args: Map<String, String>) {
             lines.isEmpty() -> EmptyView(L("内容为空"))
             else -> LazyColumn(Modifier.fillMaxSize(), state = listState) {
                 itemsIndexed(lines) { i, line ->
-                    val hit = matches.isNotEmpty() && matches[matchIndex] == i
+                    val hit = matchIndex >= 0 && matchIndex < matches.size && matches[matchIndex] == i
                     val bg = if (hit) c.chip else if (i % 2 == 1) c.card.copy(alpha = 0.5f) else c.card
-                    val rowMod = if (wrap) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    val rowMod = if (wrap) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().horizontalScroll(horizontal)
                     Row(rowMod.background(bg)) {
                         QText("${i + 1}", Modifier.width(52.dp).padding(end = 8.dp), color = c.sub, fontSize = 12.sp, align = androidx.compose.ui.text.style.TextAlign.End)
                         BasicText(
                             line.ifEmpty { " " },
-                            modifier = if (wrap) Modifier.weight(1f).padding(end = 8.dp) else Modifier,
+                            modifier = if (wrap) Modifier.weight(1f).padding(end = 8.dp) else Modifier.width(codeWidth),
                             style = TextStyle(color = c.text, fontSize = 13.sp, fontFamily = FontFamily.Monospace),
                         )
                     }

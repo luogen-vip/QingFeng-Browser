@@ -121,7 +121,7 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
             Avatar(name, settings.profileAvatar, 44.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                QText("$greeting，$name", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                QText(greeting + (if (java.util.Locale.getDefault().language.startsWith("zh")) "，" else ", ") + name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 Spacer(Modifier.height(3.dp))
                 QText(L("干净、快速的浏览体验"), color = c.sub, fontSize = 12.sp, maxLines = 1)
             }

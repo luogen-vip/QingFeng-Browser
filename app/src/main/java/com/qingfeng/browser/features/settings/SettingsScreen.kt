@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -107,9 +108,9 @@ fun SettingsScreen() {
                     trailing = { Icon("chevron_right", tint = c.sub, size = 18.dp) },
                 )
                 Divider()
-                SettingRow(L("意见反馈"), onClick = { Router.push("feedback") }, leading = { Icon("feedback", tint = c.primary, size = 22.dp) })
+                SettingRow(L("意见反馈"), onClick = { Router.pushUnderSettings("feedback") }, leading = { Icon("feedback", tint = c.primary, size = 22.dp) })
                 Divider()
-                SettingRow(L("关于青枫浏览器"), onClick = { Router.push("about") }, leading = { Icon("info", tint = c.primary, size = 22.dp) })
+                SettingRow(L("关于青枫浏览器"), onClick = { Router.pushUnderSettings("about") }, leading = { Icon("info", tint = c.primary, size = 22.dp) })
             }
 
             // ---- 搜索与浏览 ----
@@ -120,7 +121,8 @@ fun SettingsScreen() {
                 )
                 Divider()
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    var zoomSlider by remember(s.textZoom) { mutableFloatStateOf(s.textZoom.toFloat()) }
+                    var zoomSlider by remember { mutableFloatStateOf(s.textZoom.toFloat()) }
+                    LaunchedEffect(s.textZoom) { zoomSlider = s.textZoom.toFloat() }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         QText(L("网页文字大小"), fontSize = 15.sp, modifier = Modifier.weight(1f))
                         QText("${zoomSlider.roundToInt()}%", color = c.primary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -285,14 +287,11 @@ fun SettingsScreen() {
             SettingGroup(title = L("更新")) {
                 SwitchRow(L("自动检查更新"), s.autoCheckUpdate, { v -> upd { it.copy(autoCheckUpdate = v) } })
                 Divider()
-                SettingRow(L("检查更新"), onClick = { Router.push("about") })
+                SettingRow(L("检查更新"), onClick = { Router.pushUnderSettings("update") })
                 Divider()
                 SettingRow(L("开源仓库地址"), summary = s.updateRepo, onClick = { repoEdit = true })
             }
 
-            SettingGroup(title = L("关于")) {
-                SettingRow(L("关于青枫浏览器"), onClick = { Router.push("about") }, leading = { Icon("info", tint = c.primary, size = 22.dp) })
-            }
             Spacer(Modifier.height(24.dp))
         }
     }

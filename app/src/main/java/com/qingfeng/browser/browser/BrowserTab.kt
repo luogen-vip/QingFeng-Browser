@@ -500,9 +500,9 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
         }
         page.loading = false
         page.progress = 100f
-        page.errorLoading = true
-        val html = Engine.errorPageHtml(kind, url, detail)
-        page.webView!!.loadDataWithBaseURL(url, html, "text/html", "utf-8", null)
+        // 不再把错误页 loadDataWithBaseURL 写进 WebView 历史。
+        // 错误页由 Compose 覆盖层显示，前进/后退只走真实网页历史，不会出现白屏和错误页循环。
+        page.errorLoading = false
     }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -519,7 +519,7 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
             }
             if (com.qingfeng.browser.features.ads.AdBlocker.shouldBlock(url, page.url, type)) {
                 tab.adCount++
-                com.qingfeng.browser.features.ads.AdBlocker.recordBlocked(page.host())
+                com.qingfeng.browser.features.ads.AdBlocker.recordBlocked(page.host(), url, type)
                 return emptyResponse()
             }
         }

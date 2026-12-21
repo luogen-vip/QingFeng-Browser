@@ -34,6 +34,7 @@ object AboutModule {
         Router.register("terms") { LegalTextScreen(L("用户协议"), LegalTexts.terms()) }
         Router.register("licenses") { LicensesScreen() }
         Router.register("feedback") { FeedbackScreen() }
+        Router.register("update") { com.qingfeng.browser.features.update.UpdateScreen() }
     }
 
     fun versionName(ctx: Context): String = try {

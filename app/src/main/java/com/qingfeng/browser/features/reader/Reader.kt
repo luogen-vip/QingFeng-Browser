@@ -71,7 +71,15 @@ object Reader {
   }
   var out=[],seen={};
   for(var m=0;m<paras.length;m++){var s2=paras[m].replace(/\s+/g,' ').trim();if(s2&&!seen[s2]){seen[s2]=1;out.push(s2);}}
-  return {title:document.title||'',paragraphs:out.slice(0,3000)};
+  var total=0; for(var q=0;q<out.length;q++) total+=out[q].length;
+  if(out.length===0 || total<80){
+    // 兜底：有些站点不用 p/div 正文，直接读 body 的可见文本，保证页面上有字就能读。
+    var body=document.body?document.body:document.documentElement;
+    var raw=(body.innerText||body.textContent||'').split(/\n+/);
+    out=[];
+    for(var n=0;n<raw.length;n++){var t2=raw[n].replace(/\s+/g,' ').trim();if(t2.length>=2)out.push(t2);}
+  }
+  return {title:document.title||'',paragraphs:out.slice(0,4000)};
 })()
 """.trimIndent()
 
@@ -212,6 +220,7 @@ object Reader {
         if (engine == null || !ttsReady) return
         try {
             engine.stop()
+            applyLanguage(engine, st.sentences[index])
             engine.setSpeechRate(speed)
             val params = android.os.Bundle()
             params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
@@ -221,6 +230,26 @@ object Reader {
             }
         } catch (e: Exception) {
             _state.value = _state.value.copy(playing = false, error = L("朗读出错"))
+        }
+    }
+
+    /** 按当前句文字自动选择 TTS 语言，中英日韩俄阿等页面都能读。 */
+    private fun applyLanguage(engine: TextToSpeech, text: String) {
+        val locale = when {
+            text.any { it in '\u3040'..'\u30ff' } -> Locale.JAPANESE
+            text.any { it in '\uac00'..'\ud7af' } -> Locale.KOREAN
+            text.any { it in '\u4e00'..'\u9fff' } -> Locale.CHINESE
+            text.any { it in '\u0400'..'\u04ff' } -> Locale("ru", "RU")
+            text.any { it in '\u0600'..'\u06ff' } -> Locale("ar", "SA")
+            text.any { it.isLetter() } -> Locale.ENGLISH
+            else -> Locale.getDefault()
+        }
+        try {
+            val r = engine.setLanguage(locale)
+            if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                engine.setLanguage(Locale.getDefault())
+            }
+        } catch (_: Exception) {
         }
     }
 

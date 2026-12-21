@@ -70,7 +70,7 @@ fun BrowserMenuSheet(tab: Tab) {
                     if (settings.blockAds) L("已拦截 %d 个广告").replace("%d", tab.adCount.toString()) else L("广告拦截已关闭"),
                     fontSize = 13.sp, color = c.sub, modifier = Modifier.weight(1f),
                 )
-                QIconButton("settings", { BrowserUi.menu.value = false; Router.push("settings") }, size = 36.dp, iconSize = 20.dp)
+                QIconButton("settings", { BrowserUi.menu.value = false; Router.clear(); Router.push("settings") }, size = 36.dp, iconSize = 20.dp)
             }
         },
         items = listOf(
@@ -91,17 +91,22 @@ fun BrowserMenuSheet(tab: Tab) {
             MenuEntry("arrow_up", L("回到顶部"), {
                 val wv = tab.page.webView
                 if (wv != null) {
-                    // 文字放大后页面可能是内部容器在滚动，单靠 window.scrollTo 会停在半路。
-                    val js = "(function(){try{window.scrollTo(0,0);" +
+                    // 文字放大后页面可能是内部容器在滚动；页面惯性滑动时只调用一次会被惯性带回下方。
+                    // 连续约 700ms 强制归零，并同时压制 WebView 自身的 fling。
+                    val js = "(function(){try{var t0=Date.now();function top(){window.scrollTo(0,0);" +
                         "document.documentElement.scrollTop=0;document.body.scrollTop=0;" +
                         "var es=document.querySelectorAll('body *');for(var i=0;i<es.length;i++){var e=es[i];" +
-                        "if(e.scrollTop>0)e.scrollTop=0;}}catch(e){}})()"
-                    wv.scrollTo(0, 0)
+                        "if(e.scrollTop>0)e.scrollTop=0;}" +
+                        "if(Date.now()-t0<700)requestAnimationFrame(top);}top();}catch(e){}})()"
+                    val until = android.os.SystemClock.uptimeMillis() + 700
+                    val pin = object : Runnable {
+                        override fun run() {
+                            wv.scrollTo(0, 0)
+                            if (android.os.SystemClock.uptimeMillis() < until) wv.postDelayed(this, 16)
+                        }
+                    }
+                    wv.post(pin)
                     wv.evaluateJavascript(js, null)
-                    wv.postDelayed({
-                        wv.scrollTo(0, 0)
-                        wv.evaluateJavascript(js, null)
-                    }, 120)
                 }
             }, show = hasPage),
             MenuEntry("text_size", L("文字大小"), { textSize = true }, keepOpen = true),
@@ -139,7 +144,9 @@ fun BrowserMenuSheet(tab: Tab) {
             MenuEntry("volume", L("朗读屏幕"), {
                 BrowserUi.menu.value = false
                 tab.readerActive = true
-                com.qingfeng.browser.features.reader.Reader.start(tab.id)
+                if (com.qingfeng.browser.features.reader.Reader.state.value.tabId != tab.id) {
+                    com.qingfeng.browser.features.reader.Reader.start(tab.id)
+                }
             }, show = hasPage),
             MenuEntry("info", L("网页信息与权限"), { siteInfo = true }, show = hasPage, keepOpen = true),
             MenuEntry("settings", L("设置"), { Router.push("settings") }),

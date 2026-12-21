@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
 import com.qingfeng.browser.core.Toasts
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.ui.QText
@@ -54,8 +55,8 @@ private fun loadAvatar(path: String, targetPx: Int): ImageBitmap? {
 }
 
 /**
- * 用户头像：有图片文件时显示圆形裁剪后的图片，否则显示姓名首字（无姓名时显示默认字样）。
- * 没有图片或图片损坏时自动退回到文字头像。
+ * 用户头像：有图片文件时显示圆形裁剪后的图片；没有姓名时显示 App 图标；
+ * 有姓名时显示姓名首字。没有图片或图片损坏时自动退回。
  */
 @Composable
 fun Avatar(name: String, path: String, size: Dp, modifier: Modifier = Modifier) {
@@ -63,12 +64,21 @@ fun Avatar(name: String, path: String, size: Dp, modifier: Modifier = Modifier) 
     val px = with(density) { size.toPx() }.toInt().coerceAtLeast(64)
     // 头像文件很小，同步解码一次；避免从网页返回首页时先闪一下姓名首字。
     val bmp = remember(path, px) { loadAvatar(path, px) }
-    val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: L("清")
+    val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: L("青")
+    val appIcon = remember {
+        try {
+            com.qingfeng.browser.core.App.ctx.packageManager
+                .getApplicationIcon(com.qingfeng.browser.core.App.ctx.packageName)
+                .toBitmap(128, 128).asImageBitmap()
+        } catch (_: Exception) { null }
+    }
     val idx = (name.trim().hashCode().let { if (it == Int.MIN_VALUE) 0 else kotlin.math.abs(it) }) % AVATAR_COLORS.size
     val base = modifier.size(size).clip(CircleShape)
     val img = bmp
     if (img != null) {
         Image(img, null, base, contentScale = ContentScale.Crop)
+    } else if (name.isBlank() && appIcon != null) {
+        Image(appIcon, null, base, contentScale = ContentScale.Crop)
     } else {
         Box(base.background(Brush.linearGradient(listOf(AVATAR_COLORS[idx], AVATAR_COLORS[(idx + 2) % AVATAR_COLORS.size]))), contentAlignment = Alignment.Center) {
             QText(initial, color = Color.White, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.SemiBold)

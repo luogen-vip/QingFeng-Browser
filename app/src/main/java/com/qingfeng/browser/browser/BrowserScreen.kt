@@ -52,6 +52,10 @@ import com.qingfeng.browser.core.SettingsStore
 import com.qingfeng.browser.ui.Icon
 import com.qingfeng.browser.ui.Loading
 import com.qingfeng.browser.ui.ProgressLine
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.qingfeng.browser.ui.BtnStyle
+import com.qingfeng.browser.ui.QButton
 import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.QTextField
@@ -132,6 +136,7 @@ fun BrowserScreen() {
                     HomePage(tab, onSearch = { BrowserUi.addressInitial.value = ""; BrowserUi.addressing.value = true }, onOpen = { Tabs.load(tab, it) })
                 } else {
                     WebArea(tab, settings.pullToRefresh, pull, refreshing)
+                    if (tab.page.errorPage != null) ErrorOverlay(tab)
                 }
                 // 加载进度
                 if (tab.page.loading) {
@@ -152,7 +157,73 @@ fun BrowserScreen() {
         if (menu) BrowserMenuSheet(tab)
         EventHosts(tab)
         if (tab.readerActive) com.qingfeng.browser.features.reader.ReaderSheet(tab.id) { tab.readerActive = false }
+        // 关掉朗读面板后仍有一个常驻小条，随时暂停/继续，不用重新进菜单
+        if (!tab.showHome && !tab.readerActive && tab.page.errorPage == null) {
+            com.qingfeng.browser.features.reader.ReaderMiniBar(
+                tab.id,
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 74.dp, start = 16.dp, end = 16.dp),
+            ) { tab.readerActive = true }
+        }
         UpdatePromptHost()
+    }
+}
+
+/** 内置错误页覆盖层：不写入 WebView 历史，前进/后退不会被错误页污染。 */
+@Composable
+private fun ErrorOverlay(tab: Tab) {
+    val page = tab.page
+    val c = colors()
+    val kind = page.errorPage ?: return
+    val (title, msg) = when (kind) {
+        "offline" -> L("网络未连接") to L("请检查网络连接后重试")
+        "timeout" -> L("网页加载超时") to L("服务器响应时间过长，请稍后重试")
+        "notfound" -> L("页面不存在") to L("服务器找不到请求的页面")
+        "connect" -> L("无法连接服务器") to L("请检查网络或稍后重试")
+        "dns" -> L("找不到该网站") to L("请检查网址是否正确")
+        "ssl" -> L("您的连接不是私密连接") to L("该网站的证书无效，攻击者可能会尝试窃取您的信息。")
+        "malware" -> L("已拦截危险网站") to L("该网址已被识别为钓鱼/恶意网站，为保护您的设备与隐私，已停止访问。")
+        "http" -> L("无法打开网页") to L("服务器返回了错误，请稍后重试。")
+        else -> L("无法打开网页") to L("网页加载失败，请检查网址或网络后重试。")
+    }
+    Column(
+        Modifier.fillMaxSize().background(c.bg).verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(36.dp))
+        Box(Modifier.size(72.dp).clip(CircleShape).background(if (kind == "malware") c.chip else c.card), contentAlignment = Alignment.Center) {
+            Icon(if (kind == "ssl") "warning" else if (kind == "malware") "shield" else "warning", tint = c.danger, size = 34.dp)
+        }
+        Spacer(Modifier.height(16.dp))
+        QText(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, align = androidx.compose.ui.text.style.TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        QText(msg, color = c.sub, fontSize = 14.sp, align = androidx.compose.ui.text.style.TextAlign.Center)
+        if (page.failedUrl.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            QText(page.failedUrl, color = c.sub, fontSize = 11.sp, maxLines = 2, align = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+        Spacer(Modifier.height(22.dp))
+        QButton(L("重新加载"), { Tabs.retry(page) }, Modifier.fillMaxWidth(), style = BtnStyle.Primary, icon = "refresh")
+        Spacer(Modifier.height(10.dp))
+        if (kind == "ssl") {
+            QButton(L("仍要继续访问（不安全）"), {
+                Tabs.pendingProceed.remove(tab.id)?.invoke()
+            }, Modifier.fillMaxWidth(), style = BtnStyle.Danger)
+            Spacer(Modifier.height(10.dp))
+        }
+        if (page.canBack) {
+            QButton(L("返回上一页"), {
+                page.errorPage = null
+                page.webView?.stopLoading()
+                page.webView?.goBack()
+            }, Modifier.fillMaxWidth(), style = BtnStyle.Outline, icon = "back")
+            Spacer(Modifier.height(10.dp))
+        }
+        QButton(L("返回首页"), {
+            page.errorPage = null
+            page.errorLoading = false
+            tab.showHome = true
+        }, Modifier.fillMaxWidth(), style = BtnStyle.Outline, icon = "home")
+        Spacer(Modifier.height(24.dp))
     }
 }
 

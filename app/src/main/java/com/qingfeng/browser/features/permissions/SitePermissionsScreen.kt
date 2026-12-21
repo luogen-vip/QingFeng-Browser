@@ -96,9 +96,7 @@ fun SitePermissionsScreen() {
                             Modifier.fillMaxWidth().tap { Router.push("site_perm_detail", mapOf("host" to p.host)) }.padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.size(36.dp).clip(CircleShape).background(colors().chip), contentAlignment = Alignment.Center) {
-                                Icon("globe", tint = colors().primary, size = 18.dp)
-                            }
+                            com.qingfeng.browser.browser.SiteIcon("https://${p.host}", 36.dp, radius = 10.dp)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 QText(p.host, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)

@@ -30,11 +30,36 @@ import com.qingfeng.browser.ui.Icon
 import com.qingfeng.browser.ui.Loading
 import com.qingfeng.browser.ui.QButton
 import com.qingfeng.browser.ui.QChip
+import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.Sheet
 import com.qingfeng.browser.ui.SheetHeader
 import com.qingfeng.browser.ui.theme.colors
 import com.qingfeng.browser.ui.tap
+
+/** 关闭面板后的常驻朗读控制条：暂停/继续、打开面板、停止。 */
+@Composable
+fun ReaderMiniBar(tabId: Int, modifier: Modifier = Modifier, onOpen: () -> Unit) {
+    val st by Reader.state.collectAsState()
+    if (st.tabId != tabId || (st.sentences.isEmpty() && st.error == null)) return
+    val c = colors()
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.card).padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon("volume", tint = c.primary, size = 20.dp)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f).tap { onOpen() }) {
+            QText(st.title.ifBlank { L("屏幕朗读") }, fontSize = 12.sp, maxLines = 1)
+            QText(
+                st.error ?: st.sentences.getOrNull(st.index).orEmpty(),
+                color = if (st.error != null) c.danger else c.sub, fontSize = 11.sp, maxLines = 1,
+            )
+        }
+        QIconButton(if (st.playing) "pause" else "play", size = 34.dp, iconSize = 18.dp) { Reader.toggle() }
+        QIconButton("close", size = 32.dp, iconSize = 16.dp) { Reader.stop() }
+    }
+}
 
 /** 朗读控制面板（底部弹层）。由调用方在需要时显示。 */
 @Composable

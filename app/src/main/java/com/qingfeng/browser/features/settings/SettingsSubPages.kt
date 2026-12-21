@@ -49,6 +49,13 @@ import java.io.File
 
 private val TOOLBAR_KEYS = listOf("back", "forward", "home", "refresh", "tabs", "incognito", "bookmarks", "downloads", "share", "add", "split")
 
+private fun toolbarIcon(key: String): String = when (key) {
+    "bookmarks" -> "bookmark"
+    "downloads" -> "download"
+    "add" -> "plus"
+    else -> key
+}
+
 private fun toolbarLabel(key: String): String = when (key) {
     "back" -> L("后退"); "forward" -> L("前进"); "home" -> L("主页"); "refresh" -> L("刷新"); "tabs" -> L("多标签")
     "incognito" -> L("无痕"); "bookmarks" -> L("书签"); "downloads" -> L("下载"); "share" -> L("分享"); "add" -> L("新建标签")
@@ -80,7 +87,7 @@ fun ToolbarEditScreen() {
                             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(k, tint = c.primary, size = 20.dp)
+                            Icon(toolbarIcon(k), tint = c.primary, size = 20.dp)
                             Spacer(Modifier.width(14.dp))
                             QText(toolbarLabel(k), fontSize = 15.sp, modifier = Modifier.weight(1f))
                             com.qingfeng.browser.ui.QCheck(item?.enabled == true, { on ->
@@ -97,7 +104,7 @@ fun ToolbarEditScreen() {
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceEvenly) {
                     val enabled = TOOLBAR_KEYS.filter { k -> s.toolbarItems.firstOrNull { it.key == k }?.enabled == true }
                     if (enabled.isEmpty()) QText(L("未选择任何按钮"), color = c.sub, fontSize = 13.sp)
-                    enabled.forEach { Icon(it, tint = c.icon, size = 22.dp) }
+                    enabled.forEach { Icon(toolbarIcon(it), tint = c.icon, size = 22.dp) }
                 }
             }
         }

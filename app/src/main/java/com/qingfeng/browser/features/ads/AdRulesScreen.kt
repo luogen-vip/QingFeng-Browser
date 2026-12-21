@@ -41,6 +41,9 @@ import com.qingfeng.browser.ui.BtnStyle
 import com.qingfeng.browser.ui.Card
 import com.qingfeng.browser.ui.ConfirmDialog
 import com.qingfeng.browser.ui.EmptyView
+import com.qingfeng.browser.ui.tap
+import com.qingfeng.browser.ui.Icon
+import com.qingfeng.browser.ui.Divider
 import com.qingfeng.browser.ui.Loading
 import com.qingfeng.browser.ui.QButton
 import com.qingfeng.browser.ui.QIconButton
@@ -61,6 +64,7 @@ fun AdRulesScreen(args: Map<String, String>) {
     val files by AdBlocker.userRuleFiles.collectAsState()
     val ruleCount by AdBlocker.ruleCount.collectAsState()
     val malwareCount by MalwareGuard.count.collectAsState()
+    val recent by AdBlocker.recent.collectAsState()
     var loading by remember { mutableStateOf(!AdBlocker.loaded()) }
     var stats by remember { mutableStateOf<List<Pair<String, Long>>>(emptyList()) }
     var fileList by remember { mutableStateOf<List<File>>(emptyList()) }
@@ -116,6 +120,37 @@ fun AdRulesScreen(args: Map<String, String>) {
                         else String.format(L("已加载 %d 条规则，恶意站点名单 %d 条"), ruleCount, malwareCount),
                         color = c.sub, fontSize = 12.sp,
                     )
+                }
+            }
+            item {
+                SettingGroup(title = String.format(L("最近拦截明细（%d）"), recent.size)) {
+                    if (recent.isEmpty()) {
+                        QText(L("本次运行还没有拦截记录；浏览带广告的网页后再回来查看。"), color = c.sub, fontSize = 12.sp, modifier = Modifier.padding(16.dp))
+                    } else {
+                        recent.take(30).forEach { hit ->
+                            Column(
+                                Modifier.fillMaxWidth().tap { copyToClipboard(ctx, hit.url, L("广告地址")) }
+                                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon("shield", tint = c.primary, size = 14.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    QText(
+                                        hit.pageHost.ifBlank { L("未知网站") } + " · " + hit.resourceType.ifBlank { "other" },
+                                        color = c.sub, fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f),
+                                    )
+                                    QText(
+                                        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(hit.time)),
+                                        color = c.sub, fontSize = 10.sp,
+                                    )
+                                }
+                                Spacer(Modifier.height(3.dp))
+                                QText(hit.url, fontSize = 12.sp, maxLines = 2)
+                            }
+                            Divider(Modifier.padding(start = 16.dp))
+                        }
+                        QText(L("点按任意一条可复制广告地址；只保留本次运行最近 200 条。"), color = c.sub, fontSize = 11.sp, modifier = Modifier.padding(16.dp))
+                    }
                 }
             }
             item {

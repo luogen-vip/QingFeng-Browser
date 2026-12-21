@@ -124,4 +124,10 @@ internal val enCore: Map<String, String> = mapOf(
     "页面不存在" to "Page not found",
     "页面已过期，请重新填写表单" to "The page has expired. Please fill in the form again",
     "首页" to "Home",
+    "朋友" to "there",
+    "早上好" to "Good morning",
+    "中午好" to "Good afternoon",
+    "下午好" to "Good afternoon",
+    "晚上好" to "Good evening",
+    "夜深了" to "Still up",
 )
