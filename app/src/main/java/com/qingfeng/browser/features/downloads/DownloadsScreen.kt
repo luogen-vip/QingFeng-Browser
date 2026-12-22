@@ -126,7 +126,7 @@ fun DownloadsScreen() {
         .toSortedMap(compareByDescending { it })
     val c = colors()
 
-    Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.bg.copy(alpha = 0.90f), c.bg2.copy(alpha = 0.80f))))) {
+    Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.bg, c.bg2)))) {
         ActionBar(L("下载管理"), { Router.pop() }) {
             QIconButton("plus", { newAsk = true }, tint = c.icon)
             QIconButton("trash", { clearAsk = true }, tint = c.icon)

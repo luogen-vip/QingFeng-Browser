@@ -50,8 +50,8 @@ data class C(
 
     companion object {
         val light = C(
-            bg = Color(0xFFEEF2F9),
-            bg2 = Color(0xFFF8FAFF),
+            bg = Color(0xFFF3F7FD),
+            bg2 = Color(0xFFFFFFFF),
             bar = Color(0xFFFCFDFF),
             card = Color(0xFFFFFFFF),
             field = Color(0xFFF1F4FB),
@@ -67,7 +67,7 @@ data class C(
             success = Color(0xFF16A34A),
             icon = Color(0xFF384152),
             press = Color(0x12000000),
-            scrim = Color(0x6B09111F),
+            scrim = Color(0xA609111F),
             onBadge = Color.White,
             chip = Color(0xFFEAF0FB),
         )
@@ -89,7 +89,7 @@ data class C(
             success = Color(0xFF34C38F),
             icon = Color(0xFFC7CFDB),
             press = Color(0x1FFFFFFF),
-            scrim = Color(0x99000000),
+            scrim = Color(0xCC000000),
             onBadge = Color.White,
             chip = Color(0xFF222C3D),
         )

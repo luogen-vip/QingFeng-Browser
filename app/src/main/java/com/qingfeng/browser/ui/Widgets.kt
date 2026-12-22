@@ -100,44 +100,39 @@ fun Modifier.tap(enabled: Boolean = true, onClick: () -> Unit): Modifier = compo
 fun Modifier.pressable(interaction: MutableInteractionSource, enabled: Boolean = true, onClick: () -> Unit): Modifier {
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        if (pressed && enabled) 0.965f else 1f,
-        spring(dampingRatio = 0.55f, stiffness = 780f),
+        if (pressed && enabled) 0.982f else 1f,
+        androidx.compose.animation.core.tween(if (pressed && enabled) 80 else 150, easing = androidx.compose.animation.core.FastOutSlowInEasing),
         label = "pressScale",
     )
     return this
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .alpha(if (pressed && enabled) 0.82f else 1f)
+        .alpha(if (pressed && enabled) 0.90f else 1f)
         .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
 }
 
 /** 全应用统一的悬浮玻璃表面：柔和蓝色环境阴影 + 顶部高光描边 + 轻微纵向渐变。 */
 fun Modifier.glassSurface(c: C, radius: Dp = CARD_RADIUS, elevation: Dp = 12.dp): Modifier {
     val shape = RoundedCornerShape(radius)
+    // 注意：这里必须是完全不透明表面。Compose 没有实时背景模糊，
+    // 半透明卡片会把下面的页面透上来，浅色模式就会发灰、发蒙、像两层页面重叠。
     return this
         .shadow(
             elevation,
             shape,
-            ambientColor = c.primary.copy(alpha = if (c.isDark) 0.28f else 0.20f),
-            spotColor = c.primary.copy(alpha = if (c.isDark) 0.18f else 0.12f),
+            ambientColor = Color.Black.copy(alpha = if (c.isDark) 0.28f else 0.08f),
+            spotColor = Color.Black.copy(alpha = if (c.isDark) 0.22f else 0.10f),
         )
         .clip(shape)
         .background(
             Brush.verticalGradient(
-                listOf(
-                    c.card.copy(alpha = if (c.isDark) 0.97f else 1f),
-                    c.card.copy(alpha = if (c.isDark) 0.88f else 0.92f),
-                ),
+                if (c.isDark) listOf(c.card, c.card)
+                else listOf(Color.White, Color(0xFFF8FAFF)),
             ),
             shape,
         )
         .border(
             1.dp,
-            Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = if (c.isDark) 0.12f else 0.92f),
-                    c.stroke.copy(alpha = if (c.isDark) 0.55f else 0.58f),
-                ),
-            ),
+            if (c.isDark) Color.White.copy(alpha = 0.08f) else c.stroke.copy(alpha = 0.92f),
             shape,
         )
 }

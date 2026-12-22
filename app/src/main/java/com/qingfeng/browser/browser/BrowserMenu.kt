@@ -195,10 +195,18 @@ fun BrowserMenuSheet(tab: Tab) {
         val items = remember(historyQuick) { com.qingfeng.browser.features.history.History.all().take(15) }
         ListMenu(
             items.map { h ->
-                MenuEntry("history", h.title.ifBlank { h.url }, {
-                    historyQuick = false; BrowserUi.menu.value = false
-                    Tabs.openUrl(h.url, newTab = false)
-                }, trailing = com.qingfeng.browser.core.fmtTime(h.time))
+                val shown = h.title.trim().ifBlank {
+                    h.url.substringAfter("://").substringBefore("/").ifBlank { L("无标题页面") }
+                }
+                MenuEntry(
+                    "history", shown,
+                    {
+                        historyQuick = false; BrowserUi.menu.value = false
+                        Tabs.openUrl(h.url, newTab = false)
+                    },
+                    subtitle = com.qingfeng.browser.core.fmtTime(h.time),
+                    leadingUrl = h.url,
+                )
             } + MenuEntry("list", L("查看全部历史记录"), { historyQuick = false; BrowserUi.menu.value = false; Router.push("history") }),
             onDismiss = { historyQuick = false },
             title = L("最近的历史记录"),

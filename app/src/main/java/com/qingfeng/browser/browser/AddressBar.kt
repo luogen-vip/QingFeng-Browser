@@ -100,7 +100,7 @@ fun AddressInput(tab: Tab, initial: String, onDismiss: () -> Unit) {
 
     Column(
         Modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(c.bg.copy(alpha = 0.95f), c.bg2.copy(alpha = 0.88f))))
+            .background(Brush.verticalGradient(listOf(c.bg, c.bg2)))
             .statusBarsPadding().imePadding(),
     ) {
         Row(

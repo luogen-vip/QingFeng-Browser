@@ -74,7 +74,7 @@ fun FilePreviewScreen(path: String) {
             Toasts.show(L("没有可打开此文件的应用"))
         }
     }
-    Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.bg.copy(alpha = 0.90f), c.bg2.copy(alpha = 0.80f))))) {
+    Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.bg, c.bg2)))) {
         ActionBar(file.name, { Router.pop() }) {
             QIconButton("share", share)
             QIconButton("open_in_new", openWith)

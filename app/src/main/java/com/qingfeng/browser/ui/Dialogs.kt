@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.qingfeng.browser.core.L
+import com.qingfeng.browser.browser.SiteIcon
 import com.qingfeng.browser.ui.theme.colors
 import kotlin.math.roundToInt
 
@@ -89,11 +90,11 @@ fun QDialog(
             var shown by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) { shown = true }
             val dialogScale by animateFloatAsState(
-                if (shown) 1f else 0.90f,
-                spring(dampingRatio = 0.72f, stiffness = 420f),
+                if (shown) 1f else 0.94f,
+                tween(190, easing = androidx.compose.animation.core.FastOutSlowInEasing),
                 label = "dialogScale",
             )
-            val dialogAlpha by animateFloatAsState(if (shown) 1f else 0f, tween(180), label = "dialogAlpha")
+            val dialogAlpha by animateFloatAsState(if (shown) 1f else 0f, tween(130), label = "dialogAlpha")
             Column(
                 modifier
                     .padding(horizontal = 32.dp)
@@ -137,7 +138,7 @@ fun Sheet(
         AnimatedVisibility(
             visibleState = sheetState,
             modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 380f)) { it } + fadeIn(tween(200)),
+            enter = slideInVertically(tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it } + fadeIn(tween(160)),
             exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(140)),
         ) {
             val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -146,22 +147,19 @@ fun Sheet(
                     .offset { IntOffset(0, dragOffset.roundToInt()) }
                     .fillMaxWidth()
                     .shadow(
-                        34.dp, shape,
-                        ambientColor = c.primary.copy(alpha = if (c.isDark) 0.35f else 0.24f),
-                        spotColor = c.primary.copy(alpha = 0.22f),
+                        28.dp, shape,
+                        ambientColor = Color.Black.copy(alpha = if (c.isDark) 0.35f else 0.10f),
+                        spotColor = Color.Black.copy(alpha = 0.16f),
                     )
                     .clip(shape)
                     .background(
                         Brush.verticalGradient(
-                            listOf(
-                                c.card.copy(alpha = if (c.isDark) 0.97f else 1f),
-                                c.card.copy(alpha = if (c.isDark) 0.90f else 0.95f),
-                            ),
+                            if (c.isDark) listOf(c.card, c.card)
+                            else listOf(Color.White, Color(0xFFF8FAFF)),
                         ),
                         shape,
                     )
-                    .border(1.dp, Color.White.copy(alpha = if (c.isDark) 0.14f else 0.9f), shape)
-                    .border(1.dp, c.stroke.copy(alpha = 0.45f), shape)
+                    .border(1.dp, if (c.isDark) Color.White.copy(alpha = 0.10f) else c.stroke.copy(alpha = 0.95f), shape)
                     .navigationBarsPadding()
                     .imePadding(),
             ) {
@@ -169,7 +167,7 @@ fun Sheet(
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .height(40.dp)
+                            .height(30.dp)
                             .pointerInput(Unit) {
                                 detectVerticalDragGestures(
                                     onVerticalDrag = { change, amount ->
@@ -329,6 +327,10 @@ data class MenuEntry(
     val show: Boolean = true,
     val danger: Boolean = false,
     val trailing: String = "",
+    /** 第二行说明，例如历史记录的完整时间。 */
+    val subtitle: String = "",
+    /** 有站点地址时用真实站点图标取代通用图标。 */
+    val leadingUrl: String = "",
     /** 打开二级弹窗时保持面板不动，避免面板先被移除导致弹窗状态丢失。 */
     val keepOpen: Boolean = false,
     /** 长按快捷操作；未设置时长按等同点击 */
@@ -343,7 +345,8 @@ fun ListMenu(items: List<MenuEntry>, onDismiss: () -> Unit, title: String? = nul
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier
-                .padding(horizontal = 40.dp)
+                .padding(horizontal = 32.dp)
+                .heightIn(max = 560.dp)
                 .glassSurface(c, DIALOG_RADIUS, 28.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
@@ -358,13 +361,29 @@ fun ListMenu(items: List<MenuEntry>, onDismiss: () -> Unit, title: String? = nul
                     Modifier
                         .fillMaxWidth()
                         .tap { onDismiss(); item.onClick() }
-                        .padding(horizontal = 20.dp, vertical = 13.dp),
+                        .padding(horizontal = 16.dp, vertical = if (item.subtitle.isNotBlank()) 10.dp else 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(item.icon, tint = if (item.danger) c.danger else c.icon, size = 20.dp)
-                    Spacer(Modifier.width(14.dp))
-                    QText(item.label, color = if (item.danger) c.danger else c.text, fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1)
-                    if (item.trailing.isNotEmpty()) QText(item.trailing, color = c.sub, fontSize = 13.sp, maxLines = 1)
+                    if (item.leadingUrl.isNotBlank()) {
+                        SiteIcon(item.leadingUrl, 30.dp, radius = 8.dp, placeholder = item.icon)
+                    } else {
+                        Icon(item.icon, tint = if (item.danger) c.danger else c.icon, size = 20.dp)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        QText(
+                            item.label, color = if (item.danger) c.danger else c.text,
+                            fontSize = 14.5.sp, modifier = Modifier.fillMaxWidth(), maxLines = 1,
+                        )
+                        if (item.subtitle.isNotBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            QText(item.subtitle, color = c.sub, fontSize = 11.5.sp, maxLines = 1)
+                        }
+                    }
+                    if (item.trailing.isNotEmpty()) {
+                        Spacer(Modifier.width(8.dp))
+                        QText(item.trailing, color = c.sub, fontSize = 12.sp, maxLines = 1)
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -378,7 +397,7 @@ fun ToolSheet(
     items: List<MenuEntry>,
     onDismiss: () -> Unit,
     title: String? = null,
-    columns: Int = 4,
+    columns: Int = 5,
     header: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val c = colors()
@@ -393,8 +412,8 @@ fun ToolSheet(
                     row.forEach { item ->
                         var pressed by remember(item) { mutableStateOf(false) }
                         val pressScale by animateFloatAsState(
-                            if (pressed) 0.90f else 1f,
-                            spring(dampingRatio = 0.52f, stiffness = 760f),
+                            if (pressed) 0.94f else 1f,
+                            tween(if (pressed) 80 else 140, easing = androidx.compose.animation.core.FastOutSlowInEasing),
                             label = "toolPress",
                         )
                         val compact = when (item.label) {
@@ -409,7 +428,7 @@ fun ToolSheet(
                         Column(
                             Modifier
                                 .weight(1f)
-                                .height(92.dp)
+                                .height(74.dp)
                                 .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
                                 .pointerInput(item) {
                                     detectTapGestures(
@@ -435,26 +454,27 @@ fun ToolSheet(
                             Box {
                                 Box(
                                     Modifier
-                                        .size(54.dp)
+                                        .size(44.dp)
                                         .shadow(
-                                            10.dp, RoundedCornerShape(19.dp),
-                                            ambientColor = c.primary.copy(alpha = 0.24f),
-                                            spotColor = c.primary.copy(alpha = 0.16f),
+                                            4.dp, RoundedCornerShape(17.dp),
+                                            ambientColor = Color.Black.copy(alpha = if (c.isDark) 0.30f else 0.06f),
+                                            spotColor = Color.Black.copy(alpha = if (c.isDark) 0.24f else 0.09f),
                                         )
-                                        .clip(RoundedCornerShape(19.dp))
+                                        .clip(RoundedCornerShape(17.dp))
                                         .background(
                                             Brush.verticalGradient(
-                                                listOf(
-                                                    if (c.isDark) c.field.copy(alpha = 0.96f) else Color.White,
-                                                    if (c.isDark) c.card else c.field.copy(alpha = 0.92f),
-                                                ),
+                                                if (c.isDark) listOf(c.field, c.card)
+                                                else listOf(Color.White, Color(0xFFF2F7FF)),
                                             ),
                                         )
-                                        .border(1.dp, Color.White.copy(alpha = if (c.isDark) 0.16f else 0.88f), RoundedCornerShape(19.dp))
-                                        .border(1.dp, c.stroke.copy(alpha = 0.42f), RoundedCornerShape(19.dp)),
+                                        .border(
+                                            1.dp,
+                                            if (c.isDark) Color.White.copy(alpha = 0.10f) else c.stroke,
+                                            RoundedCornerShape(17.dp),
+                                        ),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(item.icon, tint = if (item.danger) c.danger else c.icon, size = 23.dp)
+                                    Icon(item.icon, tint = if (item.danger) c.danger else c.icon, size = 22.dp)
                                 }
                                 if (item.trailing.isNotBlank()) {
                                     QText(
@@ -468,8 +488,8 @@ fun ToolSheet(
                             }
                             Spacer(Modifier.height(5.dp))
                             QText(
-                                compact, color = if (item.danger) c.danger else c.text, fontSize = 11.sp,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                compact, color = if (item.danger) c.danger else c.text, fontSize = 10.5.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 1.dp), align = TextAlign.Center,
                             )
                         }

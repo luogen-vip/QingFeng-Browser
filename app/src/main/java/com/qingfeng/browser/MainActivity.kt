@@ -49,6 +49,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,6 +83,7 @@ import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.tap
 import com.qingfeng.browser.ui.theme.QTheme
+import com.qingfeng.browser.ui.theme.colors
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -407,25 +409,26 @@ private fun SubPageHost(stack: List<Router.Page>) {
     // 保留每个二级页面的滚动位置：key 只跟页面本身有关，不能带 stack.size，
     // 否则从协议页返回关于页时会被当成新页面，滚动位置丢失并出现闪屏。
     val stateHolder = rememberSaveableStateHolder()
+    val tc = colors()
     AnimatedContent(
         targetState = stack.lastOrNull(),
         transitionSpec = {
-            (
-                slideInHorizontally(spring(dampingRatio = 0.84f, stiffness = 420f)) { it / 5 } +
-                    scaleIn(initialScale = 0.965f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f)) +
-                    fadeIn(tween(190))
-            ) togetherWith (
-                fadeOut(tween(120)) +
-                    scaleOut(targetScale = 0.985f, animationSpec = tween(170)) +
-                    slideOutHorizontally(tween(170)) { -it / 12 }
-            )
+            // 覆盖页从一开始就是实心白面，只做位移，不做淡入淡出：
+            // 旧页面不会在过渡时“透出来”，也不会出现两层页面互相叠影。
+            slideInHorizontally(tween(230, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it / 3 } togetherWith
+                slideOutHorizontally(tween(210, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { -it / 16 }
         },
         label = "subpage",
     ) { top ->
         if (top == null) return@AnimatedContent
         val page = Router.registry[top.name] ?: return@AnimatedContent
         val key = "${top.name}:${top.args.hashCode()}"
-        Box(Modifier.fillMaxSize()) {
+        // 覆盖页必须自己铺一层不透明底，否则 RSS/设置这类透明根页面会把浏览器首页透上来。
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(tc.bg, tc.bg2))),
+        ) {
             stateHolder.SaveableStateProvider(key) { page(top.args) }
         }
     }

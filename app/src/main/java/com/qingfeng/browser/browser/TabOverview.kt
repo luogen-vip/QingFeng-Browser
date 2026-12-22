@@ -72,7 +72,7 @@ fun TabOverview(onDismiss: () -> Unit) {
 
     Column(
         Modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(c.bg.copy(alpha = 0.93f), c.bg2.copy(alpha = 0.84f))))
+            .background(Brush.verticalGradient(listOf(c.bg, c.bg2)))
             .statusBarsPadding(),
     ) {
         Row(
