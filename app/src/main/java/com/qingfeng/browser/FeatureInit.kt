@@ -21,6 +21,7 @@ object SettingsModuleBridge {
         com.qingfeng.browser.features.profile.ProfileModule.init(ctx)
         com.qingfeng.browser.features.about.AboutModule.init(ctx)
         com.qingfeng.browser.features.WebToolsModule.init(ctx)
+        com.qingfeng.browser.features.packer.PackerModule.init(ctx)
         Strings.register(com.qingfeng.browser.i18n.qfSourceStrings)
         Strings.register(com.qingfeng.browser.core.RegionPresets.siteTitles)
         Strings.register(com.qingfeng.browser.i18n.enCore)

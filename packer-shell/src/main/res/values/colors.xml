@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="qf_shell_bg">#FFF7FA</color>
+    <color name="qf_shell_primary">#2F6BFF</color>
+    <color name="qf_shell_nav">#FFFFFFFF</color>
+    <color name="qf_shell_text">#FF1B2430</color>
+    <color name="qf_shell_sub">#FF6E7785</color>
+    <color name="qf_shell_splash_bg">#FF2F6BFF</color>
+</resources>

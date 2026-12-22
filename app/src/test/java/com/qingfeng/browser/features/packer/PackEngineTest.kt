@@ -1,0 +1,75 @@
+package com.qingfeng.browser.features.packer
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
+import java.util.zip.ZipFile
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class PackEngineTest {
+    @Test
+    fun fullBuildEndToEnd() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        PackStore.init(ctx)
+        val cfg = PackEngine.defaultConfig("https://example.com/", "Example")
+            .copy(
+                appName = "引擎测试",
+                packageName = "com.qingfeng.test.engine",
+                iconAuto = false,
+                buildType = "release",
+                permissions = PackPermissions.defaultSelected(),
+            )
+        val record = PackStore.create(cfg)
+        val built = PackEngine.build(ctx, record) { }
+        val f = File(built.apkPath)
+        assertTrue("APK 不存在", f.exists())
+        assertTrue("APK 太小", f.length() > 100_000)
+        assertTrue(built.sha256.length == 64)
+        assertTrue(built.status == "built")
+        // 把生成物复制到固定路径，方便外部 aapt2 检查
+        f.copyTo(File("/tmp/qf-engine-output.apk"), overwrite = true)
+        Unit
+    }
+
+    @Test
+    fun buildWithSplashAndWidget() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        PackStore.init(ctx)
+        val splashFile = File(ctx.cacheDir, "qf-splash-test.png")
+        val bmp = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
+        Canvas(bmp).drawColor(Color.rgb(20, 40, 90))
+        splashFile.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 90, it) }
+        val cfg = PackEngine.defaultConfig("https://example.com/", "启动图测试")
+            .copy(
+                appName = "启动图测试",
+                packageName = "com.qingfeng.test.splash",
+                iconAuto = false,
+                splashPath = splashFile.absolutePath,
+                navColor = "#101828",
+                widget = true,
+                buildType = "release",
+                permissions = PackPermissions.defaultSelected(),
+            )
+        val record = PackStore.create(cfg)
+        val built = PackEngine.build(ctx, record) { }
+        ZipFile(File(built.apkPath)).use { zip ->
+            assertTrue("缺少启动图", zip.getEntry("assets/qf/splash.png") != null)
+            assertTrue("缺少小组件布局", zip.getEntry("res/layout/qf_widget.xml") != null)
+            val cfgText = zip.getInputStream(zip.getEntry("assets/qf/config.json")).use {
+                it.readBytes().toString(Charsets.UTF_8)
+            }
+            assertTrue(cfgText.contains("#101828"))
+            assertTrue(cfgText.contains("\"widget\":true"))
+        }
+        Unit
+    }
+}

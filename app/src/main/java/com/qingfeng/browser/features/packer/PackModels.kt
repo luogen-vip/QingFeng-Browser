@@ -1,0 +1,101 @@
+package com.qingfeng.browser.features.packer
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+internal val PackJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+    prettyPrint = false
+}
+
+@Serializable
+data class PackNav(
+    val label: String = "页面",
+    val url: String = "",
+)
+
+/** 打包配置。所有字段都有默认值，后续加字段不会让旧记录反序列化失败。 */
+@Serializable
+data class PackConfig(
+    var url: String = "",
+    var appName: String = "",
+    var packageName: String = "",
+    var versionName: String = "1.0.0",
+    var versionCode: Int = 1,
+    var iconPath: String = "",
+    var iconAuto: Boolean = true,
+    var splashPath: String = "",
+    var themeColor: String = "#2F6BFF",
+    var splashColor: String = "#2F6BFF",
+    var navColor: String = "#FFFFFF",
+    var splash: Boolean = true,
+    var autoShortcut: Boolean = false,
+    var widget: Boolean = true,
+    var permissions: List<String> = emptyList(),
+    var customPermissions: List<String> = emptyList(),
+    var buildType: String = "release",
+    var signingMode: String = "default",
+    var keystorePath: String = "",
+    var storePassword: String = "",
+    var keyAlias: String = "",
+    var keyPassword: String = "",
+    var uaMode: String = "mobile",
+    var customUa: String = "",
+    var pullRefresh: Boolean = true,
+    var showProgress: Boolean = true,
+    var zoom: Boolean = true,
+    var javaScript: Boolean = true,
+    var domStorage: Boolean = true,
+    var darkMode: Boolean = false,
+    var keepScreenOn: Boolean = false,
+    var fullScreen: Boolean = false,
+    var backBehavior: String = "confirm",
+    var textZoom: Int = 100,
+    var allowHttp: Boolean = true,
+    var externalBrowser: Boolean = false,
+    var nativeDialogs: Boolean = true,
+    var notifications: Boolean = true,
+    var downloads: Boolean = true,
+    var offline: Boolean = false,
+    var injectCss: String = "",
+    var injectJs: String = "",
+    var errorHtml: String = "",
+    var bottomNav: List<PackNav> = emptyList(),
+    var orientation: String = "auto",
+    var labelFromPage: Boolean = true,
+)
+
+@Serializable
+data class PackRecord(
+    var id: String = "",
+    var createdAt: Long = 0L,
+    var updatedAt: Long = 0L,
+    var config: PackConfig = PackConfig(),
+    var apkPath: String = "",
+    var apkName: String = "",
+    var apkSize: Long = 0L,
+    var sha256: String = "",
+    var builtAt: Long = 0L,
+    var builtPackage: String = "",
+    var builtVersionCode: Int = 0,
+    var builtVersionName: String = "",
+    var signingLabel: String = "",
+    var signingCertSha256: String = "",
+    var buildType: String = "",
+    var status: String = "draft", // draft / building / built / failed
+    var error: String = "",
+    var lastKnownVersionCode: Int = 0,
+    var lastKnownSigningSha256: String = "",
+)
+
+data class PackProgress(
+    val phase: String = "",
+    val percent: Int = 0,
+    val detail: String = "",
+)
+
+internal fun PackRecord.displayName(): String =
+    config.appName.ifBlank {
+        config.url.substringAfter("://").substringBefore("/").ifBlank { "未命名网页应用" }
+    }

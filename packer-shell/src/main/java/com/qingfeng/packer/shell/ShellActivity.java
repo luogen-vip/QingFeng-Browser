@@ -1,0 +1,923 @@
+package com.qingfeng.packer.shell;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.DownloadManager;
+import android.appwidget.AppWidgetManager;
+import android.content.Context;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.DownloadListener;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
+import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.InputStream;
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.ArrayList;
+import java.util.List;
+
+/** 打包生成的极简原生壳。 */
+public class ShellActivity extends Activity {
+
+    private QfConfig cfg;
+    private FrameLayout root;
+    private LinearLayout bottomBar;
+    private ProgressBar progress;
+    private View splash;
+    private final List<Page> pages = new ArrayList<>();
+    private int current = 0;
+    private QfBridge bridge;
+    private ValueCallback<Uri[]> fileCallback;
+    private Runnable pendingPermGrant;
+    private Runnable pendingPermDenied;
+    private boolean splashDone = false;
+    private final List<QfBridge> bridges = new ArrayList<>();
+    private final Set<WebView> erroredPages = Collections.newSetFromMap(new WeakHashMap<>());
+
+    private static final class Page {
+        FrameLayout container;
+        SwipeRefreshLayout refresh;
+        WebView web;
+        String url;
+        boolean loaded;
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        cfg = QfConfig.load(getApplicationContext());
+        super.onCreate(savedInstanceState);
+        try {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
+        } catch (Throwable ignored) {
+        }
+        setTitle(cfg.appName);
+        applyWindow();
+        buildUi();
+        if (cfg.keepScreenOn) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (cfg.pullRefresh) {
+            // 让下拉刷新在首屏也能用
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(this::dismissSplash, 2600);
+        if (cfg.autoShortcut) new Handler(Looper.getMainLooper()).postDelayed(this::maybeCreateShortcut, 600);
+    }
+
+    private void applyWindow() {
+        Window w = getWindow();
+        w.setStatusBarColor(cfg.fullScreen ? Color.TRANSPARENT : cfg.themeColor);
+        w.setNavigationBarColor(cfg.fullScreen ? Color.TRANSPARENT : cfg.navColor);
+        int flags = 0;
+        if (isLight(cfg.themeColor)) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (isLight(cfg.navColor) && Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        w.getDecorView().setSystemUiVisibility(flags);
+        if (cfg.fullScreen) {
+            if (Build.VERSION.SDK_INT >= 30) {
+                w.setDecorFitsSystemWindows(false);
+                WindowInsetsController c = w.getInsetsController();
+                if (c != null) {
+                    c.hide(WindowInsets.Type.statusBars());
+                    c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            } else {
+                w.getDecorView().setSystemUiVisibility(flags
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+            }
+        }
+    }
+
+    private void buildUi() {
+        root = new FrameLayout(this);
+        root.setBackgroundColor(cfg.themeColor);
+        setContentView(root);
+
+        FrameLayout content = new FrameLayout(this);
+        root.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        if (cfg.showProgress) {
+            progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            progress.setMax(100);
+            progress.setProgress(0);
+            // 细进度条必须真实可见：直接染成主题色，而不是设置透明 drawable。
+            progress.setProgressTintList(android.content.res.ColorStateList.valueOf(cfg.themeColor));
+            progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(cfg.themeColor));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(2));
+            lp.gravity = Gravity.TOP;
+            root.addView(progress, lp);
+            progress.setVisibility(View.GONE);
+        }
+
+        boolean nav = cfg.bottomNav.size() > 1;
+        int barH = nav ? dp(58) : 0;
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        clp.bottomMargin = barH;
+        content.setLayoutParams(clp);
+
+        for (int i = 0; i < cfg.bottomNav.size(); i++) {
+            QfConfig.NavItem n = cfg.bottomNav.get(i);
+            Page p = new Page();
+            p.url = n.url;
+            p.container = new FrameLayout(this);
+            p.refresh = new SwipeRefreshLayout(this);
+            p.refresh.setColorSchemeColors(cfg.themeColor, 0xFF9BE48B);
+            p.refresh.setEnabled(cfg.pullRefresh);
+            p.web = new WebView(this);
+            configureWeb(p.web);
+            p.refresh.addView(p.web, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            p.container.addView(p.refresh, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            p.container.setVisibility(i == 0 ? View.VISIBLE : View.GONE);
+            final int index = i;
+            p.refresh.setOnRefreshListener(() -> {
+                p.web.reload();
+                new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                    if (p.refresh.isRefreshing()) p.refresh.setRefreshing(false);
+                }, 8000);
+            });
+            content.addView(p.container, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            pages.add(p);
+        }
+
+        if (nav) {
+            bottomBar = new LinearLayout(this);
+            bottomBar.setOrientation(LinearLayout.HORIZONTAL);
+            bottomBar.setGravity(Gravity.CENTER);
+            bottomBar.setBackgroundColor(cfg.navColor);
+            bottomBar.setElevation(dp(8));
+            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(58));
+            blp.gravity = Gravity.BOTTOM;
+            root.addView(bottomBar, blp);
+            rebuildNav();
+        }
+
+        if (cfg.splash) {
+            splash = buildSplash();
+            root.addView(splash, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        select(0, true);
+    }
+
+    private void rebuildNav() {
+        if (bottomBar == null) return;
+        bottomBar.removeAllViews();
+        for (int i = 0; i < cfg.bottomNav.size(); i++) {
+            QfConfig.NavItem n = cfg.bottomNav.get(i);
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(dp(10), dp(4), dp(10), dp(4));
+            TextView label = new TextView(this);
+            label.setText(n.label);
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            label.setGravity(Gravity.CENTER);
+            label.setTextColor(i == current ? cfg.themeColor
+                    : (isLight(cfg.navColor) ? 0xFF77808C : 0xCCFFFFFF));
+            label.setTypeface(null, i == current ? Typeface.BOLD : Typeface.NORMAL);
+            item.addView(label, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            final int index = i;
+            item.setOnClickListener(v -> select(index, false));
+            bottomBar.addView(item, ilp);
+        }
+    }
+
+    private void select(int index, boolean first) {
+        if (index < 0 || index >= pages.size()) return;
+        current = index;
+        for (int i = 0; i < pages.size(); i++) {
+            pages.get(i).container.setVisibility(i == index ? View.VISIBLE : View.GONE);
+        }
+        if (bottomBar != null) rebuildNav();
+        Page p = pages.get(index);
+        if (!p.loaded) {
+            p.loaded = true;
+            loadPage(p);
+        }
+        if (!first) dismissSplash();
+    }
+
+    private void loadPage(Page p) {
+        try {
+            if (cfg.offline) {
+                p.web.loadUrl("file:///android_asset/qf/offline/index.html");
+            } else {
+                p.web.loadUrl(p.url);
+            }
+        } catch (Throwable t) {
+            p.web.loadDataWithBaseURL(null, errorHtml("无法打开页面", "", ""), "text/html", "utf-8", null);
+        }
+    }
+
+    private void configureWeb(WebView w) {
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(cfg.javaScript);
+        s.setDomStorageEnabled(cfg.domStorage);
+        s.setDatabaseEnabled(cfg.domStorage);
+        s.setAllowFileAccess(cfg.offline);
+        s.setAllowContentAccess(true);
+        s.setJavaScriptCanOpenWindowsAutomatically(false);
+        s.setSupportMultipleWindows(false);
+        s.setLoadsImagesAutomatically(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setBuiltInZoomControls(cfg.zoom);
+        s.setDisplayZoomControls(false);
+        // 关闭“允许双指缩放”时，必须同时关闭 supportZoom，否则双指仍能放大。
+        s.setSupportZoom(cfg.zoom);
+        s.setTextZoom(cfg.textZoom);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        if (cfg.offline) {
+            s.setAllowFileAccessFromFileURLs(true);
+            s.setAllowUniversalAccessFromFileURLs(true);
+        }
+        s.setUserAgentString(prepareUa(s.getUserAgentString()));
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
+        // 每个 WebView 各有一个桥；Activity 保存全部桥以分发拍照/选文件回调。
+        QfBridge pageBridge = new QfBridge(this, w);
+        bridges.add(pageBridge);
+        bridge = pageBridge;
+        w.setBackgroundColor(Color.TRANSPARENT);
+        w.addJavascriptInterface(pageBridge, "QfNative");
+        w.setWebViewClient(new Client());
+        w.setWebChromeClient(new Chrome());
+        w.setDownloadListener(new Download());
+    }
+
+    private String prepareUa(String base) {
+        if ("custom".equals(cfg.uaMode) && !TextUtils.isEmpty(cfg.customUa)) return cfg.customUa;
+        if ("desktop".equals(cfg.uaMode)) {
+            return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+        }
+        String ua = base == null ? "" : base;
+        ua = ua.replace("; wv", "").replace(" wv", "");
+        if (ua.contains("Version/")) {
+            ua = "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + "; " + Build.MODEL
+                    + ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+        }
+        return ua;
+    }
+
+    private class Client extends WebViewClient {
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            return handleUrl(request.getUrl());
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, String url) {
+            return handleUrl(Uri.parse(url));
+        }
+
+        private boolean handleUrl(Uri uri) {
+            if (uri == null) return false;
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
+            if (scheme.equals("http") || scheme.equals("https")) {
+                if (!cfg.allowHttp && scheme.equals("http")) {
+                    Toast.makeText(ShellActivity.this, "该应用只允许 HTTPS", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                if (cfg.externalBrowser) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                    } catch (Throwable ignored) {
+                    }
+                    return true;
+                }
+                return false;
+            }
+            if (scheme.equals("file") || scheme.equals("about") || scheme.equals("data")
+                    || scheme.equals("javascript") || scheme.equals("blob")) return false;
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, uri);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            } catch (Throwable ignored) {
+                Toast.makeText(ShellActivity.this, "无法打开外部应用", Toast.LENGTH_SHORT).show();
+            }
+            return true;
+        }
+
+        @Override
+        public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            erroredPages.remove(view);
+            if (progress != null && cfg.showProgress) {
+                progress.setVisibility(View.VISIBLE);
+                progress.setProgress(1);
+            }
+            inject(view);
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            if (progress != null) progress.setVisibility(View.GONE);
+            inject(view);
+            if (view == pages.get(current).web) dismissSplash();
+            if (pages.get(current).refresh.isRefreshing()) pages.get(current).refresh.setRefreshing(false);
+            readThemeColor(view);
+        }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            if (request == null || !request.isForMainFrame()) return;
+            showErrorOnce(view, request.getUrl() == null ? "" : request.getUrl().toString(),
+                    error == null ? "" : String.valueOf(error.getDescription()));
+        }
+
+        @Override
+        public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+            // 兼容旧回调；只处理主文档，避免某张图片失败就弹整页错误。
+            String current = view.getUrl();
+            if (failingUrl == null || current == null || !failingUrl.equals(current)) return;
+            showErrorOnce(view, failingUrl, description);
+        }
+
+        @Override
+        public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+            if (request == null || !request.isForMainFrame() || response == null) return;
+            int code = response.getStatusCode();
+            if (code >= 400) {
+                showErrorOnce(view, request.getUrl() == null ? "" : request.getUrl().toString(),
+                        "HTTP " + code + (response.getReasonPhrase() == null ? "" : " " + response.getReasonPhrase()));
+            }
+        }
+    }
+
+    private class Chrome extends WebChromeClient {
+        @Override
+        public void onProgressChanged(WebView view, int newProgress) {
+            if (progress != null && cfg.showProgress) {
+                progress.setVisibility(newProgress >= 100 ? View.GONE : View.VISIBLE);
+                progress.setProgress(newProgress);
+            }
+        }
+
+        @Override
+        public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> callback, FileChooserParams params) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
+            fileCallback = callback;
+            try {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                if (params != null && params.getAcceptTypes() != null && params.getAcceptTypes().length > 0) {
+                    String[] types = params.getAcceptTypes();
+                    if (types.length == 1 && !TextUtils.isEmpty(types[0])) i.setType(types[0]);
+                    else {
+                        i.setType("*/*");
+                        i.putExtra(Intent.EXTRA_MIME_TYPES, types);
+                    }
+                }
+                i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivityForResult(i, 4204);
+                return true;
+            } catch (Throwable t) {
+                fileCallback = null;
+                return false;
+            }
+        }
+
+        @Override
+        public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+            if (!cfg.nativeDialogs) return false;
+            new AlertDialog.Builder(ShellActivity.this)
+                    .setTitle(view.getTitle())
+                    .setMessage(message)
+                    .setPositiveButton("确定", (d, w) -> result.confirm())
+                    .setOnCancelListener(d -> result.cancel())
+                    .show();
+            return true;
+        }
+
+        @Override
+        public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+            if (!cfg.nativeDialogs) return false;
+            new AlertDialog.Builder(ShellActivity.this)
+                    .setTitle(view.getTitle())
+                    .setMessage(message)
+                    .setPositiveButton("确定", (d, w) -> result.confirm())
+                    .setNegativeButton("取消", (d, w) -> result.cancel())
+                    .setOnCancelListener(d -> result.cancel())
+                    .show();
+            return true;
+        }
+
+        @Override
+        public boolean onJsPrompt(WebView view, String url, String message, String defaultValue,
+                                  JsPromptResult result) {
+            if (!cfg.nativeDialogs) return false;
+            android.widget.EditText input = new android.widget.EditText(ShellActivity.this);
+            input.setText(defaultValue == null ? "" : defaultValue);
+            input.setSelection(input.getText().length());
+            new AlertDialog.Builder(ShellActivity.this)
+                    .setTitle(view.getTitle())
+                    .setMessage(message)
+                    .setView(input)
+                    .setPositiveButton("确定", (d, w) -> result.confirm(input.getText().toString()))
+                    .setNegativeButton("取消", (d, w) -> result.cancel())
+                    .setOnCancelListener(d -> result.cancel())
+                    .show();
+            return true;
+        }
+
+        @Override
+        public void onPermissionRequest(PermissionRequest request) {
+            if (request == null) return;
+            List<String> perms = new ArrayList<>();
+            for (String r : request.getResources()) {
+                if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) perms.add(Manifest.permission.CAMERA);
+                if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) perms.add(Manifest.permission.RECORD_AUDIO);
+            }
+            if (perms.isEmpty()) {
+                request.deny();
+                return;
+            }
+            askPermissions(perms.toArray(new String[0]),
+                    () -> request.grant(request.getResources()),
+                    request::deny);
+        }
+    }
+
+    private class Download implements DownloadListener {
+        @Override
+        public void onDownloadStart(String url, String userAgent, String contentDisposition,
+                                    String mimetype, long contentLength) {
+            if (!cfg.downloads) {
+                Toast.makeText(ShellActivity.this, "该应用未开启下载", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            try {
+                DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
+                r.setMimeType(mimetype);
+                String name = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimetype);
+                r.setTitle(name);
+                r.setDescription("正在下载");
+                r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+                r.addRequestHeader("User-Agent", userAgent == null ? prepareUa("") : userAgent);
+                String cookie = CookieManager.getInstance().getCookie(url);
+                if (!TextUtils.isEmpty(cookie)) r.addRequestHeader("Cookie", cookie);
+                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                if (dm != null) {
+                    dm.enqueue(r);
+                    Toast.makeText(ShellActivity.this, "已开始下载", Toast.LENGTH_SHORT).show();
+                }
+            } catch (Throwable t) {
+                Toast.makeText(ShellActivity.this, "下载失败", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    private void showErrorOnce(WebView view, String url, String desc) {
+        if (view == null || !erroredPages.add(view)) return;
+        try {
+            view.loadDataWithBaseURL(null, errorHtml("网页无法打开", url, desc),
+                    "text/html", "utf-8", null);
+        } catch (Throwable ignored) {
+        }
+        if (progress != null) progress.setVisibility(View.GONE);
+        Page p = pageOf(view);
+        if (p != null && p.refresh != null) p.refresh.setRefreshing(false);
+        dismissSplash();
+    }
+
+    private Page pageOf(WebView view) {
+        for (Page p : pages) if (p.web == view) return p;
+        return null;
+    }
+
+    private void inject(WebView w) {
+        try {
+            String js = QfConfig.readAsset(this, "qf/qf.js");
+            JSONObject env = new JSONObject();
+            env.put("appName", cfg.appName);
+            env.put("packageName", cfg.packageName);
+            env.put("versionName", cfg.versionName);
+            env.put("versionCode", cfg.versionCode);
+            env.put("darkMode", cfg.darkMode);
+            String prefix = "window.QF_CONFIG=" + env + ";";
+            w.evaluateJavascript(prefix + "\n" + js, null);
+            if (cfg.notifications) {
+                // 把网页 Notification API 接到本地系统通知；无服务器时无法实现远端推送。
+                w.evaluateJavascript("(function(){if(window.__qfNotifyShim)return;window.__qfNotifyShim=1;"
+                        + "function QfNotification(title,opts){opts=opts||{};"
+                        + "try{window.Qf.notify(String(title),String(opts.body||''));}catch(e){}}"
+                        + "QfNotification.permission='granted';"
+                        + "QfNotification.requestPermission=function(cb){if(cb)cb('granted');return Promise.resolve('granted');};"
+                        + "try{Object.defineProperty(QfNotification,'prototype',{value:(window.Notification&&window.Notification.prototype)||{}});}catch(e){}"
+                        + "window.Notification=QfNotification;})()", null);
+            }
+            // 降低被识别为 WebView 的概率；无法做到数学意义上的 100% 隐身。
+            w.evaluateJavascript("(function(){try{if(!window.chrome)window.chrome={runtime:{}};"
+                    + "Object.defineProperty(navigator,'webdriver',{get:function(){return false},configurable:true});}catch(e){}})()", null);
+            if (!TextUtils.isEmpty(cfg.injectCss)) {
+                String css = cfg.injectCss.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
+                w.evaluateJavascript("(function(){var s=document.createElement('style');s.textContent='"
+                        + css + "';document.documentElement.appendChild(s)})()", null);
+            }
+            if (cfg.darkMode) {
+                w.evaluateJavascript("(function(){if(document.getElementById('qf-dark'))return;"
+                        + "var s=document.createElement('style');s.id='qf-dark';"
+                        + "s.textContent='html{filter:invert(1) hue-rotate(180deg)!important;background:#111!important}"
+                        + "img,video,picture,canvas,svg,iframe{filter:invert(1) hue-rotate(180deg)!important}';"
+                        + "document.documentElement.appendChild(s)})()", null);
+            }
+            if (!TextUtils.isEmpty(cfg.injectJs)) w.evaluateJavascript(cfg.injectJs, null);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void readThemeColor(WebView w) {
+        try {
+            w.evaluateJavascript("(function(){var m=document.querySelector('meta[name=\"theme-color\"]');"
+                    + "return m?m.content:''})()", value -> {
+                if (value == null) return;
+                String s = value.replace("\"", "").trim();
+                if (s.startsWith("#") && (s.length() == 7 || s.length() == 4)) {
+                    try {
+                        int c = Color.parseColor(s);
+                        if (!cfg.fullScreen) {
+                            getWindow().setStatusBarColor(c);
+                            int flags = isLight(c) ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0;
+                            if (isLight(cfg.navColor) && Build.VERSION.SDK_INT >= 26) {
+                                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                            }
+                            getWindow().getDecorView().setSystemUiVisibility(flags);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private String errorHtml(String title, String url, String desc) {
+        if (!TextUtils.isEmpty(cfg.errorHtml)) {
+            return cfg.errorHtml.replace("{{title}}", TextUtils.isEmpty(title) ? "网页无法打开" : title)
+                    .replace("{{url}}", url == null ? "" : url)
+                    .replace("{{message}}", desc == null ? "" : desc);
+        }
+        String safeTitle = TextUtils.htmlEncode(title == null ? "网页无法打开" : title);
+        String safeUrl = TextUtils.htmlEncode(url == null ? "" : url);
+        String safeDesc = TextUtils.htmlEncode(desc == null ? "" : desc);
+        return "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                + "<style>html,body{margin:0;height:100%;font-family:-apple-system,'Segoe UI',sans-serif;background:#F7FAFF;color:#1B2430}"
+                + "body{display:flex;align-items:center;justify-content:center;padding:28px;box-sizing:border-box}"
+                + ".box{max-width:360px;text-align:center}.dot{width:62px;height:62px;border-radius:20px;background:#2F6BFF;"
+                + "display:flex;align-items:center;justify-content:center;margin:0 auto 18px;color:white;font-size:30px}"
+                + "h1{font-size:19px;margin:0 0 8px}p{font-size:13px;line-height:1.7;color:#6E7785;margin:0}"
+                + "button{margin-top:22px;border:0;border-radius:12px;background:#2F6BFF;color:white;font-size:14px;padding:11px 22px}"
+                + "</style></head><body><div class='box'><div class='dot'>!</div><h1>" + safeTitle + "</h1>"
+                + "<p>" + safeDesc + "</p><p style='margin-top:8px;word-break:break-all'>" + safeUrl + "</p>"
+                + "<button onclick='location.reload()'>重新加载</button></div></body></html>";
+    }
+
+    /** 请求系统把 4x2 小组件固定到桌面；不支持时返回 false。 */
+    public boolean createWidget() {
+        try {
+            if (Build.VERSION.SDK_INT < 26 || !cfg.widget) return false;
+            AppWidgetManager manager = AppWidgetManager.getInstance(this);
+            if (manager == null || !manager.isRequestPinAppWidgetSupported()) return false;
+            ComponentName provider = new ComponentName(this, ShellWidgetProvider.class);
+            return manager.requestPinAppWidget(provider, null, null);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void maybeCreateShortcut() {
+        try {
+            SharedPreferences sp = getSharedPreferences("qf_shell", MODE_PRIVATE);
+            if (sp.getBoolean("shortcut_requested", false)) return;
+            createShortcut();
+            sp.edit().putBoolean("shortcut_requested", true).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 请求系统添加桌面快捷方式；是否出现确认框由桌面决定。 */
+    public boolean createShortcut() {
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                ShortcutManager sm = (ShortcutManager) getSystemService(SHORTCUT_SERVICE);
+                if (sm == null || !sm.isRequestPinShortcutSupported()) return false;
+                Intent launch = new Intent(this, ShellActivity.class);
+                launch.setAction(Intent.ACTION_MAIN);
+                launch.addCategory(Intent.CATEGORY_LAUNCHER);
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                ShortcutInfo info = new ShortcutInfo.Builder(this, "qf_webapp")
+                        .setShortLabel(cfg.appName)
+                        .setLongLabel(cfg.appName)
+                        .setIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
+                        .setIntent(launch)
+                        .build();
+                return sm.requestPinShortcut(info, null);
+            }
+            Intent launch = new Intent(this, ShellActivity.class);
+            launch.setAction(Intent.ACTION_MAIN);
+            launch.addCategory(Intent.CATEGORY_LAUNCHER);
+            Intent add = new Intent("com.android.launcher.action.INSTALL_SHORTCUT");
+            add.putExtra(Intent.EXTRA_SHORTCUT_INTENT, launch);
+            add.putExtra(Intent.EXTRA_SHORTCUT_NAME, cfg.appName);
+            add.putExtra(Intent.EXTRA_SHORTCUT_ICON_RESOURCE,
+                    Intent.ShortcutIconResource.fromContext(this, R.mipmap.ic_launcher));
+            add.putExtra("duplicate", false);
+            sendBroadcast(add);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private View buildSplash() {
+        FrameLayout s = new FrameLayout(this);
+        s.setBackgroundColor(cfg.splashBg);
+
+        boolean hasImage = false;
+        try (InputStream in = getAssets().open("qf/splash.png")) {
+            Bitmap b = BitmapFactory.decodeStream(in);
+            if (b != null) {
+                ImageView bg = new ImageView(this);
+                bg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                bg.setImageBitmap(b);
+                s.addView(bg, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                hasImage = true;
+            }
+        } catch (Throwable ignored) {
+        }
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER);
+
+        if (hasImage) {
+            // 启动图铺满后，再加底部渐暗层和名称，保证浅色图片上也看得清。
+            View scrim = new View(this);
+            GradientDrawable gd = new GradientDrawable(
+                    GradientDrawable.Orientation.BOTTOM_TOP,
+                    new int[]{0xB3000000, 0x00000000});
+            scrim.setBackground(gd);
+            FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(180));
+            slp.gravity = Gravity.BOTTOM;
+            s.addView(scrim, slp);
+        } else {
+            ImageView icon = new ImageView(this);
+            try {
+                icon.setImageResource(R.mipmap.ic_launcher);
+                icon.setBackgroundColor(Color.TRANSPARENT);
+                icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            } catch (Throwable ignored) {
+            }
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(84), dp(84));
+            ilp.gravity = Gravity.CENTER_HORIZONTAL;
+            col.addView(icon, ilp);
+        }
+
+        TextView name = new TextView(this);
+        name.setText(cfg.appName);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        name.setTextColor(Color.WHITE);
+        name.setShadowLayer(dp(8), 0, dp(2), 0x66000000);
+        name.setTypeface(null, Typeface.BOLD);
+        name.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.topMargin = hasImage ? 0 : dp(20);
+        nlp.gravity = Gravity.CENTER_HORIZONTAL;
+        col.addView(name, nlp);
+
+        TextView tip = new TextView(this);
+        tip.setText("青枫网页应用");
+        tip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tip.setTextColor(0xCCFFFFFF);
+        tip.setShadowLayer(dp(6), 0, dp(1), 0x66000000);
+        tip.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(8);
+        tlp.gravity = Gravity.CENTER_HORIZONTAL;
+        col.addView(tip, tlp);
+
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.gravity = hasImage ? (Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL) : Gravity.CENTER;
+        if (hasImage) clp.bottomMargin = dp(56);
+        s.addView(col, clp);
+        s.setOnClickListener(v -> dismissSplash());
+        return s;
+    }
+
+    private void dismissSplash() {
+        if (splashDone) return;
+        splashDone = true;
+        if (splash != null) {
+            splash.animate().alpha(0f).setDuration(180).withEndAction(() -> {
+                try {
+                    root.removeView(splash);
+                } catch (Throwable ignored) {
+                }
+                splash = null;
+            }).start();
+        }
+    }
+
+    public void askPermissions(String[] perms, Runnable granted, Runnable denied) {
+        Runnable work = () -> askPermissionsOnUi(perms, granted, denied);
+        if (Looper.myLooper() == Looper.getMainLooper()) work.run();
+        else runOnUiThread(work);
+    }
+
+    private void askPermissionsOnUi(String[] perms, Runnable granted, Runnable denied) {
+        List<String> need = new ArrayList<>();
+        if (perms != null) {
+            for (String p : perms) {
+                if (!TextUtils.isEmpty(p) && ContextCompat.checkSelfPermission(this, p) != PackageManager.PERMISSION_GRANTED) {
+                    need.add(p);
+                }
+            }
+        }
+        if (need.isEmpty()) {
+            if (granted != null) granted.run();
+            return;
+        }
+        pendingPermGrant = granted;
+        pendingPermDenied = denied;
+        try {
+            requestPermissions(need.toArray(new String[0]), 4301);
+        } catch (Throwable t) {
+            pendingPermGrant = null;
+            pendingPermDenied = null;
+            if (denied != null) denied.run();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != 4301) return;
+        boolean all = true;
+        for (int r : grantResults) {
+            if (r != PackageManager.PERMISSION_GRANTED) {
+                all = false;
+                break;
+            }
+        }
+        Runnable g = pendingPermGrant;
+        Runnable d = pendingPermDenied;
+        pendingPermGrant = null;
+        pendingPermDenied = null;
+        if (all) {
+            if (g != null) g.run();
+        } else {
+            if (d != null) d.run();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 4204 && fileCallback != null) {
+            Uri[] uris = null;
+            if (resultCode == RESULT_OK && data != null) {
+                if (data.getClipData() != null) {
+                    int count = data.getClipData().getItemCount();
+                    uris = new Uri[count];
+                    for (int i = 0; i < count; i++) uris[i] = data.getClipData().getItemAt(i).getUri();
+                } else if (data.getData() != null) {
+                    uris = new Uri[]{data.getData()};
+                }
+            }
+            fileCallback.onReceiveValue(uris);
+            fileCallback = null;
+            return;
+        }
+        for (QfBridge b : bridges) b.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
+    public void onBackPressed() {
+        Page p = pages.isEmpty() ? null : pages.get(current);
+        if (p != null && p.web != null && p.web.canGoBack()) {
+            p.web.goBack();
+            return;
+        }
+        if (pages.size() > 1 && current != 0) {
+            select(0, false);
+            return;
+        }
+        switch (cfg.backBehavior == null ? "confirm" : cfg.backBehavior) {
+            case "minimize":
+                moveTaskToBack(true);
+                break;
+            case "exit":
+                finish();
+                break;
+            default:
+                new AlertDialog.Builder(this)
+                        .setTitle("退出应用")
+                        .setMessage("确定要退出吗？")
+                        .setPositiveButton("退出", (d, w) -> finish())
+                        .setNegativeButton("取消", null)
+                        .show();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent != null && intent.getData() != null && pages.size() > 0) {
+            pages.get(current).web.loadUrl(intent.getData().toString());
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        for (QfBridge b : bridges) {
+            try {
+                b.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        for (Page p : pages) {
+            try {
+                p.web.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+        super.onDestroy();
+    }
+
+    private int dp(int v) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    private static boolean isLight(int color) {
+        double y = (0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color)) / 255.0;
+        return y > 0.65;
+    }
+}

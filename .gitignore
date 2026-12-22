@@ -18,3 +18,5 @@ app/build
 
 # 私有测试版专用源码，不进入公开仓库
 /app/src/debug/
+
+/packer-shell/build

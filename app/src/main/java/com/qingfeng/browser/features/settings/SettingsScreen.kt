@@ -384,6 +384,8 @@ fun SettingsScreen() {
             SettingGroup(title = L("扩展与高级")) {
                 SettingRow(L("用户脚本"), onClick = { Router.push("userscripts") }, leading = { Icon("script", tint = c.primary, size = 22.dp) })
                 Divider()
+                SettingRow(L("网页打包"), onClick = { Router.push("app_packer") }, leading = { Icon("apk", tint = c.primary, size = 22.dp) })
+                Divider()
                 SwitchRow(L("RSS 订阅"), s.rssEnabled, { v -> upd { it.copy(rssEnabled = v) } })
                 SettingRow(L("RSS 订阅源管理"), onClick = { Router.push("rss") }, leading = { Icon("rss", tint = c.primary, size = 22.dp) })
                 Divider()

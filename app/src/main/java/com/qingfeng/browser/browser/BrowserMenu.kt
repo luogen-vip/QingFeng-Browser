@@ -93,6 +93,10 @@ fun BrowserMenuSheet(tab: Tab) {
             }, keepOpen = true),
             MenuEntry("refresh", if (page.loading) L("停止加载") else L("刷新"), { if (page.loading) Tabs.nav(tab, "stop") else Tabs.nav(tab, "reload") }, show = hasPage),
             MenuEntry("share", L("分享网页"), { shareText(App.ctx, page.url) }, show = hasPage),
+            MenuEntry("apk", L("网页打包"), {
+                BrowserUi.menu.value = false
+                Router.push("app_packer", mapOf("url" to page.url, "title" to page.title))
+            }, show = hasPage),
             MenuEntry("copy", L("复制链接"), { copyToClipboard(App.ctx, page.url) }, show = hasPage),
             MenuEntry("open_in_new", L("新标签打开"), { Tabs.newTab(page.url) }, show = hasPage),
             MenuEntry("home", L("添加到桌面"), {

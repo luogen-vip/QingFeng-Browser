@@ -1,0 +1,831 @@
+package com.qingfeng.browser.features.packer
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.qingfeng.browser.core.ImageDecode
+import com.qingfeng.browser.core.L
+import com.qingfeng.browser.core.Router
+import com.qingfeng.browser.core.Toasts
+import com.qingfeng.browser.ui.ActionBar
+import com.qingfeng.browser.ui.BtnStyle
+import com.qingfeng.browser.ui.ConfirmDialog
+import com.qingfeng.browser.ui.Divider
+import com.qingfeng.browser.ui.ListMenu
+import com.qingfeng.browser.ui.MenuEntry
+import com.qingfeng.browser.ui.ProgressLine
+import com.qingfeng.browser.ui.QButton
+import com.qingfeng.browser.ui.QDialog
+import com.qingfeng.browser.ui.QIconButton
+import com.qingfeng.browser.ui.QSlider
+import com.qingfeng.browser.ui.QText
+import com.qingfeng.browser.ui.QTextField
+import com.qingfeng.browser.ui.Segmented
+import com.qingfeng.browser.ui.SettingGroup
+import com.qingfeng.browser.ui.SwitchRow
+import com.qingfeng.browser.ui.glassSurface
+import com.qingfeng.browser.ui.tap
+import com.qingfeng.browser.ui.theme.colors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.roundToInt
+
+@Composable
+fun PackerConfigScreen(args: Map<String, String>) {
+    val ctx = LocalContext.current
+    val c = colors()
+    val scope = rememberCoroutineScope()
+    val id = args["id"].orEmpty()
+    val record = remember(id) { PackStore.get(id) }
+    if (record == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            QText(L("打包记录不存在"), color = c.sub, fontSize = 14.sp)
+        }
+        return
+    }
+    var cfg by remember(id) { mutableStateOf(record.config.copy()) }
+    var progress by remember { mutableStateOf(PackProgress()) }
+    var building by remember { mutableStateOf(record.status == "building") }
+    var errorText by remember { mutableStateOf(record.error) }
+    var permissionDialog by remember { mutableStateOf(false) }
+    var warnings by remember { mutableStateOf<List<String>?>(null) }
+    var done by remember { mutableStateOf<PackRecord?>(null) }
+    var aliasChoices by remember { mutableStateOf<List<KeyDescriptor>?>(null) }
+    var aliasError by remember { mutableStateOf("") }
+    var iconBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var iconTick by remember { mutableStateOf(0) }
+    var splashBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var splashTick by remember { mutableStateOf(0) }
+    var packageTip by remember { mutableStateOf("") }
+    var confirmDeleteKey by remember { mutableStateOf(false) }
+
+    fun save() {
+        record.config = cfg
+        PackStore.update(record)
+    }
+
+    fun doBuild() {
+        save()
+        record.status = "building"
+        record.error = ""
+        PackStore.update(record)
+        building = true
+        progress = PackProgress("准备", 2, "")
+        scope.launch {
+            try {
+                val res = PackEngine.build(ctx, record) { p ->
+                    scope.launch(Dispatchers.Main) { progress = p }
+                }
+                PackStore.update(res)
+                done = res
+                building = false
+            } catch (t: Throwable) {
+                record.status = "failed"
+                record.error = t.message ?: L("打包失败")
+                PackStore.update(record)
+                errorText = record.error
+                building = false
+                progress = PackProgress()
+            }
+        }
+    }
+
+    fun startBuild() {
+        try {
+            PackEngine.validate(cfg)
+        } catch (t: Throwable) {
+            Toasts.show(t.message ?: L("配置不完整"))
+            return
+        }
+        scope.launch {
+            val pre = withContext(Dispatchers.IO) { PackPreflight.inspect(ctx, cfg) }
+            val list = pre.warnings.toMutableList()
+            if (record.builtPackage.isNotBlank() && cfg.packageName != record.builtPackage) {
+                list += L("包名已修改：会生成一个新应用，不会覆盖原来的安装包。")
+            }
+            if (pre.blocking.isNotBlank()) {
+                Toasts.show(pre.blocking)
+                return@launch
+            }
+            if (list.isEmpty()) doBuild() else warnings = list
+        }
+    }
+
+    val iconPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val b = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                }.getOrNull()
+            }
+            if (b == null) {
+                Toasts.show(L("无法读取这张图片，请换一张"))
+                return@launch
+            }
+            val out = PackStore.iconFile(record.id)
+            out.parentFile?.mkdirs()
+            withContext(Dispatchers.IO) {
+                out.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            cfg = cfg.copy(iconPath = out.absolutePath, iconAuto = false)
+            iconBitmap = b
+            iconTick++
+        }
+    }
+
+    val splashPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val b = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                }.getOrNull()
+            }
+            if (b == null) {
+                Toasts.show(L("无法读取这张图片，请换一张"))
+                return@launch
+            }
+            val out = PackStore.splashFile(record.id)
+            out.parentFile?.mkdirs()
+            withContext(Dispatchers.IO) {
+                out.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 96, it) }
+            }
+            cfg = cfg.copy(splashPath = out.absolutePath)
+            splashBitmap = b
+            splashTick++
+        }
+    }
+
+    val keyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val tmp = File(ctx.cacheDir, "keystore-pick-${System.currentTimeMillis()}")
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.openInputStream(uri)?.use { input ->
+                        tmp.outputStream().use { input.copyTo(it) }
+                    }
+                    val copied = PackerKeystore.copyInto(ctx, tmp)
+                    tmp.delete()
+                    copied
+                }.getOrNull()
+            }
+            if (ok == null) {
+                Toasts.show(L("无法读取密钥库文件"))
+                return@launch
+            }
+            cfg = cfg.copy(keystorePath = ok.absolutePath, signingMode = "custom", keyAlias = "")
+            aliasError = ""
+            Toasts.show(L("密钥库已导入，请填写密码并读取别名"))
+        }
+    }
+
+    fun loadAliases() {
+        if (cfg.keystorePath.isBlank()) {
+            Toasts.show(L("请先导入密钥库"))
+            return
+        }
+        scope.launch {
+            val list = withContext(Dispatchers.IO) {
+                runCatching {
+                    PackerKeystore.inspect(File(cfg.keystorePath), cfg.storePassword, cfg.keyPassword)
+                }
+            }
+            val ok = list.getOrNull()
+            if (ok.isNullOrEmpty()) {
+                aliasError = list.exceptionOrNull()?.message ?: L("密钥库里没有可用私钥")
+                Toasts.show(aliasError)
+            } else {
+                if (ok.size == 1) cfg = cfg.copy(keyAlias = ok.first().alias)
+                aliasChoices = ok
+                aliasError = ""
+            }
+        }
+    }
+
+    LaunchedEffect(cfg.iconPath, iconTick) {
+        iconBitmap = if (cfg.iconPath.isNotBlank()) withContext(Dispatchers.IO) { ImageDecode.decode(File(cfg.iconPath)) } else null
+    }
+
+    LaunchedEffect(cfg.splashPath, splashTick) {
+        splashBitmap = if (cfg.splashPath.isNotBlank()) withContext(Dispatchers.IO) { ImageDecode.decode(File(cfg.splashPath)) } else null
+    }
+
+    // 首次打开草稿时读取网页标题、theme-color 与 PWA 图标；只补空值，不覆盖用户已经输入的内容。
+    LaunchedEffect(record.id) {
+        if (record.status != "draft" || cfg.url.isBlank()) return@LaunchedEffect
+        val probe = withContext(Dispatchers.IO) { PackProbe.read(cfg.url) }
+        if (probe == null) return@LaunchedEffect
+        val newName = cfg.appName.takeIf { it.isNotBlank() && it != L("网页应用") }
+            ?: probe.manifestName.ifBlank { probe.title }.trim().take(24)
+        val newTheme = if (cfg.themeColor.equals("#2F6BFF", true) && probe.themeColor.isNotBlank()) probe.themeColor else cfg.themeColor
+        val newSplash = if (cfg.splashColor.equals("#2F6BFF", true) && probe.themeColor.isNotBlank()) probe.themeColor else cfg.splashColor
+        var newIcon = cfg.iconPath
+        if (newIcon.isBlank() && probe.icon != null) {
+            val f = PackStore.iconFile(record.id)
+            f.parentFile?.mkdirs()
+            runCatching { f.writeBytes(probe.icon) }
+            if (f.exists() && f.length() > 0) newIcon = f.absolutePath
+        }
+        cfg = cfg.copy(
+            appName = newName.ifBlank { cfg.appName },
+            themeColor = newTheme,
+            splashColor = newSplash,
+            iconPath = newIcon,
+            iconAuto = if (newIcon.isBlank()) cfg.iconAuto else false,
+        )
+    }
+
+    BackHandler { save(); Router.pop() }
+
+    Column(Modifier.fillMaxSize()) {
+        ActionBar(L("编辑后打包"), { save(); Router.pop() }, actions = {
+            QButton(L("保存"), { save(); Toasts.show(L("配置已保存")) }, style = BtnStyle.Text, height = 36.dp, fontSize = 13.sp)
+        })
+
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 100.dp),
+        ) {
+            if (record.status == "built") {
+                BuiltBanner(record, onInstall = {
+                    val msg = PackInstall.install(ctx, record)
+                    if (msg != null) Toasts.show(msg)
+                }, onShare = {
+                    val msg = PackShare.share(ctx, record)
+                    if (msg != null) Toasts.show(msg)
+                })
+            }
+
+            if (record.status == "failed" && errorText.isNotBlank()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(c.danger.copy(alpha = 0.08f))
+                        .padding(12.dp),
+                ) {
+                    QText(L("上次打包失败"), color = c.danger, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(3.dp))
+                    QText(errorText, color = c.danger, fontSize = 12.sp)
+                }
+            }
+
+            SettingGroup(title = L("基本信息")) {
+                Column(Modifier.padding(14.dp)) {
+                    Field(L("网页地址"), cfg.url, { cfg = cfg.copy(url = it) }, "https://example.com", KeyboardType.Uri)
+                    Spacer(Modifier.height(10.dp))
+                    Field(L("应用名称"), cfg.appName, { cfg = cfg.copy(appName = it) }, L("显示在桌面上的名字"))
+                    Spacer(Modifier.height(4.dp))
+                    QText(L("建议 2~10 个字，太长会被桌面截断。"), color = c.sub, fontSize = 11.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Field(
+                        L("包名"), cfg.packageName, {
+                            cfg = cfg.copy(packageName = it.trim())
+                            packageTip = if (it.isNotBlank() && !PackEngine.validPackage(it.trim())) L("包名格式不正确") else ""
+                        },
+                        "com.example.app", KeyboardType.Ascii,
+                        trailing = {
+                            QIconButton("refresh", {
+                                cfg = cfg.copy(packageName = PackEngine.randomPackage())
+                                packageTip = ""
+                            }, size = 28.dp, iconSize = 17.dp)
+                        },
+                    )
+                    if (packageTip.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        QText(packageTip, color = c.danger, fontSize = 11.sp)
+                    } else {
+                        Spacer(Modifier.height(3.dp))
+                        QText(L("同一包名只能覆盖同签名的应用；不同签名会安装冲突。"), color = c.sub, fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Field(L("版本名称"), cfg.versionName, { cfg = cfg.copy(versionName = it) }, "1.0.0")
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Field(
+                                L("版本号"), cfg.versionCode.toString(),
+                                { n -> cfg = cfg.copy(versionCode = n.filter { it.isDigit() }.toIntOrNull() ?: cfg.versionCode) },
+                                "1", KeyboardType.Number,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    QText(L("屏幕方向"), color = c.sub, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Segmented(
+                        listOf(L("自动"), L("竖屏"), L("横屏")),
+                        when (cfg.orientation) { "portrait" -> 1; "landscape" -> 2; else -> 0 },
+                        { i -> cfg = cfg.copy(orientation = when (i) { 1 -> "portrait"; 2 -> "landscape"; else -> "auto" }) },
+                    )
+                }
+            }
+
+            SettingGroup(title = L("图标与启动图")) {
+                Column(Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(64.dp).clip(RoundedCornerShape(16.dp))
+                                .background(Brush.linearGradient(listOf(parseColor(cfg.themeColor), c.primaryAlt))),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val bmp = iconBitmap
+                            if (bmp != null) {
+                                Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize())
+                            } else {
+                                com.qingfeng.browser.ui.Icon("apk", tint = Color.White, size = 30.dp)
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            QText(if (cfg.iconAuto) L("自动抓取网站图标") else L("使用自定义图标"), fontSize = 14.sp)
+                            Spacer(Modifier.height(3.dp))
+                            QText(
+                                if (cfg.iconPath.isBlank()) L("打包时会从网站 favicon / touch icon 自动抓取，失败则用首字母图标。")
+                                else L("已选择本地图片，会自动生成自适应图标和圆形图标。"),
+                                color = c.sub, fontSize = 11.sp, maxLines = 3,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        QButton(L("选择"), { iconPicker.launch(arrayOf("image/*")) }, style = BtnStyle.Outline, height = 34.dp, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    SwitchRow(
+                        L("自动抓取网站图标"),
+                        cfg.iconAuto,
+                        { cfg = cfg.copy(iconAuto = it) },
+                        summary = L("关闭后优先使用自定义图标；没有自定义图时使用应用名首字母生成。"),
+                    )
+                    if (cfg.iconPath.isNotBlank()) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            QText(File(cfg.iconPath).name, color = c.sub, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                            QText(L("清除"), color = c.primary, fontSize = 12.sp, modifier = Modifier.tap {
+                                val old = cfg.iconPath
+                                cfg = cfg.copy(iconPath = "", iconAuto = true)
+                                runCatching { File(old).delete() }
+                                iconBitmap = null
+                            })
+                        }
+                    }
+                    Divider(Modifier.padding(vertical = 10.dp))
+                    SwitchRow(L("显示启动页"), cfg.splash, { cfg = cfg.copy(splash = it) }, summary = L("冷启动时显示应用图标和名称，减少白屏。"))
+                    if (cfg.splash) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))
+                                    .background(parseColor(cfg.splashColor)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val bmp = splashBitmap
+                                if (bmp != null) Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize())
+                                else com.qingfeng.browser.ui.Icon("image", tint = Color.White, size = 28.dp)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                QText(if (cfg.splashPath.isBlank()) L("启动图（可选）") else L("已选择启动图"), fontSize = 14.sp)
+                                Spacer(Modifier.height(3.dp))
+                                QText(L("不选时使用应用图标；建议竖图 1080x1920。"), color = c.sub, fontSize = 11.sp)
+                            }
+                            QButton(L("选择"), { splashPicker.launch(arrayOf("image/*")) }, style = BtnStyle.Outline, height = 34.dp, fontSize = 12.sp)
+                        }
+                        if (cfg.splashPath.isNotBlank()) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                QText(File(cfg.splashPath).name, color = c.sub, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                                QText(L("清除"), color = c.primary, fontSize = 12.sp, modifier = Modifier.tap {
+                                    val old = cfg.splashPath
+                                    cfg = cfg.copy(splashPath = "")
+                                    runCatching { File(old).delete() }
+                                    splashBitmap = null
+                                })
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    QText(L("主题色"), color = c.sub, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    ColorPicker(cfg.themeColor, { cfg = cfg.copy(themeColor = it) })
+                    Spacer(Modifier.height(10.dp))
+                    QText(L("启动背景色"), color = c.sub, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    ColorPicker(cfg.splashColor, { cfg = cfg.copy(splashColor = it) })
+                    Spacer(Modifier.height(10.dp))
+                    QText(L("底部导航/系统导航栏颜色"), color = c.sub, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    ColorPicker(cfg.navColor, { cfg = cfg.copy(navColor = it) })
+                }
+            }
+
+            SettingGroup(title = L("权限")) {
+                Column(Modifier.padding(14.dp)) {
+                    Row(Modifier.fillMaxWidth().tap { permissionDialog = true }, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            QText(L("已选择 ${cfg.permissions.size} 项权限"), fontSize = 14.sp)
+                            Spacer(Modifier.height(2.dp))
+                            QText(L("相机、相册、录音、定位、存储、通知、蓝牙、短信等，全部可勾选。"), color = c.sub, fontSize = 11.sp)
+                        }
+                        com.qingfeng.browser.ui.Icon("chevron_right", tint = c.sub, size = 18.dp)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Field(
+                        L("额外权限（逗号分隔）"), cfg.customPermissions.joinToString(","),
+                        { cfg = cfg.copy(customPermissions = it.split(',', '，').map { s -> s.trim() }.filter { s -> s.isNotBlank() }) },
+                        "android.permission.XXX, android.permission.YYY", KeyboardType.Ascii,
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    QText(L("额外权限只写完整名称；不确定就不要填。"), color = c.sub, fontSize = 11.sp)
+                }
+            }
+
+            SettingGroup(title = L("原生体验")) {
+                Column {
+                    SwitchRow(L("下拉刷新"), cfg.pullRefresh, { cfg = cfg.copy(pullRefresh = it) }, summary = L("网页到顶部后下拉触发刷新。"))
+                    SwitchRow(L("顶部细进度条"), cfg.showProgress, { cfg = cfg.copy(showProgress = it) })
+                    SwitchRow(L("允许双指缩放"), cfg.zoom, { cfg = cfg.copy(zoom = it) })
+                    SwitchRow(L("启用 JavaScript"), cfg.javaScript, { cfg = cfg.copy(javaScript = it) })
+                    SwitchRow(L("DOM 存储"), cfg.domStorage, { cfg = cfg.copy(domStorage = it) }, summary = L("关闭后部分网站无法登录或保存状态。"))
+                    SwitchRow(L("网页深色模式"), cfg.darkMode, { cfg = cfg.copy(darkMode = it) }, summary = L("强制网页使用深色配色，不是所有网站都适配。"))
+                    SwitchRow(L("保持屏幕常亮"), cfg.keepScreenOn, { cfg = cfg.copy(keepScreenOn = it) })
+                    SwitchRow(L("沉浸式全屏"), cfg.fullScreen, { cfg = cfg.copy(fullScreen = it) }, summary = L("隐藏状态栏和导航栏，适合视频、游戏类网页。"))
+                    SwitchRow(L("原生弹窗"), cfg.nativeDialogs, { cfg = cfg.copy(nativeDialogs = it) }, summary = L("把网页 alert/confirm/prompt 换成系统风格弹窗。"))
+                    SwitchRow(L("允许 HTTP 明文"), cfg.allowHttp, { cfg = cfg.copy(allowHttp = it) }, summary = L("部分老网站只有 http，开启后才能打开。"))
+                    SwitchRow(L("通知"), cfg.notifications, { cfg = cfg.copy(notifications = it) }, summary = L("网页调用通知时使用系统通知；无服务器时只能是本地通知。"))
+                    SwitchRow(L("创建桌面快捷方式"), cfg.autoShortcut, { cfg = cfg.copy(autoShortcut = it) }, summary = L("首次启动时请求系统添加桌面快捷方式，部分桌面不会弹出确认框。"))
+                    SwitchRow(L("桌面小组件"), cfg.widget, { cfg = cfg.copy(widget = it) }, summary = L("在桌面添加 4x2 小组件，显示应用图标和名称，点击直接打开。"))
+                    SwitchRow(L("下载管理"), cfg.downloads, { cfg = cfg.copy(downloads = it) }, summary = L("支持网页下载文件并打开系统安装器。"))
+                    SwitchRow(L("外部链接用系统浏览器"), cfg.externalBrowser, { cfg = cfg.copy(externalBrowser = it) })
+                    Divider(Modifier.padding(vertical = 8.dp))
+                    QText(L("返回键行为"), color = c.sub, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Segmented(
+                        listOf(L("确认退出"), L("直接退出"), L("最小化")),
+                        when (cfg.backBehavior) { "exit" -> 1; "minimize" -> 2; else -> 0 },
+                        { i -> cfg = cfg.copy(backBehavior = when (i) { 1 -> "exit"; 2 -> "minimize"; else -> "confirm" }) },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    QText(L("文字缩放 ${cfg.textZoom}%"), color = c.sub, fontSize = 12.sp)
+                    QSlider(
+                        (cfg.textZoom / 100f).coerceIn(0.8f, 1.5f),
+                        { cfg = cfg.copy(textZoom = (it * 100).roundToInt()) },
+                        valueRange = 0.8f..1.5f,
+                    )
+                }
+            }
+
+            SettingGroup(title = L("浏览器标识 UA")) {
+                Column(Modifier.padding(14.dp)) {
+                    Segmented(
+                        listOf(L("手机"), L("电脑"), L("自定义")),
+                        when (cfg.uaMode) { "desktop" -> 1; "custom" -> 2; else -> 0 },
+                        { i -> cfg = cfg.copy(uaMode = when (i) { 1 -> "desktop"; 2 -> "custom"; else -> "mobile" }) },
+                    )
+                    if (cfg.uaMode == "custom") {
+                        Spacer(Modifier.height(8.dp))
+                        Field(L("自定义 UA"), cfg.customUa, { cfg = cfg.copy(customUa = it) }, "Mozilla/5.0 ...", KeyboardType.Ascii)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    QText(L("壳端会去掉 WebView 的 “; wv” 标记，并注入少量指纹补丁；但无法保证 100% 不被网站识别为 WebView。"), color = c.sub, fontSize = 11.sp)
+                }
+            }
+
+            SettingGroup(title = L("底部导航（多页应用）")) {
+                Column(Modifier.padding(14.dp)) {
+                    cfg.bottomNav.forEachIndexed { i, nav ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(0.34f)) {
+                                Field(L("名称"), nav.label, { v ->
+                                    cfg = cfg.copy(bottomNav = cfg.bottomNav.toMutableList().also { it[i] = nav.copy(label = v) })
+                                }, L("主页"))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(0.66f)) {
+                                Field(L("网址"), nav.url, { v ->
+                                    cfg = cfg.copy(bottomNav = cfg.bottomNav.toMutableList().also { it[i] = nav.copy(url = v) })
+                                }, "https://...")
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            QIconButton("trash", {
+                                cfg = cfg.copy(bottomNav = cfg.bottomNav.filterIndexed { index, _ -> index != i })
+                            }, size = 30.dp, iconSize = 16.dp)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    if (cfg.bottomNav.size < 5) {
+                        QButton(L("添加一页"), {
+                            cfg = cfg.copy(bottomNav = cfg.bottomNav + PackNav(L("页面"), ""))
+                        }, style = BtnStyle.Outline, height = 36.dp, fontSize = 12.sp, icon = "plus")
+                    }
+                    if (cfg.bottomNav.isEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        QText(L("不添加时默认只显示主页，没有底部导航。最多 5 页。"), color = c.sub, fontSize = 11.sp)
+                    }
+                }
+            }
+
+            SettingGroup(title = L("高级注入与离线")) {
+                Column(Modifier.padding(14.dp)) {
+                    SwitchRow(L("抓取静态离线资源"), cfg.offline, { cfg = cfg.copy(offline = it) }, summary = L("保存首页、CSS、JS、图片；动态接口、登录态页面无法完整离线。"))
+                    Spacer(Modifier.height(10.dp))
+                    Field(L("注入 CSS"), cfg.injectCss, { cfg = cfg.copy(injectCss = it) }, "body{...}", KeyboardType.Ascii, singleLine = false, maxLines = 5)
+                    Spacer(Modifier.height(10.dp))
+                    Field(L("注入 JavaScript"), cfg.injectJs, { cfg = cfg.copy(injectJs = it) }, "(function(){ ... })()", KeyboardType.Ascii, singleLine = false, maxLines = 6)
+                    Spacer(Modifier.height(10.dp))
+                    Field(L("自定义错误页 HTML"), cfg.errorHtml, { cfg = cfg.copy(errorHtml = it) }, "<html>...</html>", KeyboardType.Ascii, singleLine = false, maxLines = 6)
+                    Spacer(Modifier.height(5.dp))
+                    QText(L("留空时使用壳内置的深色错误页；填写后会完整替换系统 WebView 错误页。"), color = c.sub, fontSize = 11.sp)
+                }
+            }
+
+            SettingGroup(title = L("签名")) {
+                Column(Modifier.padding(14.dp)) {
+                    Segmented(
+                        listOf(L("正式版"), L("调试版")),
+                        if (cfg.buildType == "debug") 1 else 0,
+                        { i -> cfg = cfg.copy(buildType = if (i == 1) "debug" else "release") },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    if (cfg.buildType == "debug") {
+                        QText(L("调试版使用内置调试证书，方便覆盖安装测试；正式分发请切回正式版。"), color = c.sub, fontSize = 11.sp)
+                    } else {
+                        Segmented(
+                            listOf(L("默认签名"), L("自定义密钥库")),
+                            if (cfg.signingMode == "custom") 1 else 0,
+                            { i -> cfg = cfg.copy(signingMode = if (i == 1) "custom" else "default") },
+                        )
+                    }
+                    if (cfg.buildType != "debug" && cfg.signingMode == "custom") {
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                QText(if (cfg.keystorePath.isBlank()) L("未导入密钥库") else File(cfg.keystorePath).name, fontSize = 13.sp, maxLines = 1)
+                                Spacer(Modifier.height(2.dp))
+                                QText(L("支持 .jks / .p12 / .bks；证书密码和私钥密码可以不同。"), color = c.sub, fontSize = 11.sp)
+                            }
+                            QButton(L("导入"), { keyPicker.launch(arrayOf("*/*")) }, style = BtnStyle.Outline, height = 34.dp, fontSize = 12.sp)
+                        }
+                        if (cfg.keystorePath.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(Modifier.weight(1f)) {
+                                    Field(L("证书库密码"), cfg.storePassword, { cfg = cfg.copy(storePassword = it) }, L("store password"), KeyboardType.Password, isPassword = true)
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Field(L("私钥密码"), cfg.keyPassword, { cfg = cfg.copy(keyPassword = it) }, L("留空同证书库密码"), KeyboardType.Password, isPassword = true)
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Field(L("别名"), cfg.keyAlias, { cfg = cfg.copy(keyAlias = it) }, L("留空自动选择唯一别名"), KeyboardType.Ascii)
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                QButton(L("读取别名"), { loadAliases() }, style = BtnStyle.Outline, height = 44.dp, fontSize = 12.sp)
+                            }
+                            if (aliasError.isNotBlank()) {
+                                Spacer(Modifier.height(5.dp))
+                                QText(aliasError, color = c.danger, fontSize = 11.sp)
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                QText(L("证书指纹会写入打包记录，安装时用于检测签名冲突。"), color = c.sub, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                                QText(L("删除密钥"), color = c.danger, fontSize = 11.sp, modifier = Modifier.tap { confirmDeleteKey = true })
+                            }
+                        }
+                    }
+                    if (cfg.buildType != "debug" && cfg.signingMode != "custom") {
+                        Spacer(Modifier.height(8.dp))
+                        QText(L("默认签名是公开的共享证书，仅用于方便安装；上架应用商店请使用自己的密钥库。"), color = c.sub, fontSize = 11.sp)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+        }
+
+        Column(
+            Modifier.fillMaxWidth().background(c.card.copy(alpha = 0.96f)).padding(12.dp).navigationBarsPadding(),
+        ) {
+            if (building) {
+                QText("${progress.phase}  ${progress.percent}%", fontSize = 12.sp, color = c.sub)
+                Spacer(Modifier.height(5.dp))
+                ProgressLine(progress.percent / 100f)
+                Spacer(Modifier.height(3.dp))
+                QText(progress.detail, fontSize = 11.sp, color = c.sub, maxLines = 1)
+                Spacer(Modifier.height(8.dp))
+            }
+            QButton(
+                if (building) L("正在打包…") else L("开始打包 APK"),
+                { startBuild() },
+                Modifier.fillMaxWidth(),
+                style = BtnStyle.Primary,
+                enabled = !building,
+                height = 46.dp,
+                icon = if (building) null else "apk",
+            )
+            Spacer(Modifier.height(4.dp))
+            QText(L("全部在本机完成：不需要服务器，不上传网页内容。"), color = c.sub, fontSize = 10.5.sp)
+        }
+    }
+
+    if (permissionDialog) {
+        PackerPermissionsDialog(
+            cfg.permissions,
+            onDismiss = { permissionDialog = false },
+            onApply = { cfg = cfg.copy(permissions = it); permissionDialog = false },
+        )
+    }
+
+    warnings?.let { list ->
+        QDialog(
+            onDismiss = { warnings = null },
+            title = L("打包前检查"),
+            buttons = {
+                QButton(L("返回修改"), { warnings = null }, Modifier.weight(1f), style = BtnStyle.Outline)
+                QButton(L("仍然打包"), { warnings = null; doBuild() }, Modifier.weight(1f), style = BtnStyle.Primary)
+            },
+        ) {
+            QText(L("发现以下风险，确认后仍会继续："), color = c.sub, fontSize = 12.sp)
+            Spacer(Modifier.height(8.dp))
+            list.forEach {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    QText("•", color = c.danger, fontSize = 13.sp)
+                    Spacer(Modifier.width(6.dp))
+                    QText(it, fontSize = 12.5.sp, color = c.text)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            QText(L("签名冲突时，只能先卸载手机上旧版再安装新包；卸载会清除该应用数据。"), color = c.sub, fontSize = 11.sp)
+        }
+    }
+
+    aliasChoices?.let { list ->
+        ListMenu(
+            list.map { k ->
+                MenuEntry("key", k.alias, {
+                    cfg = cfg.copy(keyAlias = k.alias)
+                    aliasChoices = null
+                }, subtitle = k.subject + (if (k.hasPrivateKey) "" else "（无可用私钥）"))
+            },
+            onDismiss = { aliasChoices = null },
+            title = L("选择签名别名"),
+        )
+    }
+
+    done?.let { r ->
+        QDialog(
+            onDismiss = { done = null },
+            title = L("打包完成"),
+            buttons = {
+                QButton(L("稍后"), { done = null }, Modifier.weight(1f), style = BtnStyle.Outline)
+                QButton(L("安装"), {
+                    done = null
+                    val msg = PackInstall.install(ctx, r)
+                    if (msg != null) Toasts.show(msg)
+                }, Modifier.weight(1f), style = BtnStyle.Primary, icon = "download")
+            },
+        ) {
+            QText(r.config.appName, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            QText("${r.config.packageName}  ·  v${r.config.versionName}", color = c.sub, fontSize = 12.sp)
+            Spacer(Modifier.height(6.dp))
+            QText(L("安装包大小 ${com.qingfeng.browser.core.fmtSize(r.apkSize)}，已通过签名与清单校验。"), color = c.sub, fontSize = 12.sp)
+            Spacer(Modifier.height(6.dp))
+            QText(L("SHA-256：${r.sha256.take(24)}…"), color = c.sub, fontSize = 10.5.sp, maxLines = 2)
+            if (r.signingLabel.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                QText(L("签名：${r.signingLabel}"), color = c.sub, fontSize = 10.5.sp)
+            }
+        }
+    }
+
+    if (confirmDeleteKey) {
+        ConfirmDialog(
+            title = L("删除自定义密钥库"),
+            message = L("只从当前记录里移除，其他记录仍可使用；原文件不受影响。"),
+            confirmText = L("移除"),
+            danger = true,
+            onConfirm = {
+                cfg = cfg.copy(keystorePath = "", storePassword = "", keyPassword = "", keyAlias = "", signingMode = "default")
+                confirmDeleteKey = false
+            },
+            onDismiss = { confirmDeleteKey = false },
+        )
+    }
+}
+
+@Composable
+private fun BuiltBanner(r: PackRecord, onInstall: () -> Unit, onShare: () -> Unit) {
+    val c = colors()
+    Column(
+        Modifier.fillMaxWidth().padding(12.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Brush.horizontalGradient(listOf(c.primary.copy(alpha = 0.12f), c.card)))
+            .padding(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                QText(L("已生成安装包"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(2.dp))
+                QText("${com.qingfeng.browser.core.fmtSize(r.apkSize)}  ·  ${r.signingLabel}", color = c.sub, fontSize = 11.sp)
+            }
+            QButton(L("安装"), onInstall, style = BtnStyle.Primary, height = 32.dp, fontSize = 12.sp, icon = "download")
+            Spacer(Modifier.width(6.dp))
+            QButton(L("分享"), onShare, style = BtnStyle.Outline, height = 32.dp, fontSize = 12.sp, icon = "share")
+        }
+    }
+}
+
+@Composable
+private fun Field(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    placeholder: String = "",
+    keyboardType: KeyboardType = KeyboardType.Text,
+    isPassword: Boolean = false,
+    singleLine: Boolean = true,
+    maxLines: Int = if (singleLine) 1 else 6,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val c = colors()
+    QText(label, color = c.sub, fontSize = 12.sp)
+    Spacer(Modifier.height(5.dp))
+    QTextField(
+        value, onChange, placeholder = placeholder, singleLine = singleLine, maxLines = maxLines,
+        keyboardType = keyboardType, isPassword = isPassword, fontSize = 14.sp, trailing = trailing,
+    )
+}
+
+@Composable
+private fun ColorPicker(color: String, onChange: (String) -> Unit) {
+    val c = colors()
+    val presets = listOf("#2F6BFF", "#16A34A", "#0EA5E9", "#8B5CF6", "#F97316", "#EF4444", "#111827", "#F59E0B")
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        presets.forEach { p ->
+            val selected = p.equals(color, true)
+            Box(
+                Modifier.size(30.dp).clip(CircleShape)
+                    .background(parseColor(p))
+                    .then(if (selected) Modifier.border(2.dp, c.text, CircleShape) else Modifier)
+                    .tap { onChange(p) },
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+    QTextField(
+        color,
+        { onChange(it.trim()) },
+        placeholder = "#2F6BFF",
+        leadingIcon = "code",
+        fontSize = 12.sp,
+    )
+}
+
+private fun parseColor(s: String): Color =
+    runCatching { Color(android.graphics.Color.parseColor(s)) }.getOrDefault(Color(0xFF2F6BFF))
