@@ -144,6 +144,9 @@ data class Settings(
     val userAgentMode: String = "mobile",        // mobile | desktop | custom
     val customUA: String = "",
     val webDarkMode: Boolean = false,            // 网页强制深色
+    val webFilter: String = "none",              // none | grayscale | invert
+    val fingerprintProtect: Boolean = false,     // 抹平部分 WebView/Canvas 指纹
+    val forceOrientation: String = "auto",        // auto | portrait | landscape
     val uiFont: String = "",                     // 界面字体：空=系统，qfbuiltin:*=内置，其他=文件路径
     val webFont: String = "",                    // 网页字体：空=系统，qfbuiltin:*=内置，其他=文件路径
     val blockAds: Boolean = true,

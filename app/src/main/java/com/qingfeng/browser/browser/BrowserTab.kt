@@ -111,6 +111,8 @@ class Tab(val id: Int, val incognito: Boolean) {
     var showHome by mutableStateOf(true)
     var adCount by mutableIntStateOf(0)
     var readerActive by mutableStateOf(false)
+    /** 锁定后不能误关；长按/总览里可解锁 */
+    var locked by mutableStateOf(false)
 
     val page: PageState get() = if (splitActive && split != null) split!! else main
     val otherPage: PageState? get() = split?.let { if (splitActive) main else it }
@@ -435,6 +437,9 @@ object Engine {
         sb.append(NOTIFICATION_JS)
         sb.append(VideoControls.KEEP_SCREEN_JS)
         sb.append(VideoControls.LONG_PRESS_JS)
+        val filter = App.settings.value.webFilter
+        if (filter != "none") sb.append(PageFilter.js(filter))
+        if (App.settings.value.fingerprintProtect) sb.append(FINGERPRINT_JS)
         if (App.settings.value.forceZoom) sb.append(FORCE_ZOOM_JS)
         val font = App.settings.value.webFont
         if (font.isNotBlank()) sb.append(fontCss(font))
@@ -452,6 +457,9 @@ object Engine {
         sb.append(NOTIFICATION_JS)
         sb.append(VideoControls.KEEP_SCREEN_JS)
         sb.append(VideoControls.LONG_PRESS_JS)
+        val filter = App.settings.value.webFilter
+        if (filter != "none") sb.append(PageFilter.js(filter))
+        if (App.settings.value.fingerprintProtect) sb.append(FINGERPRINT_JS)
         for (f in PageScripts.end) {
             try { f(page.url)?.let { sb.append(it).append('\n') } } catch (_: Exception) { }
         }
@@ -468,6 +476,15 @@ object Engine {
         return "try{(function(){var a=function(){var s=document.createElement('style');s.textContent=" + jsString(css) +
             ";(document.head||document.documentElement).appendChild(s)};if(document.head)a();else new MutationObserver(function(o,r){r.disconnect();a()}).observe(document.documentElement,{childList:true})})()}catch(e){}"
     }
+
+    /** 轻量指纹防护：只抹平 WebView 特征和 Canvas 输出，不伪装设备型号/地理位置。 */
+    const val FINGERPRINT_JS = "try{(function(){if(window.__qfFp)return;window.__qfFp=1;" +
+        "try{Object.defineProperty(navigator,'webdriver',{get:function(){return false},configurable:true})}catch(e){}" +
+        "try{if(!navigator.plugins||navigator.plugins.length===0)Object.defineProperty(navigator,'plugins',{get:function(){return [1,2,3,4,5]},configurable:true})}catch(e){}" +
+        "try{if(!navigator.mimeTypes||navigator.mimeTypes.length===0)Object.defineProperty(navigator,'mimeTypes',{get:function(){return [1,2]},configurable:true})}catch(e){}" +
+        "try{var o=HTMLCanvasElement.prototype.toDataURL;HTMLCanvasElement.prototype.toDataURL=function(){try{var c=this.getContext('2d');" +
+        "if(c){c.save();c.globalAlpha=0.01;c.fillStyle='#fff';c.fillRect(0,0,1,1);c.restore();}}catch(e){}return o.apply(this,arguments)}}catch(e){}" +
+        "})()}catch(e){}"
 
     const val FORCE_ZOOM_JS = "try{(function(){var f=function(m){try{if(m.name=='viewport'){m.setAttribute('content','width=device-width, initial-scale=1, minimum-scale=0.1, maximum-scale=10, user-scalable=yes')}}catch(e){}};" +
         "var o=new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNodes.forEach(function(n){if(n.tagName=='META')f(n)})})});" +

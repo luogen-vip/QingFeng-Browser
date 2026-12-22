@@ -131,7 +131,19 @@ fun TabOverview(onDismiss: () -> Unit) {
                             SiteIcon(if (t.showHome) "" else t.url, 22.dp, radius = 6.dp)
                             Spacer(Modifier.width(8.dp))
                             QText(if (t.showHome) L("首页") else t.url, fontSize = 11.sp, color = c.sub, maxLines = 1, modifier = Modifier.weight(1f))
-                            QIconButton("close", { Tabs.closeTab(t.id) }, size = 32.dp, iconSize = 18.dp)
+                            QIconButton(if (t.locked) "lock" else "unlock", {
+                                t.locked = !t.locked
+                                com.qingfeng.browser.core.Toasts.show(
+                                    if (t.locked) com.qingfeng.browser.core.L("已锁定标签，防止误关")
+                                    else com.qingfeng.browser.core.L("已解锁标签")
+                                )
+                            }, size = 32.dp, iconSize = 18.dp,
+                                tint = if (t.locked) c.primary else c.sub)
+                            QIconButton("close", {
+                                if (t.locked) {
+                                    com.qingfeng.browser.core.Toasts.show(com.qingfeng.browser.core.L("这个标签已锁定，先点锁解锁"))
+                                } else Tabs.closeTab(t.id)
+                            }, size = 32.dp, iconSize = 18.dp)
                         }
                         Spacer(Modifier.height(20.dp))
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -244,7 +256,10 @@ private fun TabGrid(tabs: List<Tab>, currentId: Int, onDismiss: () -> Unit) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(if (active) c.primary else c.divider))
                         Spacer(Modifier.weight(1f))
-                        QIconButton("close", { Tabs.closeTab(t.id) }, size = 30.dp, iconSize = 16.dp)
+                        QIconButton("close", {
+                            if (t.locked) com.qingfeng.browser.core.Toasts.show(com.qingfeng.browser.core.L("这个标签已锁定，先解锁"))
+                            else Tabs.closeTab(t.id)
+                        }, size = 30.dp, iconSize = 16.dp)
                     }
                     if (t.showHome) com.qingfeng.browser.ui.AppIcon(size = 44.dp) else SiteIcon(t.url, 44.dp, radius = 12.dp, placeholder = "file")
                     Spacer(Modifier.height(8.dp))

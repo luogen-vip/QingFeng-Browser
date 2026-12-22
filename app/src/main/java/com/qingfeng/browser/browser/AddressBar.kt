@@ -64,6 +64,31 @@ fun AddressInput(tab: Tab, initial: String, onDismiss: () -> Unit) {
     LaunchedEffect(Unit) { fr.requestFocus() }
 
     fun go(input: String) {
+        // !b 关键词 / !g 关键词：临时切换搜索引擎，不写入默认引擎。
+        val bang = Regex("^!(\\w+)\\s+(.+)$").find(input.trim())
+        if (bang != null) {
+            val code = bang.groupValues[1].lowercase()
+            val key = when (code) {
+                "b", "baidu" -> "baidu"
+                "g", "google" -> "google"
+                "d", "ddg", "duck", "duckduckgo" -> "duck"
+                "y", "yandex" -> "yandex"
+                "n", "naver" -> "naver"
+                "s", "sogou" -> "sogou"
+                "t", "toutiao" -> "toutiao"
+                "q", "quark" -> "quark"
+                else -> code
+            }
+            val engine = settings.searchEngines.firstOrNull { it.key.equals(key, true) }
+                ?: settings.searchEngines.firstOrNull { it.key.startsWith(key, true) }
+            if (engine != null) {
+                val term = bang.groupValues[2]
+                if (!tab.incognito) SearchHistory.add(term)
+                Tabs.loadActive(tab, engine.url.replace("{q}", Uri.encode(term)))
+                onDismiss()
+                return
+            }
+        }
         val n = normalizeInput(input)
         if (n.isEmpty()) return
         val url = if (n.startsWith("search:")) {

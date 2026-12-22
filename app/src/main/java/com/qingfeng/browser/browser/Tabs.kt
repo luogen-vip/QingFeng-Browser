@@ -178,8 +178,12 @@ object Tabs {
         }
     }
 
-    fun closeTab(id: Int, keepEmpty: Boolean = true) {
+    fun closeTab(id: Int, keepEmpty: Boolean = true, force: Boolean = false) {
         val tab = byId(id) ?: return
+        if (tab.locked && !force) {
+            com.qingfeng.browser.core.Toasts.show(com.qingfeng.browser.core.L("这个标签已锁定，先解锁再关闭"))
+            return
+        }
         // 音源 WebView 即将销毁，先结束收听，避免界面继续向已 destroy 的 WebView 发命令。
         Listen.stopIfTab(id)
         com.qingfeng.browser.features.passwords.PasswordAutofill.dropTab(id)

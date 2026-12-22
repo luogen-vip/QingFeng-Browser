@@ -68,9 +68,20 @@ fun BrowserMenuSheet(tab: Tab) {
     var downloadQuick by remember { mutableStateOf(false) }
     var bookmarkQuick by remember { mutableStateOf(false) }
     var videoSniff by remember { mutableStateOf<List<String>>(emptyList()) }
+    var captureMenu by remember { mutableStateOf(false) }
     val page = tab.page
     val hasPage = !tab.showHome && page.url.isNotBlank()
     val downloadTasks by com.qingfeng.browser.features.downloads.Downloads.tasks.collectAsState()
+    val filterLabel = when (settings.webFilter) {
+        "grayscale" -> L("灰度")
+        "invert" -> L("反色")
+        else -> L("关")
+    }
+    val orientationLabel = when (settings.forceOrientation) {
+        "portrait" -> L("竖屏")
+        "landscape" -> L("横屏")
+        else -> L("自动")
+    }
     val activeDownloads = downloadTasks.count { it.active && !com.qingfeng.browser.features.downloads.Downloads.isConfirming(it.id) }
 
     ToolSheet(
@@ -123,6 +134,7 @@ fun BrowserMenuSheet(tab: Tab) {
                     }
                 }
             }, show = hasPage),
+            MenuEntry("image", L("网页截图"), { captureMenu = true }, show = hasPage, keepOpen = true),
             MenuEntry("find", L("页内查找"), { BrowserUi.finding.value = true }, show = hasPage),
             MenuEntry("arrow_up", L("回到顶部"), {
                 val wv = tab.page.webView
@@ -156,7 +168,51 @@ fun BrowserMenuSheet(tab: Tab) {
                 Engine.applyRuntimeSettings()
                 Toasts.show(if (next) L("网页深色模式已开启") else L("网页深色模式已关闭"))
             }, trailing = if (settings.webDarkMode) L("开") else L("关"), keepOpen = true),
+            MenuEntry("image", L("页面滤镜"), {
+                val next = when (settings.webFilter) {
+                    "none" -> "grayscale"
+                    "grayscale" -> "invert"
+                    else -> "none"
+                }
+                SettingsStore.update { it.copy(webFilter = next) }
+                tab.allPages().forEach { p ->
+                    p.webView?.evaluateJavascript(PageFilter.js(next), null)
+                }
+                Toasts.show(
+                    when (next) {
+                        "grayscale" -> L("已开启页面灰度（护眼）")
+                        "invert" -> L("已开启页面反色")
+                        else -> L("已关闭页面滤镜")
+                    }
+                )
+            }, trailing = filterLabel, keepOpen = true),
+            MenuEntry("shield", L("指纹防护"), {
+                val next = !settings.fingerprintProtect
+                SettingsStore.update { it.copy(fingerprintProtect = next) }
+                tab.allPages().forEach { p -> p.webView?.reload() }
+                Toasts.show(if (next) L("已开启指纹防护，刷新页面后生效") else L("已关闭指纹防护"))
+            }, trailing = if (settings.fingerprintProtect) L("开") else L("关"), keepOpen = true),
+            MenuEntry("fullscreen", L("屏幕方向"), {
+                val next = when (settings.forceOrientation) {
+                    "auto" -> "portrait"
+                    "portrait" -> "landscape"
+                    else -> "auto"
+                }
+                SettingsStore.update { it.copy(forceOrientation = next) }
+                MainActivityRef.get()?.applyOrientation(next)
+                Toasts.show(
+                    when (next) {
+                        "portrait" -> L("已强制竖屏")
+                        "landscape" -> L("已强制横屏")
+                        else -> L("已恢复自动旋转")
+                    }
+                )
+            }, trailing = orientationLabel, keepOpen = true),
             MenuEntry("text_size", L("文字大小"), { textSize = true }, keepOpen = true),
+            MenuEntry("source", L("阅读模式"), {
+                BrowserUi.menu.value = false
+                Router.push("reader_view", mapOf("tabId" to tab.id.toString(), "url" to page.url))
+            }, show = hasPage),
             MenuEntry("audio", L("当音频听"), { Listen.start(tab) }, show = hasPage),
             MenuEntry(
                 if (settings.desktopMode || settings.userAgentMode == "desktop") "mobile" else "desktop",
@@ -251,6 +307,24 @@ fun BrowserMenuSheet(tab: Tab) {
             } + MenuEntry("list", L("查看全部历史记录"), { historyQuick = false; BrowserUi.menu.value = false; Router.push("history") }),
             onDismiss = { historyQuick = false },
             title = L("最近的历史记录"),
+        )
+    }
+    if (captureMenu) {
+        ListMenu(
+            listOf(
+                MenuEntry("image", L("可视区域截图"), {
+                    captureMenu = false
+                    BrowserUi.menu.value = false
+                    PageCapture.capture(tab.id, false)
+                }),
+                MenuEntry("fullscreen", L("整页长截图"), {
+                    captureMenu = false
+                    BrowserUi.menu.value = false
+                    PageCapture.capture(tab.id, true)
+                }),
+            ),
+            onDismiss = { captureMenu = false },
+            title = L("网页截图"),
         )
     }
     if (videoSniff.isNotEmpty()) {

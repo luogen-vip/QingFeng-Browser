@@ -12,6 +12,7 @@ import com.qingfeng.browser.features.mcp.McpScreen
 import com.qingfeng.browser.features.mcp.McpServer
 import com.qingfeng.browser.features.reader.Reader
 import com.qingfeng.browser.features.reader.ReaderService
+import com.qingfeng.browser.features.reader.ReaderViewScreen
 import com.qingfeng.browser.features.rss.Rss
 import com.qingfeng.browser.features.rss.RssScreen
 import com.qingfeng.browser.features.source.SourceViewerScreen
@@ -52,6 +53,7 @@ object WebToolsModule {
         com.qingfeng.browser.core.Router.register("userscripts") { UserscriptsScreen(it) }
         com.qingfeng.browser.core.Router.register("userscript_edit") { UserscriptEditScreen(it) }
         com.qingfeng.browser.core.Router.register("source") { SourceViewerScreen(it) }
+        com.qingfeng.browser.core.Router.register("reader_view") { ReaderViewScreen(it) }
 
         PageScripts.start.add { url -> UserScriptGm.injectionFor(url, "start") }
         PageScripts.end.add { url -> UserScriptGm.injectionFor(url, "end") }

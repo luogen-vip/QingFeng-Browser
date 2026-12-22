@@ -154,6 +154,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             QTheme { AppRoot() }
         }
+        applyOrientation(App.settings.value.forceOrientation)
+    }
+
+    /** 应用设置里的“屏幕方向”。视频全屏退出时也要回到这里，而不是直接 UNSPECIFIED。 */
+    fun applyOrientation(mode: String) {
+        requestedOrientation = when (mode) {
+            "portrait" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            "landscape" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -272,6 +282,7 @@ class MainActivity : ComponentActivity() {
         runCatching { com.qingfeng.browser.browser.Listen.onAppResume() }
         com.qingfeng.browser.festival.FestivalState.refresh(true)
         com.qingfeng.browser.festival.HolidayIconSync.apply(this)
+        applyOrientation(App.settings.value.forceOrientation)
         if (Build.VERSION.SDK_INT >= 33 && !Notifications.granted(this) && !isFinishing) {
             val sp = getSharedPreferences("permissions", MODE_PRIVATE)
             if (!sp.getBoolean("notif_asked", false)) {
@@ -375,7 +386,7 @@ class MainActivity : ComponentActivity() {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            applyOrientation(App.settings.value.forceOrientation)
             window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
@@ -387,6 +398,22 @@ class MainActivity : ComponentActivity() {
         } else {
             window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        if (Router.top?.name == "reader_view") {
+            when (keyCode) {
+                android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    com.qingfeng.browser.features.reader.ReaderViewScroll.turn(1)
+                    return true
+                }
+                android.view.KeyEvent.KEYCODE_VOLUME_UP -> {
+                    com.qingfeng.browser.features.reader.ReaderViewScroll.turn(-1)
+                    return true
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onBackPressed() {
