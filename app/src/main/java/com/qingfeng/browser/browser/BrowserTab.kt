@@ -137,28 +137,32 @@ class WebBridgeHost(private val tabId: Int, private val page: PageState) {
         val o = try { JSONObject(data) } catch (_: Exception) { return false }
         when (type) {
             "notifPerm" -> {
-                val host = page.host()
-                val perm = SitePermissions.get(host, SitePermissions.KIND_NOTIFICATIONS)
-                when (perm) {
-                    "allow" -> {
-                        sessionNotif.add(host)
-                        page.webView!!.evalJs("window.__qfNotifPerm='granted';window.__qfNotifResult&&window.__qfNotifResult('granted');")
-                    }
-                    "deny" -> {
-                        sessionNotif.remove(host)
-                        page.webView!!.evalJs("window.__qfNotifPerm='denied';window.__qfNotifResult&&window.__qfNotifResult('denied');")
-                    }
-                    else -> {
-                        if (UiEvents.permission.value == null) {
-                            UiEvents.permission.value = UiEvents.PermReq(
-                                tab.id, "notifications", host, page.url, null, null,
-                            ) { result ->
-                                val r = if (result == "allow") "granted" else "denied"
-                                if (result == "allow") sessionNotif.add(host) else sessionNotif.remove(host)
-                                page.webView!!.evalJs("window.__qfNotifPerm='$r';window.__qfNotifResult&&window.__qfNotifResult('$r');")
+                // JS 桥在 JavaBridge 线程；权限弹窗和 evaluateJavascript 都必须切到主线程，
+                // 否则页面点“通知”会没有任何反应。
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    val host = page.host()
+                    val perm = SitePermissions.get(host, SitePermissions.KIND_NOTIFICATIONS)
+                    when (perm) {
+                        "allow" -> {
+                            sessionNotif.add(host)
+                            evalJs("window.__qfNotifPerm='granted';window.__qfNotifResult&&window.__qfNotifResult('granted');")
+                        }
+                        "deny" -> {
+                            sessionNotif.remove(host)
+                            evalJs("window.__qfNotifPerm='denied';window.__qfNotifResult&&window.__qfNotifResult('denied');")
+                        }
+                        else -> {
+                            if (UiEvents.permission.value == null) {
+                                UiEvents.permission.value = UiEvents.PermReq(
+                                    tab.id, "notifications", host, page.url, null, null,
+                                ) { result ->
+                                    val r = if (result == "allow") "granted" else "denied"
+                                    if (result == "allow") sessionNotif.add(host) else sessionNotif.remove(host)
+                                    evalJs("window.__qfNotifPerm='$r';window.__qfNotifResult&&window.__qfNotifResult('$r');")
+                                }
+                            } else {
+                                evalJs("window.__qfNotifPerm='default';window.__qfNotifResult&&window.__qfNotifResult('default');")
                             }
-                        } else {
-                            page.webView!!.evalJs("window.__qfNotifPerm='default';window.__qfNotifResult&&window.__qfNotifResult('default');")
                         }
                     }
                 }
@@ -182,6 +186,12 @@ class WebBridgeHost(private val tabId: Int, private val page: PageState) {
             }
         }
         return false
+    }
+
+    private fun evalJs(js: String) {
+        val wv = page.webView ?: return
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) wv.evalJs(js)
+        else wv.post { wv.evalJs(js) }
     }
 
     companion object {
@@ -874,14 +884,17 @@ object WebNotifier {
         // 系统通知权限未授予时，Android 13+ 会静默丢弃通知。这里主动补一次申请，
         // 用户授权后继续发送，避免“网页点测试通知毫无反应”。
         if (!Notifications.granted(ctx)) {
-            val activity = MainActivityRef.get()
-            if (activity == null) {
-                com.qingfeng.browser.core.Toasts.show(L("请在系统设置中允许通知"))
-                return
-            }
-            activity.ensureNotificationPermission { ok ->
-                if (ok) showNow(tab, title, body, iconUrl, url)
-                else com.qingfeng.browser.core.Toasts.show(L("请在系统设置中允许通知，才能显示网页通知"))
+            // JS 桥回调在 WebView 的 JavaBridge 线程，权限 launcher 必须在主线程调用。
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                val activity = MainActivityRef.get()
+                if (activity == null) {
+                    com.qingfeng.browser.core.Toasts.show(L("请在系统设置中允许通知"))
+                } else {
+                    activity.ensureNotificationPermission { ok ->
+                        if (ok) showNow(tab, title, body, iconUrl, url)
+                        else com.qingfeng.browser.core.Toasts.show(L("请在系统设置中允许通知，才能显示网页通知"))
+                    }
+                }
             }
             return
         }
