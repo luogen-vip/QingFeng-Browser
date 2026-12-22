@@ -24,13 +24,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.qingfeng.browser.core.BuiltinFonts
 import com.qingfeng.browser.core.Files
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.Router
 import com.qingfeng.browser.core.SettingsStore
+import com.qingfeng.browser.core.Strings
 import com.qingfeng.browser.core.ToolbarItem
 import com.qingfeng.browser.core.Toasts
 import com.qingfeng.browser.ui.ActionBar
@@ -116,6 +119,7 @@ fun ToolbarEditScreen() {
 fun FontsScreen() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val s by SettingsStore.settings.collectAsState()
+    val lang by Strings.lang.collectAsState()
     val c = colors()
     var files by remember { mutableStateOf<List<File>>(fontFiles(ctx)) }
     var confirmDelete by remember { mutableStateOf<File?>(null) }
@@ -132,15 +136,43 @@ fun FontsScreen() {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             SettingGroup(title = L("界面字体")) {
                 SettingRow(
-                    L("界面字体"), summary = if (s.uiFont.isBlank()) L("系统默认") else File(s.uiFont).name,
+                    L("界面字体"), summary = fontDisplayName(s.uiFont, lang),
                     onClick = { pickUi = true; picking = true },
                 )
             }
             SettingGroup(title = L("网页默认字体")) {
                 SettingRow(
-                    L("网页默认字体"), summary = if (s.webFont.isBlank()) L("系统默认") else File(s.webFont).name,
+                    L("网页默认字体"), summary = fontDisplayName(s.webFont, lang),
                     onClick = { pickUi = false; picking = true },
                 )
+            }
+            SettingGroup(
+                title = L("内置字体"),
+                footer = L("软糖体由罗根设计，遵循 SIL OFL 1.1"),
+            ) {
+                Column {
+                    BuiltinFonts.all.forEachIndexed { i, font ->
+                        if (i > 0) Divider()
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    QText(BuiltinFonts.displayName(font, lang), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Spacer(Modifier.width(8.dp))
+                                    QText(L("内置"), color = c.primary, fontSize = 11.sp)
+                                }
+                                Spacer(Modifier.height(5.dp))
+                                FontPreview(
+                                    BuiltinFonts.family(BuiltinFonts.selection(font)),
+                                    L("青枫浏览器 Aa 123"),
+                                    fontSize = 20.sp,
+                                )
+                            }
+                        }
+                    }
+                }
             }
             SettingGroup(title = L("已导入的字体"), footer = L("导入 .ttf / .otf 字体文件后，可在上方选择使用")) {
                 Column {
@@ -164,14 +196,14 @@ fun FontsScreen() {
         if (pickUi) {
             ChoiceDialog(
                 title = L("界面字体"),
-                options = listOf("" to L("系统默认")) + files.map { it.absolutePath to it.name },
+                options = fontOptions(files, lang),
                 selected = s.uiFont, onSelect = { p -> SettingsStore.update { it.copy(uiFont = p) }; picking = false },
                 onDismiss = { picking = false },
             )
         } else {
             ChoiceDialog(
                 title = L("网页默认字体"),
-                options = listOf("" to L("系统默认")) + files.map { it.absolutePath to it.name },
+                options = fontOptions(files, lang),
                 selected = s.webFont, onSelect = { p -> SettingsStore.update { it.copy(webFont = p) }; picking = false },
                 onDismiss = { picking = false },
             )
@@ -210,20 +242,38 @@ private fun importFont(ctx: android.content.Context, uri: Uri, done: () -> Unit)
     }
 }
 
+/** 系统默认 / 内置字体标识 / 用户导入文件，统一转成界面上显示的字体名。 */
+private fun fontDisplayName(path: String, language: String): String {
+    if (path.isBlank()) return L("系统默认")
+    BuiltinFonts.find(path)?.let { return BuiltinFonts.displayName(it, language) }
+    return File(path).name
+}
+
+/** 字体选择弹窗：系统默认在最前，其次内置预设，最后才是用户手动导入的字体。 */
+private fun fontOptions(files: List<File>, language: String): List<Pair<String, String>> =
+    listOf("" to L("系统默认")) +
+        BuiltinFonts.all.map { BuiltinFonts.selection(it) to BuiltinFonts.displayName(it, language) } +
+        files.map { it.absolutePath to it.name }
+
 @Composable
-private fun FontPreview(file: File, text: String, fontSize: androidx.compose.ui.unit.TextUnit) {
+private fun FontPreview(family: FontFamily?, text: String, fontSize: androidx.compose.ui.unit.TextUnit) {
     val c = colors()
-    val family = androidx.compose.runtime.remember(file.path) {
-        try { androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(file = file)) } catch (_: Exception) { null }
-    }
     androidx.compose.foundation.text.BasicText(
         text,
         style = androidx.compose.ui.text.TextStyle(
             color = if (family != null) c.text else c.sub, fontSize = fontSize,
             fontWeight = if (family != null) FontWeight.Medium else null,
-            fontFamily = family ?: androidx.compose.ui.text.font.FontFamily.Default,
+            fontFamily = family ?: FontFamily.Default,
         ),
     )
+}
+
+@Composable
+private fun FontPreview(file: File, text: String, fontSize: androidx.compose.ui.unit.TextUnit) {
+    val family = remember(file.path) {
+        try { FontFamily(androidx.compose.ui.text.font.Font(file = file)) } catch (_: Exception) { null }
+    }
+    FontPreview(family, text, fontSize)
 }
 
 private fun fontFiles(ctx: android.content.Context): List<File> =

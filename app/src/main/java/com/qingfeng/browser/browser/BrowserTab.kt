@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.AppScope
+import com.qingfeng.browser.core.BuiltinFonts
 import com.qingfeng.browser.core.Files
 import com.qingfeng.browser.core.Http
 import com.qingfeng.browser.core.L
@@ -261,6 +262,14 @@ object Engine {
                 override fun handle(path: String): WebResourceResponse? {
                     return try {
                         val safe = path.substringAfterLast('/')
+                        if (path.contains("builtin/")) {
+                            val builtin = BuiltinFonts.all.firstOrNull { it.id == safe } ?: return null
+                            return WebResourceResponse(
+                                "font/ttf", null, 200, "OK",
+                                mapOf("Access-Control-Allow-Origin" to "*"),
+                                App.ctx.resources.openRawResource(builtin.resId),
+                            )
+                        }
                         val f = File(Files.fonts(App.ctx), safe)
                         if (f.exists()) WebResourceResponse(
                             if (safe.endsWith(".otf", true)) "font/otf" else "font/ttf", null,
@@ -402,9 +411,11 @@ object Engine {
     }
 
     private fun fontCss(path: String): String {
-        val name = File(path).name
-        val fmt = if (name.endsWith(".otf", true)) "opentype" else "truetype"
-        val css = "@font-face{font-family:'QFWebFont';src:url('https://appassets.androidplatform.net/qf/font/$name') format('$fmt');}" +
+        val builtin = BuiltinFonts.find(path)
+        val name = if (builtin == null) File(path).name else builtin.id
+        val url = builtin?.webPath ?: "https://appassets.androidplatform.net/qf/font/$name"
+        val fmt = if (builtin == null && name.endsWith(".otf", true)) "opentype" else "truetype"
+        val css = "@font-face{font-family:'QFWebFont';src:url('$url') format('$fmt');}" +
             "body,body *:not(i):not(svg):not([class*=icon]):not([class*=ico]):not([class*=fa]):not([class*=glyph]){font-family:'QFWebFont',sans-serif !important;}"
         return "try{(function(){var a=function(){var s=document.createElement('style');s.textContent=" + jsString(css) +
             ";(document.head||document.documentElement).appendChild(s)};if(document.head)a();else new MutationObserver(function(o,r){r.disconnect();a()}).observe(document.documentElement,{childList:true})})()}catch(e){}"

@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.geometry.Offset
 import com.qingfeng.browser.core.App
+import com.qingfeng.browser.core.BuiltinFonts
 import com.qingfeng.browser.festival.FestivalState
 import com.qingfeng.browser.festival.FestivalTheme
 
@@ -125,9 +126,13 @@ fun QTheme(content: @Composable () -> Unit) {
     }
     val uiFont = App.settings.collectAsState().value.uiFont
     val family = remember(uiFont) {
-        if (uiFont.isNotBlank() && java.io.File(uiFont).exists()) androidx.compose.ui.text.font.FontFamily(
-            androidx.compose.ui.text.font.Font(java.io.File(uiFont)),
-        ) else null
+        if (uiFont.isBlank()) null
+        else BuiltinFonts.family(uiFont)
+            ?: java.io.File(uiFont).takeIf { it.exists() }?.let {
+                androidx.compose.ui.text.font.FontFamily(
+                    androidx.compose.ui.text.font.Font(file = it),
+                )
+            }
     }
     androidx.compose.runtime.SideEffect { FontHolder.family = family }
     CompositionLocalProvider(LocalC provides c, LocalQFont provides family) {

@@ -116,8 +116,8 @@ data class Settings(
     val userAgentMode: String = "mobile",        // mobile | desktop | custom
     val customUA: String = "",
     val webDarkMode: Boolean = false,            // 网页强制深色
-    val uiFont: String = "",                     // 界面字体文件路径
-    val webFont: String = "",                    // 网页默认字体文件路径
+    val uiFont: String = "",                     // 界面字体：空=系统，qfbuiltin:*=内置，其他=文件路径
+    val webFont: String = "",                    // 网页字体：空=系统，qfbuiltin:*=内置，其他=文件路径
     val blockAds: Boolean = true,
     val blockMalware: Boolean = true,
     val openExternalConfirm: Boolean = true,     // 打开外部 App / 自动下载前询问
