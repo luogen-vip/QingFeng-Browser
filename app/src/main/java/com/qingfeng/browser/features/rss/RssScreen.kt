@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.qingfeng.browser.browser.SiteIcon
 import com.qingfeng.browser.browser.Tabs
 import com.qingfeng.browser.core.AppScope
 import com.qingfeng.browser.core.L
@@ -98,6 +99,7 @@ fun RssScreen(args: Map<String, String>) {
         if (link.isBlank()) return
         Router.clear()
         Tabs.openUrl(link, newTab = true)
+        Tabs.current?.let { RssReturn.mark(it.id) }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -109,7 +111,12 @@ fun RssScreen(args: Map<String, String>) {
         val pr = rememberPullRefreshState()
         PullRefreshBox(state = pr, enabled = true, onRefresh = {
             AppScope.launch {
-                try { Rss.refreshAll() } finally { pr.refreshing = false }
+                try {
+                    // 某个订阅源网络慢时，已返回的文章已经显示；刷新圈最多转 10 秒，避免一直卡住。
+                    kotlinx.coroutines.withTimeoutOrNull(10_000) { Rss.refreshAll() }
+                } finally {
+                    pr.refreshing = false
+                }
             }
         }) {
         LazyColumn(Modifier.fillMaxSize()) {
@@ -126,38 +133,39 @@ fun RssScreen(args: Map<String, String>) {
                 }
             }
             if (sources.isNotEmpty()) {
-                items(sources, key = { it.id }) { s ->
-                    val n = itemsMap[s.id]?.size ?: 0
-                    SettingRow(
-                        title = s.title,
-                        summary = errors[s.id]?.let { errorText(it) } ?: s.url,
-                        onClick = { open(s.url) },
-                        trailing = {
-                            QText(n.toString(), color = c.sub, fontSize = 13.sp)
-                            QIconButton("edit", { renameTarget = s }, size = 36.dp, iconSize = 18.dp)
-                            QIconButton("trash", { deleteTarget = s }, size = 36.dp, iconSize = 18.dp, tint = c.danger)
-                        },
-                    )
-                }
-            }
-            items(merged, key = { "${it.sourceId}:${it.link}:${it.time}" }) { it ->
-                val src = sources.firstOrNull { s -> s.id == it.sourceId }
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(12.dp)).background(c.card)
-                        .tap { open(it.link) }
-                        .padding(14.dp),
-                ) {
-                    QText(it.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2)
-                    if (it.description.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        QText(it.description, color = c.sub, fontSize = 13.sp, maxLines = 2)
+                sources.forEach { s ->
+                    val list = itemsMap[s.id].orEmpty()
+                    item(key = "rss-source-${s.id}") {
+                        Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                QText(
+                                    s.title.ifBlank { s.url },
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                QText(list.size.toString(), color = c.sub, fontSize = 12.sp)
+                                QIconButton("edit", { renameTarget = s }, size = 34.dp, iconSize = 17.dp)
+                                QIconButton("trash", { deleteTarget = s }, size = 34.dp, iconSize = 17.dp, tint = c.danger)
+                            }
+                            val err = errors[s.id]
+                            if (err != null) {
+                                QText(errorText(err), color = c.danger, fontSize = 11.sp, maxLines = 1)
+                            }
+                        }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        QText(src?.title ?: "", color = c.primary, fontSize = 12.sp, maxLines = 1)
-                        Spacer(Modifier.width(8.dp))
-                        if (it.time > 0) QText(fmtTime(it.time), color = c.sub, fontSize = 12.sp)
+                    if (list.isEmpty()) {
+                        item(key = "rss-empty-${s.id}") {
+                            QText(
+                                L("这个订阅源还没有文章，下拉可刷新"),
+                                color = c.sub, fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                    items(list, key = { "${it.sourceId}:${it.link}:${it.time}" }) { item ->
+                        RssArticleCard(item) { open(item.link) }
                     }
                 }
             }
@@ -215,6 +223,37 @@ fun RssScreen(args: Map<String, String>) {
             onDismiss = { deleteTarget = null },
             danger = true,
         )
+    }
+}
+
+@Composable
+private fun RssArticleCard(item: RssItem, open: (String) -> Unit) {
+    val c = colors()
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(14.dp)).background(c.card)
+            .tap { open(item.link) }
+            .padding(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        if (item.image.isNotBlank()) {
+            SiteIcon(
+                item.image, 72.dp, radius = 11.dp, placeholder = "image",
+                direct = true, showLetter = false, crop = true,
+            )
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            QText(item.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2)
+            if (item.description.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                QText(item.description, color = c.sub, fontSize = 13.sp, maxLines = if (item.image.isNotBlank()) 3 else 2)
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (item.time > 0) QText(fmtTime(item.time), color = c.sub, fontSize = 12.sp)
+            }
+        }
     }
 }
 

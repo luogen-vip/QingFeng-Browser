@@ -6,8 +6,10 @@ package com.qingfeng.browser.core
  * 实体化到设置里，后续操作都基于用户自己的列表。
  */
 object QuickSites {
-    fun base(s: Settings = SettingsStore.settings.value): List<QuickSite> =
-        if (s.quickSitesCustomized) s.quickSites else RegionPresets.quickSites(DeviceRegion.country())
+    fun base(s: Settings = SettingsStore.settings.value): List<QuickSite> {
+        val country = if (s.regionCode == "auto" || s.regionCode.isBlank()) DeviceRegion.country() else s.regionCode.uppercase()
+        return if (s.quickSitesCustomized) s.quickSites else RegionPresets.quickSites(country)
+    }
 
     fun indexOf(s: Settings, site: QuickSite): Int =
         base(s).indexOfFirst { it.url == site.url && it.title == site.title }

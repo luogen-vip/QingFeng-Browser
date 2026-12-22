@@ -339,7 +339,9 @@ object Engine {
         st.useWideViewPort = true
         st.loadWithOverviewMode = true
         st.textZoom = s.textZoom
-        st.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        // 很多国内站点仍是 HTTPS 主站 + HTTP 图片/视频封面；NEVER_ALLOW 会直接让它们全部空白。
+        // 兼容模式在部分 WebView 上仍会拦图片，这里选择 ALWAYS_ALLOW，保证内容能正常显示。
+        st.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         st.setGeolocationEnabled(true)
         st.allowFileAccess = true
         st.allowContentAccess = true
@@ -403,6 +405,7 @@ object Engine {
     fun endScripts(page: PageState): String {
         val sb = StringBuilder()
         if (App.settings.value.telMailLinkify) sb.append(LINKIFY_JS)
+        if (App.settings.value.webDarkMode) sb.append(DARK_JS)
         sb.append(NOTIFICATION_JS)
         for (f in PageScripts.end) {
             try { f(page.url)?.let { sb.append(it).append('\n') } } catch (_: Exception) { }
@@ -564,14 +567,16 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
         if (tab.incognito) IncognitoCleaner.hosts.add(request.url.host ?: "")
         val s = App.settings.value
         if (s.blockAds && com.qingfeng.browser.features.ads.AdBlocker.loaded()) {
-            val type = when {
-                request.isForMainFrame -> "main_frame"
-                else -> guessType(request.requestHeaders["Accept"] ?: "", url)
-            }
-            if (com.qingfeng.browser.features.ads.AdBlocker.shouldBlock(url, page.url, type)) {
-                tab.adCount++
-                com.qingfeng.browser.features.ads.AdBlocker.recordBlocked(page.host(), url, type)
-                return emptyResponse()
+            // 主文档绝不交给广告规则拦截：误杀一条主站规则时 WebView 会拿到 200 空响应，
+            // 表现就是地址栏正常、锁图标正常，但整页纯白且没有任何错误提示。
+            // 广告主要出现在子框架/脚本/图片请求里，放过 main_frame 不会明显放走广告。
+            if (!request.isForMainFrame) {
+                val type = guessType(request.requestHeaders["Accept"] ?: "", url)
+                if (com.qingfeng.browser.features.ads.AdBlocker.shouldBlock(url, page.url, type)) {
+                    tab.adCount++
+                    com.qingfeng.browser.features.ads.AdBlocker.recordBlocked(page.host(), url, type)
+                    return emptyResponse()
+                }
             }
         }
         if (!s.loadImages && !request.isForMainFrame) {
@@ -651,6 +656,7 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
         page.canForward = view.canGoForward()
         if (page.errorLoading) {
             page.errorLoading = false
+            page.errorPage = null
             page.loading = false
             page.progress = 100f
         }

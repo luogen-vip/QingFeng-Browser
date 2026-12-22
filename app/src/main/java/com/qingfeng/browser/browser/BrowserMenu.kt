@@ -125,6 +125,17 @@ fun BrowserMenuSheet(tab: Tab) {
                     wv.evaluateJavascript(js, null)
                 }
             }, show = hasPage),
+            MenuEntry(if (settings.themeMode == "dark") "sun" else "moon", if (settings.themeMode == "dark") L("切换浅色界面") else L("切换深色界面"), {
+                val next = if (settings.themeMode == "dark") "light" else "dark"
+                SettingsStore.update { it.copy(themeMode = next) }
+                Toasts.show(if (next == "dark") L("已切换为深色界面") else L("已切换为浅色界面"))
+            }, keepOpen = true),
+            MenuEntry("moon", if (settings.webDarkMode) L("关闭网页深色") else L("网页深色模式"), {
+                val next = !settings.webDarkMode
+                SettingsStore.update { it.copy(webDarkMode = next) }
+                Engine.applyRuntimeSettings()
+                Toasts.show(if (next) L("网页深色模式已开启") else L("网页深色模式已关闭"))
+            }, trailing = if (settings.webDarkMode) L("开") else L("关"), keepOpen = true),
             MenuEntry("text_size", L("文字大小"), { textSize = true }, keepOpen = true),
             MenuEntry("audio", L("当音频听"), { Listen.start(tab) }, show = hasPage),
             MenuEntry(
@@ -148,11 +159,16 @@ fun BrowserMenuSheet(tab: Tab) {
             MenuEntry("image", L("加载图片"), {
                 val next = !settings.loadImages
                 SettingsStore.update { it.copy(loadImages = next) }
+                // 省流量开关必须立刻作用到已经打开的 WebView，否则用户看到的是“打开了但图片仍不加载”。
+                Engine.applyRuntimeSettings()
+                tab.allPages().forEach { it.webView?.reload() }
                 Toasts.show(if (next) L("已恢复加载图片") else L("已开启省流量模式"))
             }, trailing = if (settings.loadImages) L("开") else L("关")),
             MenuEntry("code", L("JavaScript"), {
                 val next = !settings.javaScript
                 SettingsStore.update { it.copy(javaScript = next) }
+                Engine.applyRuntimeSettings()
+                tab.allPages().forEach { it.webView?.reload() }
                 Toasts.show(if (next) L("JavaScript 已开启") else L("JavaScript 已关闭"))
             }, trailing = if (settings.javaScript) L("开") else L("关")),
             MenuEntry("zoom_in", L("强制缩放"), {
@@ -370,9 +386,10 @@ private fun saveMhtml(tab: Tab) {
             Thread.sleep(400)
             if (target.exists() && target.length() > 0) {
                 val id = Downloads.saveLocalFile(target, target.name, "multipart/related")
+                val saved = (if (id > 0) Downloads.task(id)?.filePath else null) ?: target.absolutePath
                 withContext(Dispatchers.Main) {
                     Toasts.show(if (id > 0) L("已保存为 MHTML 文件") else L("文件已保存，但下载记录写入失败"))
-                    if (id > 0) Router.push("preview", mapOf("path" to target.absolutePath, "name" to target.name, "mime" to "multipart/related"))
+                    if (id > 0) Router.push("preview", mapOf("path" to saved, "name" to target.name, "mime" to "multipart/related"))
                 }
             } else {
                 withContext(Dispatchers.Main) { Toasts.show(L("保存失败")) }

@@ -107,10 +107,10 @@ class ReaderService : Service() {
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
             .setContentIntent(Notifications.appIntent(this))
-            .addAction(0, L("上一句"), Notifications.serviceIntent(this, ReaderService::class.java, ACTION_PREV, 1))
-            .addAction(0, if (st.playing) L("暂停") else L("继续"), Notifications.serviceIntent(this, ReaderService::class.java, ACTION_TOGGLE, 2))
-            .addAction(0, L("下一句"), Notifications.serviceIntent(this, ReaderService::class.java, ACTION_NEXT, 3))
-            .addAction(0, L("停止"), Notifications.serviceIntent(this, ReaderService::class.java, ACTION_STOP, 4))
+            .addAction(com.qingfeng.browser.R.drawable.ic_reader_prev, L("上一句"), Notifications.serviceIntent(this, ReaderService::class.java, ACTION_PREV, 1))
+            .addAction(if (st.playing) com.qingfeng.browser.R.drawable.ic_reader_pause else com.qingfeng.browser.R.drawable.ic_reader_play, if (st.playing) L("暂停") else L("继续"), Notifications.serviceIntent(this, ReaderService::class.java, ACTION_TOGGLE, 2))
+            .addAction(com.qingfeng.browser.R.drawable.ic_reader_next, L("下一句"), Notifications.serviceIntent(this, ReaderService::class.java, ACTION_NEXT, 3))
+            .addAction(com.qingfeng.browser.R.drawable.ic_reader_stop, L("停止"), Notifications.serviceIntent(this, ReaderService::class.java, ACTION_STOP, 4))
             .build()
     }
 

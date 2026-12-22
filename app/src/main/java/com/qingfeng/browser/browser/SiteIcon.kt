@@ -124,7 +124,16 @@ object SiteIcon {
 
 /** 站点图标，缓存文件变化时自动刷新 */
 @Composable
-fun SiteIcon(url: String, size: Dp, modifier: Modifier = Modifier, radius: Dp = size / 4, placeholder: String = "globe", direct: Boolean = false) {
+fun SiteIcon(
+    url: String,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    radius: Dp = size / 4,
+    placeholder: String = "globe",
+    direct: Boolean = false,
+    showLetter: Boolean = true,
+    crop: Boolean = false,
+) {
     val host = hostOf(url)
     val key = remember(url, direct) { if (direct) SiteIcon.customKey(url) else host }
     val file = remember(key) { SiteIcon.cacheFile(key) }
@@ -143,10 +152,14 @@ fun SiteIcon(url: String, size: Dp, modifier: Modifier = Modifier, radius: Dp = 
             if (file.exists()) com.qingfeng.browser.core.ImageDecode.decode(file) else null
         }
         if (bmp != null) {
-            Image(bmp.asImageBitmap(), null, contentScale = ContentScale.Fit, modifier = Modifier.size(size))
+            Image(
+                bmp.asImageBitmap(), null,
+                contentScale = if (crop) ContentScale.Crop else ContentScale.Fit,
+                modifier = Modifier.size(size),
+            )
         } else {
             val letter = siteName(url).take(1).uppercase()
-            if (letter.isNotEmpty() && letter[0].isLetter()) {
+            if (showLetter && letter.isNotEmpty() && letter[0].isLetter()) {
                 QText(letter, fontSize = (size.value * 0.45f).sp, fontWeight = FontWeight.Bold, color = c.primary)
             } else {
                 com.qingfeng.browser.ui.Icon(placeholder, tint = c.sub, size = size * 0.55f)

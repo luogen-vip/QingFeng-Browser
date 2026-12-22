@@ -119,6 +119,15 @@ fun BrowserScreen() {
     LaunchedEffect(tab.page.loading, refreshing) {
         if (!tab.page.loading && refreshing) { BrowserUi.pullRefreshing.value = false; BrowserUi.pullContainer?.finishRefresh() }
     }
+    // 个别页面/服务器会长时间不回调 onPageFinished，刷新圈不能一直转；最多等 8 秒后强制收起。
+    LaunchedEffect(refreshing) {
+        if (!refreshing) return@LaunchedEffect
+        kotlinx.coroutines.delay(8_000)
+        if (BrowserUi.pullRefreshing.value) {
+            BrowserUi.pullRefreshing.value = false
+            BrowserUi.pullContainer?.finishRefresh()
+        }
+    }
     DisposableEffect(Unit) {
         onDispose { }
     }
@@ -139,6 +148,10 @@ fun BrowserScreen() {
         if (!tab.showHome && tab.page.webView?.canGoBack() == true) {
             tab.page.webView!!.stopLoading()
             tab.page.webView!!.goBack()
+        } else if (!tab.showHome && com.qingfeng.browser.features.rss.RssReturn.consume(tab.id)) {
+            // 从 RSS 文章打开网页后，返回先回到订阅列表，不直接掉回浏览器首页。
+            tab.page.webView?.stopLoading()
+            com.qingfeng.browser.core.Router.push("rss")
         } else if (!tab.showHome) {
             // 关闭分屏面板或回到首页
             tab.page.webView?.stopLoading()
@@ -159,6 +172,15 @@ fun BrowserScreen() {
                 } else {
                     WebArea(tab, settings.pullToRefresh, pull, refreshing)
                     if (tab.page.errorPage != null) ErrorOverlay(tab)
+                    if (tab.page.errorPage == null) {
+                        SearchSwitchChip(
+                            tab,
+                            Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 10.dp),
+                        )
+                        if (!settings.loadImages) {
+                            ImageOffBanner(tab, Modifier.align(Alignment.TopStart).padding(top = 12.dp, start = 10.dp))
+                        }
+                    }
                 }
                 // 加载进度
                 if (tab.page.loading) {
@@ -232,7 +254,18 @@ private fun ErrorOverlay(tab: Tab) {
             QText(page.failedUrl, color = c.sub, fontSize = 11.sp, maxLines = 2, align = androidx.compose.ui.text.style.TextAlign.Center)
         }
         Spacer(Modifier.height(22.dp))
-        QButton(L("重新加载"), { Tabs.retry(page) }, Modifier.fillMaxWidth(), style = BtnStyle.Primary, icon = "refresh")
+        if (page.errorLoading) {
+            Loading(size = 22.dp)
+            Spacer(Modifier.height(10.dp))
+        }
+        QButton(
+            if (page.errorLoading) L("正在重新加载…") else L("重新加载"),
+            { Tabs.retry(page) },
+            Modifier.fillMaxWidth(),
+            style = BtnStyle.Primary,
+            icon = if (page.errorLoading) null else "refresh",
+            enabled = !page.errorLoading,
+        )
         Spacer(Modifier.height(10.dp))
         if (kind == "ssl") {
             QButton(L("仍要继续访问（不安全）"), {
@@ -254,6 +287,29 @@ private fun ErrorOverlay(tab: Tab) {
             tab.showHome = true
         }, Modifier.fillMaxWidth(), style = BtnStyle.Outline, icon = "home")
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** 省流量模式误开时给出显眼恢复入口；否则用户会以为网页图片全部坏了。 */
+@Composable
+private fun ImageOffBanner(tab: Tab, modifier: Modifier = Modifier) {
+    val c = colors()
+    Row(
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.card)
+            .border(1.dp, c.stroke, RoundedCornerShape(16.dp))
+            .tap {
+                SettingsStore.update { it.copy(loadImages = true) }
+                Tabs.onSettingsChanged()
+                tab.page.webView?.reload()
+                com.qingfeng.browser.core.Toasts.show(L("已恢复加载图片"))
+            }
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon("image", tint = c.primary, size = 14.dp)
+        QText(L("图片加载已关闭 · 点此恢复"), color = c.text, fontSize = 11.sp, modifier = Modifier.padding(start = 5.dp))
     }
 }
 

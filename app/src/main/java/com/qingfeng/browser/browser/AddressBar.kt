@@ -196,7 +196,9 @@ fun AddressInput(tab: Tab, initial: String, onDismiss: () -> Unit) {
     if (enginePicker) {
         ChoiceDialog(
             title = L("搜索引擎"),
-            options = settings.searchEngines.map { it.key to it.displayName() } + ("__manage" to L("管理搜索引擎")),
+            options = settings.searchEngines
+                .filter { it.url.isNotBlank() }
+                .map { it.key to it.displayName().ifBlank { it.url } } + ("__manage" to L("管理搜索引擎")),
             selected = settings.effectiveDefaultEngineKey(),
             onSelect = { key ->
                 enginePicker = false

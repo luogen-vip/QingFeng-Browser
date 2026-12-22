@@ -64,11 +64,8 @@ object ImageDecode {
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val count = buf.getShort(4).toInt() and 0xFFFF
         if (count <= 0 || count > 512) return null
-        var bestOffset = -1
-        var bestArea = -1
-        var bestW = 0
-        var bestH = 0
-        var bestEntry = -1
+        data class Entry(val area: Int, val w: Int, val h: Int, val off: Int, val size: Int)
+        val entries = ArrayList<Entry>()
         for (i in 0 until count) {
             val p = 6 + i * 16
             if (p + 16 > bytes.size) break
@@ -76,23 +73,28 @@ object ImageDecode {
             val h = bytes[p + 1].toInt() and 0xFF
             val size = buf.getInt(p + 8)
             val off = buf.getInt(p + 12)
-            val area = (if (w == 0) 256 else w) * (if (h == 0) 256 else h)
             if (size <= 0 || off < 0 || off + size > bytes.size) continue
-            if (area > bestArea) {
-                bestArea = area
-                bestOffset = off
-                bestW = if (w == 0) 256 else w
-                bestH = if (h == 0) 256 else h
-                bestEntry = p
+            val ew = if (w == 0) 256 else w
+            val eh = if (h == 0) 256 else h
+            entries.add(Entry(ew * eh, ew, eh, off, size))
+        }
+        // 不再只赌“面积最大的那一张”：部分站点的大尺寸条目是损坏的 PNG/非常规 DIB，
+        // 逐个尝试并按面积从大到小回退，能救回很多只坏了最大条目的 favicon。
+        for (e in entries.sortedByDescending { it.area }) {
+            val data = bytes.copyOfRange(e.off, minOf(bytes.size, e.off + e.size))
+            val bmp = try {
+                if (data.size >= 8 && data.startsWith(PNG)) {
+                    BitmapFactory.decodeByteArray(data, 0, data.size) ?: decodeDib(data, e.w, e.h)
+                } else {
+                    decodeDib(data, e.w, e.h)
+                }
+            } catch (_: Exception) {
+                null
             }
+            if (bmp != null) return bmp
         }
-        if (bestOffset < 0 || bestEntry < 0) return null
-        val size = buf.getInt(bestEntry + 8)
-        val data = bytes.copyOfRange(bestOffset, minOf(bytes.size, bestOffset + size))
-        if (data.size >= 8 && data.startsWith(PNG)) {
-            return BitmapFactory.decodeByteArray(data, 0, data.size)
-        }
-        return decodeDib(data, bestW, bestH)
+        // 某些 ICO 外壳不规范，但整个文件仍能被 BitmapFactory 直接识别。
+        return try { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) } catch (_: Exception) { null }
     }
 
     private fun decodeDib(data: ByteArray, expectW: Int, expectH: Int): Bitmap? {
@@ -102,15 +104,18 @@ object ImageDecode {
         if (header < 40) return null
         val w = b.getInt(4)
         val hRaw = b.getInt(8)
-        val h = kotlin.math.abs(hRaw) / 2 // ICO 高度包含 XOR 图 + AND 掩码
+        val hAbs = kotlin.math.abs(hRaw)
         val bpp = b.getShort(14).toInt() and 0xFFFF
-        if (w <= 0 || h <= 0 || w > 1024 || h > 1024) return null
+        if (w <= 0 || hAbs <= 0 || w > 1024 || hAbs > 2048) return null
         if (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 24 && bpp != 32) return null
         var paletteSize = 0
         if (bpp <= 8) paletteSize = if (header >= 40) b.getInt(32).let { if (it <= 0) (1 shl bpp) else it.coerceAtMost(1 shl bpp) } else (1 shl bpp)
         val paletteOff = header
         val pixelOff = paletteOff + paletteSize * 4
         val stride = ((w * bpp + 31) / 32) * 4
+        // 标准 ICO 的 DIB 高度包含 XOR 图 + AND 掩码；少数生成器写成不翻倍的高度。
+        // 先按完整高度判断能否容纳，不能再按一半高度，避免那类文件直接解码失败。
+        val h = if (hAbs % 2 == 0 && pixelOff + stride * hAbs > data.size) hAbs / 2 else hAbs
         if (pixelOff + stride * h > data.size) return null
         val out = IntArray(w * h)
         val palette = IntArray(if (bpp <= 8) paletteSize else 0)

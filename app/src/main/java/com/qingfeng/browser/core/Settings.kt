@@ -27,16 +27,41 @@ data class SearchEngine(
         val YANDEX = SearchEngine("yandex", "Yandex", "https://yandex.com/search/?text={q}", "")
         val NAVER = SearchEngine("naver", "Naver", "https://search.naver.com/search.naver?query={q}", "")
         val presets = listOf(BAIDU, BING, DUCK, GOOGLE, YANDEX, NAVER)
+
+        /** 用户只填了普通搜索地址、没写 {q} 时补上查询参数，避免保存按钮一直灰着。 */
+        fun normalizeTemplate(raw: String): String {
+            var u = raw.trim()
+            if (u.isEmpty()) return u
+            if (!(u.startsWith("http://") || u.startsWith("https://"))) {
+                // 允许用户直接粘贴 baidu.com/s?wd={q} 这种省略协议的地址。
+                if (!u.contains('.')) return u
+                u = "https://$u"
+            }
+            if (u.contains("{q}")) return u
+            return if (u.contains("?")) "$u&q={q}" else "$u?q={q}"
+        }
     }
 
     /** 显示名跟随界面语言；空名称时根据网址自动识别（如 google.com → Google / 谷歌）。 */
     fun displayName(): String {
-        val source = name.ifBlank { derivedZhName() }
+        val source = name.trim().ifBlank {
+            derivedZhName().ifBlank {
+                // 连域名都解析不出来时，至少给一个可辨认的名字，绝不显示空白行。
+                key.trim().ifBlank { "搜索引擎" }
+            }
+        }
         return Strings.t(source).ifBlank { source }
     }
 
-    private fun derivedZhName(): String {
-        val host = try { java.net.URI(if (url.contains("://")) url else "https://$url").host.orEmpty() } catch (_: Exception) { "" }
+    /** 名称留空时由搜索地址推导；常见引擎用中文名，未知域名用首段域名。 */
+    fun derivedZhName(): String {
+        val host = try {
+            // {q} 是非法 URI 字符，直接交给 URI 会抛异常，导致所有带模板的引擎都识别不出域名。
+            val probe = (if (url.contains("://")) url else "https://$url").replace("{q}", "q")
+            java.net.URI(probe).host.orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
         val h = host.removePrefix("www.").lowercase()
         return when {
             h.contains("baidu.") -> "百度"
@@ -47,7 +72,10 @@ data class SearchEngine(
             h.contains("naver.") -> "Naver"
             h.contains("yahoo.") -> "Yahoo"
             h.contains("sogou.") -> "搜狗"
-            h.contains("so.") && h.contains("360") -> "360搜索"
+            h.contains("quark.") || h == "quark.sm.cn" || h.endsWith(".sm.cn") -> "夸克搜索"
+            h.contains("douyin.") || h.contains("douyin.com") -> "抖音搜索"
+            h.contains("toutiao.") -> "头条搜索"
+            h.contains("so.com") || (h.contains("360") && h.contains("so.")) -> "360搜索"
             h.isBlank() -> ""
             else -> h.substringBefore('.').replaceFirstChar { it.uppercase() }
         }
@@ -162,10 +190,19 @@ data class Settings(
 
     fun engine(): SearchEngine {
         val key = effectiveDefaultEngineKey()
-        return searchEngines.firstOrNull { it.key == key }
-            ?: SearchEngine.presets.firstOrNull { it.key == key }
-            ?: searchEngines.firstOrNull { it.key == "google" }
-            ?: SearchEngine.GOOGLE
+        val candidates = ArrayList<SearchEngine>()
+        searchEngines.firstOrNull { it.key == key }?.let { candidates.add(it) }
+        SearchEngine.presets.firstOrNull { it.key == key }?.let { candidates.add(it) }
+        candidates.addAll(searchEngines)
+        candidates.addAll(SearchEngine.presets)
+        candidates.add(SearchEngine.GOOGLE)
+        // 用户自建/编辑过的条目可能链接为空或不含 {q}；直接拿它搜索会打开空白页。
+        // 先规范化模板，再挑第一个真正可用的引擎。
+        for (e in candidates) {
+            val t = SearchEngine.normalizeTemplate(e.url)
+            if (t.contains("{q}")) return if (t == e.url) e else e.copy(url = t)
+        }
+        return SearchEngine.GOOGLE
     }
     fun toolbarEnabled(key: String): Boolean = toolbarItems.firstOrNull { it.key == key }?.enabled ?: false
 }

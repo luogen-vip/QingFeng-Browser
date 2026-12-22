@@ -107,10 +107,18 @@ object Reader {
         _state.value = ReaderState(tabId = tabId, loading = true, speed = speed)
         ReaderService.start(App.ctx)
         job = AppScope.launch {
-            val raw = try {
-                Tabs.evalJs(tabId, EXTRACTION_JS)
-            } catch (e: Exception) {
-                null
+            var raw: String? = null
+            var title = ""
+            var sentences: List<String> = emptyList()
+            // 页面可能刚完成跳转或正文懒加载，WebView 已经回调 onPageFinished 但 DOM 还在补内容。
+            // 连续取三次，仍为空才真正报“没有正文”，避免误报。
+            for (attempt in 0 until 3) {
+                raw = try { Tabs.evalJs(tabId, EXTRACTION_JS) } catch (_: Exception) { null }
+                val parsed = extract(raw ?: "")
+                title = parsed.first
+                sentences = splitSentences(parsed.second)
+                if (sentences.isNotEmpty()) break
+                if (attempt < 2) kotlinx.coroutines.delay(900L)
             }
             val cur = _state.value
             if (cur.tabId != tabId) return@launch
@@ -118,8 +126,6 @@ object Reader {
                 _state.value = cur.copy(loading = false, error = L("无法读取页面内容，请等待页面加载完成后重试"))
                 return@launch
             }
-            val (title, text) = extract(raw)
-            val sentences = splitSentences(text)
             if (sentences.isEmpty()) {
                 _state.value = cur.copy(loading = false, title = title, error = L("这个页面没有可朗读的正文"))
                 return@launch

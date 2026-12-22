@@ -106,10 +106,11 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
     var deleteTarget by remember { mutableStateOf<com.qingfeng.browser.core.QuickSite?>(null) }
     var actionSite by remember { mutableStateOf<com.qingfeng.browser.core.QuickSite?>(null) }
     var editSite by remember { mutableStateOf<com.qingfeng.browser.core.QuickSite?>(null) }
-    // 地区在进入首页前同步解析完成；未自定义时直接用对应国家的站点，不会先渲染默认再替换。
+    // 手动选择的地区必须立即生效，不能继续沿用 DeviceRegion 的旧缓存。
     val regionCountry = remember(settings.regionCode) {
         DeviceRegion.reset()
-        DeviceRegion.country()
+        if (settings.regionCode == "auto" || settings.regionCode.isBlank()) DeviceRegion.country()
+        else settings.regionCode.uppercase()
     }
     val sites = if (settings.quickSitesCustomized) settings.quickSites
         else remember(regionCountry) { QuickSites.base(settings) }

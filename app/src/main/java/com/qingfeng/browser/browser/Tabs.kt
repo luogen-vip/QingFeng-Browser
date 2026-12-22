@@ -152,8 +152,9 @@ object Tabs {
     fun retry(page: PageState) {
         val target = page.failedUrl.ifBlank { page.url }
         if (target.isBlank() || page.webView == null) return
-        page.errorPage = null
-        page.errorLoading = false
+        // 不清掉 errorPage：先保留内置错误盖层，等新页面真正加载完成再撤掉，
+        // 否则会露出 WebView 自带的 Chromium 错误页，表现为“点重新加载闪一下系统错误页”。
+        page.errorLoading = true
         page.loading = true
         page.progress = 0.03f
         page.webView!!.loadUrl(target)
@@ -544,34 +545,22 @@ object Tabs {
         tab.splitVertical = false
         tab.splitSwapped = false
         tab.splitRatio = 0.5f
-        // 关闭分屏后强制回到主面板并补一次加载，避免分屏容器被移除后留下白屏。
+        // 关闭分屏后强制回到主面板。这里不再手动 remove/add WebView：
+        // BrowserScreen 的 AndroidView key 会因 split 从有到无而重建容器，
+        // attachCurrent 会自己把主 WebView 从旧父容器搬到新容器。
+        // 两处同时搬迁会造成主 WebView 被挂到已销毁的旧容器上，表现为持续白屏。
         val main = tab.main
         if (main.url.isBlank()) {
             tab.showHome = true
         } else {
             tab.showHome = false
-            if (main.webView == null) ensureWebView(tab, main)
-            tab.page.errorPage = null
-            tab.page.loading = true
-            tab.page.progress = 0.03f
-            main.webView?.loadUrl(main.url)
+            ensureWebView(tab, main)
+            // 不 reload 已加载过的主页面；reload 会把本来正常的内容清空并重新等待网络。
+            main.errorPage = null
+            main.errorLoading = false
         }
         BrowserUi.addressing.value = false
         BrowserUi.finding.value = false
-        // 立即把主 WebView 重新挂回容器，不等 Compose 下一帧，避免关闭分屏后出现短暂/持续白屏。
-        BrowserUi.pullContainer?.let { c ->
-            c.post {
-                try {
-                    c.removeAllViews()
-                    val wv = main.webView
-                    if (wv != null) {
-                        (wv.parent as? android.view.ViewGroup)?.removeView(wv)
-                        c.addView(wv)
-                    }
-                    Tabs.attachCurrent(c)
-                } catch (_: Exception) { }
-            }
-        }
         scheduleSave()
     }
 

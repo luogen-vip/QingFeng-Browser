@@ -27,7 +27,20 @@ data class RssItem(
     val link: String,
     val time: Long,
     val description: String,
+    /** 订阅源给出的封面/缩略图；没有留空，界面会退回纯文字布局。 */
+    val image: String = "",
 )
+
+/** 从 RSS 文章打开网页后，返回时回到 RSS 列表，而不是直接掉到首页。 */
+object RssReturn {
+    private val marking = java.util.concurrent.ConcurrentHashMap<Int, Boolean>()
+
+    fun mark(tabId: Int) { marking[tabId] = true }
+
+    fun consume(tabId: Int): Boolean = marking.remove(tabId) == true
+
+    fun clear(tabId: Int) { marking.remove(tabId) }
+}
 
 /** 订阅源与文章缓存 */
 object Rss {
@@ -66,7 +79,7 @@ object Rss {
         if (!(u.startsWith("http://") || u.startsWith("https://"))) return "url"
         return withContext(Dispatchers.IO) {
             val feed = resolveFeed(u) ?: return@withContext "network"
-            val parsed = parse(feed.xml) ?: return@withContext "parse"
+            val parsed = parse(feed.xml, feed.url) ?: return@withContext "parse"
             if (parsed.isEmpty()) return@withContext "empty"
             val name = title.trim().ifEmpty { feed.title.ifBlank { host(u) } }
             val cv = ContentValues().apply {
@@ -147,7 +160,7 @@ object Rss {
         } catch (e: Exception) {
             throw FeedError(if (e is FeedError) e.code else "network")
         } ?: throw FeedError("network")
-        val parsed = parse(feed.xml) ?: throw FeedError("parse")
+        val parsed = parse(feed.xml, feed.url) ?: throw FeedError("parse")
         if (parsed.isEmpty()) throw FeedError("empty")
         val tagged = parsed.map { it.copy(sourceId = s.id) }
         _items.value = _items.value + (s.id to tagged)
@@ -232,8 +245,8 @@ object Rss {
         return ""
     }
 
-    /** 解析 RSS 2.0 / Atom / RDF */
-    fun parse(xml: String): List<RssItem>? {
+    /** 解析 RSS 2.0 / Atom / RDF。baseUrl 用于补齐封面与文章链接的相对地址。 */
+    fun parse(xml: String, baseUrl: String = ""): List<RssItem>? {
         val p = Xml.newPullParser()
         try {
             p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
@@ -251,7 +264,7 @@ object Rss {
                     if (!rootSeen) {
                         rootSeen = true
                     } else if (p.name in itemTags) {
-                        readItem(p)?.let { out.add(it) }
+                        readItem(p, baseUrl)?.let { out.add(it) }
                     }
                 }
                 event = p.next()
@@ -262,30 +275,57 @@ object Rss {
         return out
     }
 
-    private fun readItem(p: XmlPullParser): RssItem? {
+    private fun readItem(p: XmlPullParser, baseUrl: String): RssItem? {
         var title = ""
         var link = ""
         var time = 0L
         var desc = ""
+        var descRaw = ""
+        var image = ""
+        var imageBase = baseUrl
         var end = false
         val depth = p.depth
         try {
             while (!end) {
                 when (p.eventType) {
                     XmlPullParser.START_TAG -> {
+                        val tag = p.name.lowercase()
+                        val type = p.getAttributeValue(null, "type").orEmpty().lowercase()
+                        val rel = p.getAttributeValue(null, "rel").orEmpty().lowercase()
+                        val attrUrl = p.getAttributeValue(null, "url")
+                            ?: p.getAttributeValue(null, "href")
+                        // RSS enclosure、media:content/thumbnail、itunes:image、Atom enclosure。
+                        if (image.isBlank() && attrUrl != null && attrUrl.isNotBlank()) {
+                            val looksImage = type.startsWith("image/") ||
+                                tag.contains("thumbnail") || tag.contains("image") ||
+                                tag == "enclosure" || tag.contains("media:content") ||
+                                (tag == "link" && rel == "enclosure")
+                            if (looksImage) image = resolveUrl(baseUrl, attrUrl)
+                        }
                         if (p.depth == depth + 1) {
-                            when (p.name.lowercase()) {
+                            when (tag) {
                                 "title" -> title = clean(p.nextText())
                                 "link" -> {
-                                    val href = p.getAttributeValue(null, "href")
-                                    if (href != null && href.isNotEmpty()) {
-                                        link = href
-                                    } else {
-                                        val t = p.nextText().trim()
-                                        if (link.isEmpty()) link = t
+                                    if (rel == "enclosure") {
+                                        if (attrUrl != null && image.isBlank()) image = resolveUrl(baseUrl, attrUrl)
+                                    } else if (rel.isEmpty() || rel == "alternate") {
+                                        if (attrUrl != null && attrUrl.isNotEmpty()) link = attrUrl
+                                        else {
+                                            val t = p.nextText().trim()
+                                            if (link.isEmpty()) link = t
+                                        }
                                     }
                                 }
-                                "description", "summary", "content", "content:encoded" -> desc = clean(p.nextText())
+                                "guid", "id" -> {
+                                    val t = p.nextText().trim()
+                                    if (link.isEmpty() && (t.startsWith("http://") || t.startsWith("https://"))) link = t
+                                }
+                                "description", "summary", "content", "content:encoded" -> {
+                                    val t = p.nextText()
+                                    descRaw = t
+                                    desc = clean(t)
+                                    if (image.isBlank()) firstImage(t)?.let { image = resolveUrl(baseUrl, it) }
+                                }
                                 "pubdate", "published", "updated", "dc:date", "date" -> {
                                     val t = parseTime(p.nextText().trim())
                                     if (t > time) time = t
@@ -301,7 +341,34 @@ object Rss {
             end = true
         }
         if (title.isEmpty() && link.isEmpty()) return null
-        return RssItem(0, title.ifEmpty { link }, link, time, desc)
+        link = resolveUrl(baseUrl, link)
+        imageBase = link.ifBlank { baseUrl }
+        if (image.isNotBlank()) image = resolveUrl(imageBase, image)
+        if (desc.isBlank() && descRaw.isNotBlank()) desc = clean(descRaw)
+        return RssItem(0, title.ifEmpty { link }, link, time, desc, image)
+    }
+
+    /** 从 HTML 摘要中抓第一张图，兼容 data-src 与懒加载属性。 */
+    private fun firstImage(html: String): String? {
+        val re = Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE)
+        for (m in re.findAll(html)) {
+            val tag = m.value
+            val src = Regex("(?:data-src|data-original|src)\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+                .find(tag)?.groupValues?.get(1)
+            if (!src.isNullOrBlank() && !src.startsWith("data:")) return src
+        }
+        return null
+    }
+
+    private fun resolveUrl(base: String, url: String): String {
+        val raw = url.trim()
+        if (raw.isBlank()) return ""
+        if (raw.startsWith("http://") || raw.startsWith("https://")) return raw
+        return try {
+            java.net.URI(base).resolve(raw).toString()
+        } catch (_: Exception) {
+            raw
+        }
     }
 
     private fun clean(s: String?): String {

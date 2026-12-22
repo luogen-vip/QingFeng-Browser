@@ -2,6 +2,9 @@ package com.qingfeng.browser.features.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.size
@@ -99,7 +102,7 @@ fun SearchEnginesScreen() {
                             Column(Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     QText(
-                                        e.displayName(), fontSize = 16.sp,
+                                        e.displayName().ifBlank { e.url }, fontSize = 16.sp,
                                         fontWeight = if (active) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Medium,
                                         maxLines = 1,
                                     )
@@ -187,11 +190,20 @@ fun SearchEngineEditScreen(args: Map<String, String>) {
     var icon by androidx.compose.runtime.remember(existing) { androidx.compose.runtime.mutableStateOf(existing?.iconUrl ?: "") }
     val c = colors()
     BackHandler { Router.pop() }
-    val valid = url.contains("{q}")
+    val template = SearchEngine.normalizeTemplate(url)
+    val valid = template.startsWith("http://") || template.startsWith("https://")
+    val derivedName = SearchEngine(key, "", template).displayName()
     Column(Modifier.fillMaxSize()) {
         ActionBar(L("编辑搜索引擎"), { Router.pop() }) {
             com.qingfeng.browser.ui.QButton(L("保存"), {
-                val e = SearchEngine(key, name.trim(), url.trim(), suggest.trim(), icon.trim(), existing?.builtin ?: false)
+                val e = SearchEngine(
+                    key,
+                    name.trim(),
+                    template,
+                    suggest.trim(),
+                    icon.trim(),
+                    existing?.builtin ?: false,
+                )
                 SettingsStore.update { st ->
                     val list = if (existing == null) st.searchEngines + e else st.searchEngines.map { if (it.key == key) e else it }
                     st.copy(searchEngines = list)
@@ -199,11 +211,18 @@ fun SearchEngineEditScreen(args: Map<String, String>) {
                 Router.pop()
             }, enabled = valid, height = 34.dp, style = com.qingfeng.browser.ui.BtnStyle.Primary)
         }
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())) {
             SettingGroup(title = L("名称")) {
                 com.qingfeng.browser.ui.QTextField(name, { name = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), placeholder = L("留空则按网址自动识别，如 Google"))
+                if (name.isBlank() && url.isNotBlank()) {
+                    QText(
+                        String.format(L("将自动识别为：%s"), derivedName),
+                        color = c.sub, fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+                    )
+                }
             }
-            SettingGroup(title = L("搜索地址模板"), footer = L("用 {q} 表示搜索词，例如 https://www.baidu.com/s?wd={q}")) {
+            SettingGroup(title = L("搜索地址模板"), footer = L("用 {q} 表示搜索词，例如 https://www.baidu.com/s?wd={q}；没写 {q} 时会自动补上 q={q}")) {
                 com.qingfeng.browser.ui.QTextField(url, { url = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), placeholder = "https://example.com/s?q={q}")
             }
             SettingGroup(title = L("联想接口模板（可选）"), footer = L("用 {q} 表示搜索词，接口需返回 JSON 数组")) {
@@ -222,7 +241,8 @@ fun SearchEngineEditScreen(args: Map<String, String>) {
                     }
                 }
             }
-            if (!valid) QText(L("搜索地址需包含 {q}"), color = c.danger, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
+            if (!valid) QText(L("请填写 http:// 或 https:// 开头的搜索地址"), color = c.danger, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
