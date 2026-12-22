@@ -156,9 +156,16 @@ data class Settings(
     val autoFillPasswords: Boolean = true,
     val autoFillForms: Boolean = true,
     val telMailLinkify: Boolean = true,
+    // ---- 网络代理（WebView 的 HTTP 代理；不是全局 VPN） ----
+    val proxyEnabled: Boolean = false,
+    val proxyHost: String = "",
+    val proxyPort: Int = 8080,
+    val proxyBypassLocal: Boolean = true,
     // ---- 隐私 ----
     val thirdPartyCookies: Boolean = false,
     val clearHistoryOnExit: Boolean = false,
+    /** 无痕标签里下载的文件，退出无痕时自动删除；关闭则保留为普通下载 */
+    val incognitoDownloadAutoDelete: Boolean = true,
     // ---- 下载 ----
     val downloadDir: String = "",                // SAF 目录树 URI，空为应用默认目录
     val askDownloadLocation: Boolean = false,

@@ -142,6 +142,8 @@ class MainActivity : ComponentActivity() {
         MainActivityRef.ref = java.lang.ref.WeakReference(this)
         Tabs.activity = java.lang.ref.WeakReference(this)
         App.foreground.value = true
+        // 代理必须在第一个 WebView 创建前设置；已经创建的 WebView 不会自动套用新代理。
+        try { com.qingfeng.browser.browser.ProxyConfigurator.apply() } catch (_: Exception) { }
         Tabs.init(this)
         AppShortcuts.refresh(this)
         com.qingfeng.browser.festival.FestivalState.start()

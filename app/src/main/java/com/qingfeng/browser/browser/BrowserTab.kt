@@ -113,6 +113,8 @@ class Tab(val id: Int, val incognito: Boolean) {
     var readerActive by mutableStateOf(false)
     /** 锁定后不能误关；长按/总览里可解锁 */
     var locked by mutableStateOf(false)
+    /** 单个标签静音：只静音网页媒体，不影响其他标签 */
+    var muted by mutableStateOf(false)
 
     val page: PageState get() = if (splitActive && split != null) split!! else main
     val otherPage: PageState? get() = split?.let { if (splitActive) main else it }
@@ -288,6 +290,8 @@ object IncognitoCleaner {
             }
         }
         hosts.clear()
+        // 无痕下载不留在普通下载列表里：关闭最后一个无痕标签时连记录和文件一起删除。
+        try { com.qingfeng.browser.features.downloads.Downloads.deleteIncognito() } catch (_: Exception) { }
         try { Tabs.all().firstOrNull()?.main?.webView?.clearCache(true) } catch (_: Exception) { }
     }
 }
@@ -340,9 +344,9 @@ object Engine {
                 page.webView!!.loadUrl(url)
             } else {
                 if (App.settings.value.openExternalConfirm) {
-                    Tabs.pendingDownload.value = PendingDownload(url, ua, disposition, mime, referer)
+                    Tabs.pendingDownload.value = PendingDownload(url, ua, disposition, mime, referer, tab.incognito && App.settings.value.incognitoDownloadAutoDelete)
                 } else {
-                    Downloads.submit(url, ua, disposition, mime, referer)
+                    Downloads.submit(url, ua, disposition, mime, referer, source = if (tab.incognito && App.settings.value.incognitoDownloadAutoDelete) com.qingfeng.browser.features.downloads.DownloadTask.SOURCE_INCOGNITO else 0)
                 }
             }
         }
@@ -437,6 +441,7 @@ object Engine {
         sb.append(NOTIFICATION_JS)
         sb.append(VideoControls.KEEP_SCREEN_JS)
         sb.append(VideoControls.LONG_PRESS_JS)
+        if (Tabs.byId(page.tabId)?.muted == true) sb.append(TabAudio.js(true))
         val filter = App.settings.value.webFilter
         if (filter != "none") sb.append(PageFilter.js(filter))
         if (App.settings.value.fingerprintProtect) sb.append(FINGERPRINT_JS)
@@ -457,6 +462,7 @@ object Engine {
         sb.append(NOTIFICATION_JS)
         sb.append(VideoControls.KEEP_SCREEN_JS)
         sb.append(VideoControls.LONG_PRESS_JS)
+        if (Tabs.byId(page.tabId)?.muted == true) sb.append(TabAudio.js(true))
         val filter = App.settings.value.webFilter
         if (filter != "none") sb.append(PageFilter.js(filter))
         if (App.settings.value.fingerprintProtect) sb.append(FINGERPRINT_JS)
@@ -1019,4 +1025,11 @@ object WebNotifier {
 }
 
 /** 拦截到的网页下载，等待确认 */
-data class PendingDownload(val url: String, val ua: String?, val disposition: String?, val mime: String?, val referer: String?)
+data class PendingDownload(
+    val url: String,
+    val ua: String?,
+    val disposition: String?,
+    val mime: String?,
+    val referer: String?,
+    val incognito: Boolean = false,
+)

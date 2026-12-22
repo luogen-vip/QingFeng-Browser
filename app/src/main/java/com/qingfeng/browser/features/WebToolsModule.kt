@@ -54,6 +54,7 @@ object WebToolsModule {
         com.qingfeng.browser.core.Router.register("userscript_edit") { UserscriptEditScreen(it) }
         com.qingfeng.browser.core.Router.register("source") { SourceViewerScreen(it) }
         com.qingfeng.browser.core.Router.register("reader_view") { ReaderViewScreen(it) }
+        com.qingfeng.browser.core.Router.register("qr_code") { com.qingfeng.browser.features.qr.QrScreen(it) }
 
         PageScripts.start.add { url -> UserScriptGm.injectionFor(url, "start") }
         PageScripts.end.add { url -> UserScriptGm.injectionFor(url, "end") }

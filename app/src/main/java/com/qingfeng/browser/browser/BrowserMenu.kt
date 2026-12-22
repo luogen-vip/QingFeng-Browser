@@ -104,6 +104,9 @@ fun BrowserMenuSheet(tab: Tab) {
                 if (tab.split != null) Tabs.closeSplit(tab) else splitChoice = true
             }, keepOpen = true),
             MenuEntry("refresh", if (page.loading) L("停止加载") else L("刷新"), { if (page.loading) Tabs.nav(tab, "stop") else Tabs.nav(tab, "reload") }, show = hasPage),
+            MenuEntry(if (tab.muted) "mute" else "volume", if (tab.muted) L("恢复这个标签的声音") else L("静音这个标签"), {
+                TabAudio.toggle(tab)
+            }, trailing = if (tab.muted) L("已静音") else "", keepOpen = true),
             MenuEntry("share", L("分享网页"), { shareText(App.ctx, page.url) }, show = hasPage),
             MenuEntry("apk", L("网页打包"), {
                 BrowserUi.menu.value = false
@@ -135,6 +138,10 @@ fun BrowserMenuSheet(tab: Tab) {
                 }
             }, show = hasPage),
             MenuEntry("image", L("网页截图"), { captureMenu = true }, show = hasPage, keepOpen = true),
+            MenuEntry("grid", L("二维码"), {
+                BrowserUi.menu.value = false
+                Router.push("qr_code", mapOf("url" to page.url, "tabId" to tab.id.toString()))
+            }, show = hasPage),
             MenuEntry("find", L("页内查找"), { BrowserUi.finding.value = true }, show = hasPage),
             MenuEntry("arrow_up", L("回到顶部"), {
                 val wv = tab.page.webView
@@ -270,6 +277,10 @@ fun BrowserMenuSheet(tab: Tab) {
                 com.qingfeng.browser.features.reader.Reader.readSelectionFromPage(tab.id)
             }, show = hasPage),
             MenuEntry("info", L("网页信息与权限"), { siteInfo = true }, show = hasPage, keepOpen = true),
+            MenuEntry("globe", L("HTTP 代理"), {
+                BrowserUi.menu.value = false
+                Router.push("proxy_settings")
+            }, trailing = if (settings.proxyEnabled) L("开") else L("关"), keepOpen = true),
             MenuEntry("settings", L("设置"), { Router.push("settings") }),
         ),
     )

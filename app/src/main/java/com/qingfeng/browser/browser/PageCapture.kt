@@ -53,7 +53,7 @@ object PageCapture {
                     return@launch
                 }
                 val name = "青枫截图_${System.currentTimeMillis()}.png"
-                val uri = withContext(Dispatchers.IO) { save(bitmap, name) }
+                val uri = withContext(Dispatchers.IO) { saveToGallery(bitmap, name) }
                 bitmap.recycle()
                 if (uri != null) Toasts.show(L("已保存到相册：%s").format(name))
                 else Toasts.show(L("保存失败，请检查相册权限"))
@@ -83,7 +83,19 @@ object PageCapture {
         return out
     }
 
-    private fun save(bitmap: Bitmap, name: String): Uri? {
+    /** 当前可视区域快照，调用方负责 recycle。 */
+    fun snapshot(wv: WebView): Bitmap? = try {
+        val w = wv.width
+        val h = wv.height
+        if (w <= 0 || h <= 0) null else {
+            val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            wv.draw(Canvas(b))
+            b
+        }
+    } catch (_: Exception) { null }
+
+    /** 供二维码、涂鸦等复用：把 Bitmap 写入系统相册。 */
+    fun saveToGallery(bitmap: Bitmap, name: String): Uri? {
         val resolver = App.ctx.contentResolver
         return if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {

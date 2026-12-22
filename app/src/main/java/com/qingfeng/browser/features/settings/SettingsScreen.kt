@@ -227,6 +227,13 @@ fun SettingsScreen() {
                 }
                 Divider()
                 SwitchRow(L("网页深色模式"), s.webDarkMode, { v -> upd { it.copy(webDarkMode = v) } }, summary = L("强制网页使用深色背景显示"))
+                Divider()
+                SettingRow(
+                    L("HTTP 代理"),
+                    summary = if (s.proxyEnabled && s.proxyHost.isNotBlank()) "%s:%d".format(s.proxyHost, s.proxyPort) else L("未启用（仅浏览器 HTTP 代理）"),
+                    onClick = { Router.push("proxy_settings") },
+                    leading = { Icon("globe", tint = c.primary, size = 22.dp) },
+                )
             }
 
             // ---- 通用 ----
@@ -321,6 +328,13 @@ fun SettingsScreen() {
             // ---- 隐私与安全 ----
             SettingGroup(title = L("隐私与安全")) {
                 SwitchRow(L("允许第三方 Cookie"), s.thirdPartyCookies, { v -> upd { it.copy(thirdPartyCookies = v) } }, summary = L("关闭后部分网站的登录状态可能无法保持"))
+                Divider()
+                SwitchRow(
+                    L("退出无痕时删除无痕下载"),
+                    s.incognitoDownloadAutoDelete,
+                    { v -> upd { it.copy(incognitoDownloadAutoDelete = v) } },
+                    summary = L("关闭后，无痕里下载的文件会保留在普通下载列表"),
+                )
                 Divider()
                 SettingRow(L("清除浏览数据"), onClick = { Router.push("clear_data") }, leading = { Icon("clear", tint = c.primary, size = 22.dp) })
                 Divider()

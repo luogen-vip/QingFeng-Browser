@@ -100,6 +100,7 @@ fun EventHosts(tab: Tab) {
     var pendingPerm by remember { mutableStateOf<UiEvents.PermReq?>(null) }
     var pendingRemember by remember { mutableStateOf(false) }
     var imageSearchSrc by remember { mutableStateOf<String?>(null) }
+    var previewUrl by remember { mutableStateOf<String?>(null) }
     val runtimePermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         val p = pendingPerm
         pendingPerm = null
@@ -207,7 +208,7 @@ fun EventHosts(tab: Tab) {
         val url = m.url.ifBlank { m.src }
         val items = when (m.kind) {
             "image", "imagelink" -> listOf(
-                MenuEntry("download", L("保存图片"), { Downloads.saveImage(m.src, com.qingfeng.browser.core.Http.ua(), tab.page.url) }),
+                MenuEntry("download", L("保存图片"), { Downloads.saveImage(m.src, com.qingfeng.browser.core.Http.ua(), tab.page.url, tab.page.incognito && com.qingfeng.browser.core.App.settings.value.incognitoDownloadAutoDelete) }),
                 MenuEntry("image", L("查看图片"), { com.qingfeng.browser.features.preview.ImageViewer.open(m.src, tab.page.url) }),
                 MenuEntry("image", L("看图模式"), { tab.page.webView?.let { openWebGallery(it, m.src) } }),
                 MenuEntry("search", L("以图搜图"), { imageSearchSrc = m.src }),
@@ -219,6 +220,10 @@ fun EventHosts(tab: Tab) {
                 Tabs.openUrl(m.url, newTab = false)
             })) else emptyList()
             "link" -> listOf(
+                MenuEntry("link", L("预览链接"), {
+                    previewUrl = url
+                    UiEvents.contextMenu.value = null
+                }),
                 MenuEntry("open_in_new", L("新标签打开"), { Tabs.openUrl(url, newTab = true) }),
                 MenuEntry("tabs", L("后台打开"), { Tabs.newTab(url, background = true) }),
                 MenuEntry("copy", L("复制链接"), { copyToClipboard(App.ctx, url) }),
@@ -234,6 +239,18 @@ fun EventHosts(tab: Tab) {
             else -> listOf(MenuEntry("copy", L("复制"), { copyToClipboard(App.ctx, m.text) }))
         }
         ListMenu(items, onDismiss = { UiEvents.contextMenu.value = null }, title = m.title.ifBlank { m.text.ifBlank { m.src.ifBlank { m.url } } })
+    }
+
+    previewUrl?.let { u ->
+        com.qingfeng.browser.features.preview.LinkPreviewDialog(
+            url = u,
+            onDismiss = { previewUrl = null },
+            onOpen = { target ->
+                previewUrl = null
+                UiEvents.contextMenu.value = null
+                Tabs.openUrl(target, newTab = true)
+            },
+        )
     }
 
     videoMenu?.let { m ->
@@ -311,7 +328,14 @@ fun EventHosts(tab: Tab) {
             title = L("下载文件"),
             message = name + "\n" + hostOf(d.url),
             confirmText = L("下载"),
-            onConfirm = { Tabs.pendingDownload.value = null; Downloads.submit(d.url, d.ua, d.disposition, d.mime, d.referer, skipConfirm = true) },
+            onConfirm = {
+                Tabs.pendingDownload.value = null
+                Downloads.submit(
+                    d.url, d.ua, d.disposition, d.mime, d.referer,
+                    skipConfirm = true,
+                    source = if (d.incognito) com.qingfeng.browser.features.downloads.DownloadTask.SOURCE_INCOGNITO else 0,
+                )
+            },
             onDismiss = { Tabs.pendingDownload.value = null },
         )
     }

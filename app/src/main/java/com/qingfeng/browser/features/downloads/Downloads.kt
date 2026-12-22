@@ -242,11 +242,13 @@ object Downloads {
         mirrors: List<String> = emptyList(),
         /** 应用自身更新必须走内置下载与安装链路；网页/用户新建下载则应尊重“下载方式”设置。 */
         allowExternal: Boolean = true,
+        /** 0 普通网页下载；[DownloadTask.SOURCE_INCOGNITO] 无痕下载，退出无痕时自动删除 */
+        source: Int = 0,
     ): Long {
         // 用户指定了外部下载器时，把下载链接直接交给它处理。
         // 注意：网页确认框点击“下载”后会传 skipConfirm=true，那只是跳过确认，不是跳过外部下载器。
         val external = App.settings.value.externalDownloader
-        if (allowExternal && external.isNotBlank()) {
+        if (allowExternal && source != DownloadTask.SOURCE_INCOGNITO && external.isNotBlank()) {
             fun send(intent: Intent): Boolean = try {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ctx.startActivity(intent)
@@ -269,13 +271,13 @@ object Downloads {
         val mime = if (mimeType.isNullOrBlank()) mimeOf(name) else mimeType
         val cookies = cookieHeader(url)
         val tree = if (skipConfirm) App.settings.value.downloadDir else ""
-        val id = TaskStore.insert(url, name, mime, referer ?: "", 0, cookies, tree, DownloadTask.STATUS_WAITING)
+        val id = TaskStore.insert(url, name, mime, referer ?: "", source, cookies, tree, DownloadTask.STATUS_WAITING)
         if (id <= 0) {
             Toasts.show(L("无法创建下载任务，请重试"))
             return -1
         }
         val now = System.currentTimeMillis()
-        val t = DownloadTask(id, url, name, "", mime, 0, 0, DownloadTask.STATUS_WAITING, "", referer ?: "", now, 0, 0)
+        val t = DownloadTask(id, url, name, "", mime, 0, 0, DownloadTask.STATUS_WAITING, "", referer ?: "", now, 0, source)
         addTask(t, TaskExtra(cookies, tree, userAgent ?: "", mirrors.distinct().filter { it != url }))
         if (skipConfirm) {
             Toasts.show(L("开始下载：%s").format(name))
@@ -328,18 +330,19 @@ object Downloads {
     }
 
     /** 直接保存一张图片（不弹确认框），保存到默认目录 */
-    fun saveImage(url: String, userAgent: String?, referer: String?): Long {
+    fun saveImage(url: String, userAgent: String?, referer: String?, incognito: Boolean = false): Long {
         val name = freeName(Files.root(ctx), guessFileName(url, null, "image/jpeg"))
         val mime = mimeOf(name)
         val cookies = cookieHeader(url)
         val tree = App.settings.value.downloadDir
-        val id = TaskStore.insert(url, name, mime, referer ?: "", 1, cookies, tree, DownloadTask.STATUS_WAITING)
+        val source = if (incognito) DownloadTask.SOURCE_INCOGNITO else 1
+        val id = TaskStore.insert(url, name, mime, referer ?: "", source, cookies, tree, DownloadTask.STATUS_WAITING)
         if (id <= 0) {
             Toasts.show(L("无法保存图片，请重试"))
             return -1
         }
         val now = System.currentTimeMillis()
-        val t = DownloadTask(id, url, name, "", mime, 0, 0, DownloadTask.STATUS_WAITING, "", referer ?: "", now, 0, 1)
+        val t = DownloadTask(id, url, name, "", mime, 0, 0, DownloadTask.STATUS_WAITING, "", referer ?: "", now, 0, source)
         addTask(t, TaskExtra(cookies, tree, userAgent ?: ""))
         Toasts.show(L("开始保存图片：%s").format(name))
         startService()
@@ -445,6 +448,13 @@ object Downloads {
                 L("重命名失败")
             }
             msg?.let { Toasts.show(it) }
+        }
+    }
+
+    /** 退出无痕时调用：无痕下载的记录和文件全部删除，普通下载不受影响。 */
+    fun deleteIncognito() {
+        for (t in _tasks.value.filter { it.source == DownloadTask.SOURCE_INCOGNITO }) {
+            deleteRecord(t.id, true)
         }
     }
 

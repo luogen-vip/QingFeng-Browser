@@ -36,6 +36,7 @@ object SettingsModule {
         Router.register("site_permissions") { SitePermissionsScreen() }
         Router.register("site_perm_detail") { SitePermDetailScreen(it) }
         Router.register("passwords") { PasswordsScreen() }
+        Router.register("proxy_settings") { ProxyScreen() }
 
         PasswordStore.warmUp()
         PasswordAutofill.init()

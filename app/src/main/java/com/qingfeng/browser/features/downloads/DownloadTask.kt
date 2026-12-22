@@ -34,6 +34,8 @@ data class DownloadTask(
         const val STATUS_PAUSED = 2
         const val STATUS_DONE = 3
         const val STATUS_FAILED = 4
+        /** 无痕网页下载：关闭无痕标签时连同记录和文件一起删除 */
+        const val SOURCE_INCOGNITO = 3
     }
 }
 
