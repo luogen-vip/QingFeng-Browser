@@ -74,6 +74,11 @@ object PackEngine {
             val configJson = buildConfigJson(cfg)
             val replacements = HashMap<String, ByteArray>()
             replacements.putAll(iconFiles)
+            // 模板的 resources.arsc 固定是旧包名；部分安装器会因此判解析失败。
+            val arsc = ZipFile(template).use { zip ->
+                zip.getInputStream(zip.getEntry("resources.arsc")).use { it.readBytes() }
+            }
+            replacements["resources.arsc"] = ArscPackage.patch(arsc, cfg.packageName)
             replacements["AndroidManifest.xml"] = manifest
             replacements["assets/qf/config.json"] = configJson.toByteArray(Charsets.UTF_8)
             val additions = HashMap<String, ByteArray>()
@@ -113,6 +118,12 @@ object PackEngine {
             val verCode = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
             if (verCode != 0L && verCode != cfg.versionCode.toLong()) {
                 throw PackBuildException("版本号校验不一致：$verCode")
+            }
+            val appInfo = info.applicationInfo ?: throw PackBuildException("安装包缺少 application 信息")
+            if (appInfo.icon == 0) throw PackBuildException("图标没有写入安装包")
+            val label = appInfo.loadLabel(ctx.packageManager)?.toString().orEmpty()
+            if (label != cfg.appName) {
+                throw PackBuildException("应用名称没有写入安装包：$label")
             }
             ZipFile(signed).use { zip ->
                 for (n in listOf("AndroidManifest.xml", "classes.dex", "resources.arsc", "assets/qf/config.json")) {
@@ -176,7 +187,7 @@ object PackEngine {
     }
 
     fun validPackage(pkg: String): Boolean =
-        Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$").matches(pkg) && pkg.length <= 150
+        Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$").matches(pkg) && pkg.length <= 127
 
     fun randomPackage(): String {
         val a = listOf("blue", "clean", "swift", "nova", "maple", "cloud", "jade", "light")

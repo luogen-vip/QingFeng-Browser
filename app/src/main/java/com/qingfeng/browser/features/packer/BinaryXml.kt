@@ -98,7 +98,8 @@ internal object BinaryXml {
     }
 
     private fun writeElement(out: ByteArrayOutputStream, e: Element, index: (String) -> Int) {
-        val attrs = e.attrs
+        // aapt2 会按 framework 资源 ID 排序属性；PackageParser 对属性顺序也有隐式依赖。
+        val attrs = e.attrs.sortedWith(compareBy<Attr> { if (it.resourceId == 0) Int.MAX_VALUE else it.resourceId })
         val attrStart = 20
         val attrSize = 20
         val size = 16 + attrStart + attrs.size * attrSize

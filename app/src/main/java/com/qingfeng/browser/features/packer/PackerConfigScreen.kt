@@ -820,6 +820,10 @@ private fun BuiltBanner(r: PackRecord, onInstall: () -> Unit, onShare: () -> Uni
                 QText(L("已生成安装包"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(2.dp))
                 QText("${com.qingfeng.browser.core.fmtSize(r.apkSize)}  ·  ${r.signingLabel}", color = c.sub, fontSize = 11.sp)
+                QText(
+                    "${r.config.appName}  ·  ${r.builtPackage.ifBlank { r.config.packageName }}  ·  v${r.builtVersionName.ifBlank { r.config.versionName }}",
+                    color = c.sub, fontSize = 11.sp, maxLines = 2,
+                )
             }
             QButton(L("安装"), onInstall, style = BtnStyle.Primary, height = 32.dp, fontSize = 12.sp, icon = "download")
             Spacer(Modifier.width(6.dp))

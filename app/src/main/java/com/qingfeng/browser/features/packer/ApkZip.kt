@@ -128,9 +128,9 @@ internal object ApkZip {
 
     private fun alignmentExtra(offset: Int, nameLen: Int, stored: Boolean): ByteArray {
         if (!stored) return ByteArray(0)
-        val base = offset + 30 + nameLen
+        // extra 字段本身固定占 4 字节头，所以要从 base+4 开始算 4 字节对齐。
+        val base = offset + 30 + nameLen + 4
         val pad = (4 - (base % 4)) % 4
-        if (pad == 0) return ByteArray(0)
         // 额外字段本身也要是合法 TLV：头 4 字节 + 数据。
         val payload = pad
         val size = 4 + payload

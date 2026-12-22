@@ -43,6 +43,10 @@ class PackEngineTest {
         assertTrue("APK 太小", f.length() > 100_000)
         assertTrue(built.sha256.length == 64)
         assertTrue(built.status == "built")
+        val info = ctx.packageManager.getPackageArchiveInfo(f.absolutePath, 0)
+        assertTrue("系统无法解析 APK", info != null)
+        assertEquals("引擎测试", info!!.applicationInfo?.loadLabel(ctx.packageManager)?.toString())
+        assertTrue("清单没有写入图标", (info.applicationInfo?.icon ?: 0) != 0)
         // 把生成物复制到固定路径，方便外部 aapt2 检查
         f.copyTo(File("/tmp/qf-engine-output.apk"), overwrite = true)
         Unit

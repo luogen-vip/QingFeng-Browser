@@ -13,6 +13,19 @@ object PackInstall {
     fun install(ctx: Context, record: PackRecord): String? {
         val f = File(record.apkPath)
         if (!f.exists()) return "安装包已经被删除，请重新打包"
+        val builtPkg = record.builtPackage.ifBlank { record.config.packageName }
+        val info = runCatching {
+            ctx.packageManager.getPackageArchiveInfo(f.absolutePath, 0)
+        }.getOrNull()
+        if (info == null) return "安装包无法解析，请重新打包；如果仍然失败，请把这个 APK 发给我排查"
+        if (info.packageName != builtPkg) return "安装包包名不一致，请重新打包"
+        val state = PackInstalled.inspect(ctx, record)
+        if (state.signatureConflict) {
+            return "已安装的「${state.versionName}」与当前安装包签名不同，安装器会报“解析失败”。请先在系统设置卸载旧版，再安装。"
+        }
+        if (state.downgrade) {
+            return "已安装的「${state.versionName}」版本更高，安装器可能拒绝覆盖。请先卸载旧版，或把版本号改高。"
+        }
         if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
             runCatching {
                 val i = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
