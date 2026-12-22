@@ -170,6 +170,26 @@ data class Settings(
     fun toolbarEnabled(key: String): Boolean = toolbarItems.firstOrNull { it.key == key }?.enabled ?: false
 }
 
+/**
+ * 1.0.6 → 1.0.7 的一次性迁移：只补“用户是否改过”的标记。
+ * 绝不向 searchEngines 追加任何预设；用户删掉的引擎必须保持删除状态。
+ */
+internal fun migrateSettings107(
+    s: Settings,
+    hasStored: Boolean,
+    alreadyDone: Boolean,
+    hasCustomizationFlags: Boolean = false,
+): Settings {
+    if (!hasStored || alreadyDone) return s
+    // 新版已明确保存过这两个标记时，原样保留，连“跟随地区(true/false)”也不能改。
+    if (hasCustomizationFlags) return s
+    // 只有从没有这两个字段的旧版本升级时才推断；推断后也只锁定旧值，不追加任何预设。
+    return s.copy(
+        quickSitesCustomized = s.quickSitesCustomized || s.quickSites.isNotEmpty(),
+        defaultEngineCustomized = true,
+    )
+}
+
 object SettingsStore {
     private lateinit var sp: SharedPreferences
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -185,39 +205,29 @@ object SettingsStore {
             } catch (_: Exception) {
             }
         }
-        // 1.0.7 起默认快捷站点和默认搜索引擎按地区自动生成；只有用户确实改过才保留。
-        run {
-            val legacy = listOf(
-                QuickSite("百度", "https://www.baidu.com"), QuickSite("哔哩哔哩", "https://www.bilibili.com"),
-                QuickSite("淘宝", "https://www.taobao.com"), QuickSite("京东", "https://www.jd.com"),
-                QuickSite("知乎", "https://www.zhihu.com"), QuickSite("微博", "https://weibo.com"),
-                QuickSite("GitHub", "https://github.com"), QuickSite("天猫", "https://www.tmall.com"),
-            )
-            val s = _settings.value
-            val customSites = s.quickSites.isNotEmpty() && s.quickSites != legacy
-            // 1.0.6 及以前默认是百度；存成其它值说明用户手动改过，升级后不要被地区默认覆盖。
-            val customEngine = s.defaultEngine != "baidu"
-            var cur = s
-            val regionalPresets = listOf(SearchEngine.YANDEX, SearchEngine.NAVER)
-            val missingRegional = regionalPresets.filter { p -> cur.searchEngines.none { it.key == p.key } }
-            if (missingRegional.isNotEmpty()) cur = cur.copy(searchEngines = cur.searchEngines + missingRegional)
-            if (customSites != cur.quickSitesCustomized || customEngine != cur.defaultEngineCustomized) {
-                cur = cur.copy(quickSitesCustomized = customSites, defaultEngineCustomized = customEngine)
+        // 旧版快捷站点/默认引擎迁移只执行一次；绝不能每次启动重算，
+        // 更不能把用户主动删除的预设搜索引擎自动加回来。
+        if (!sp.getBoolean("settingsMigration107", false)) {
+            if (raw != null) {
+                val hasFlags = raw.contains("\"defaultEngineCustomized\"") && raw.contains("\"quickSitesCustomized\"")
+                val cur = migrateSettings107(
+                    _settings.value,
+                    hasStored = true,
+                    alreadyDone = false,
+                    hasCustomizationFlags = hasFlags,
+                )
+                if (cur != _settings.value) {
+                    _settings.value = cur
+                    sp.edit().putString("json", json.encodeToString(cur)).commit()
+                }
             }
-            if (cur != s) {
-                _settings.value = cur
-                sp.edit().putString("json", json.encodeToString(cur)).apply()
-            }
+            // 全新安装也必须落标记，否则用户第一次选择“跟随地区”后重启会被迁移覆盖。
+            sp.edit().putBoolean("settingsMigration107", true).commit()
         }
-        // 1.0.3 曾把首页搜索框迁移到居中；1.0.8 按产品要求恢复“搜索框靠上、地址栏底部”。
-        // 老用户只迁移一次，之后仍可在设置里自行改回。
-        if (!sp.getBoolean("homeSearchCenterMigrated", false)) {
-            sp.edit().putBoolean("homeSearchCenterMigrated", true).apply()
-        }
+        // 旧版布局迁移会覆盖用户主动选择的地址栏位置/首页搜索框位置，已废弃。
+        // 只保留标记，避免以后误判；不再修改任何现有设置。
         if (!sp.getBoolean("layoutV2Migrated", false)) {
-            _settings.value = _settings.value.copy(addressBarPosition = "bottom", homeSearchBoxPosition = "top")
-            sp.edit().putBoolean("layoutV2Migrated", true)
-                .putString("json", json.encodeToString(_settings.value)).apply()
+            sp.edit().putBoolean("layoutV2Migrated", true).apply()
         }
     }
 
@@ -225,7 +235,8 @@ object SettingsStore {
         val s = block(_settings.value)
         _settings.value = s
         try {
-            sp.edit().putString("json", json.encodeToString(s)).apply()
+            // 删除搜索引擎后立刻清进程也必须保留；同步提交这份很小的 JSON。
+            sp.edit().putString("json", json.encodeToString(s)).commit()
         } catch (_: Exception) {
         }
     }

@@ -56,6 +56,7 @@ import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.QTextField
 import com.qingfeng.browser.ui.Segmented
+import com.qingfeng.browser.ui.glassSurface
 import com.qingfeng.browser.ui.theme.colors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -125,7 +126,7 @@ fun DownloadsScreen() {
         .toSortedMap(compareByDescending { it })
     val c = colors()
 
-    Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.bg, c.bg2))).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.bg.copy(alpha = 0.90f), c.bg2.copy(alpha = 0.80f))))) {
         ActionBar(L("下载管理"), { Router.pop() }) {
             QIconButton("plus", { newAsk = true }, tint = c.icon)
             QIconButton("trash", { clearAsk = true }, tint = c.icon)
@@ -339,9 +340,9 @@ private fun DownloadRow(
     Box(
         Modifier
             .fillMaxWidth()
-            .background(c.card, RoundedCornerShape(12.dp))
+            .glassSurface(c, 18.dp, if (c.isDark) 9.dp else 12.dp)
             .pointerInput(t.id) { detectTapGestures(onTap = { onClick() }, onLongPress = { onLongPress() }) }
-            .padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+            .padding(start = 14.dp, end = 4.dp, top = 13.dp, bottom = 13.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             FileThumb(t.filePath, t.fileName, 56.dp)

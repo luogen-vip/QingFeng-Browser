@@ -2,6 +2,8 @@ package com.qingfeng.browser.browser
 
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,6 +46,7 @@ import com.qingfeng.browser.ui.Icon
 import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.QTextField
+import com.qingfeng.browser.ui.glassSurface
 import com.qingfeng.browser.ui.theme.colors
 import com.qingfeng.browser.ui.tap
 import kotlinx.coroutines.delay
@@ -95,11 +98,18 @@ fun AddressInput(tab: Tab, initial: String, onDismiss: () -> Unit) {
     suggestions.addAll(local.value)
     remote.value.forEach { s -> if (local.value.none { it.text.equals(s, true) }) suggestions.add(Suggestion("search", s, L("搜索建议"), "search")) }
 
-    Column(Modifier.fillMaxSize().background(c.bar).statusBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(
+        Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(c.bg.copy(alpha = 0.95f), c.bg2.copy(alpha = 0.88f))))
+            .statusBarsPadding().imePadding(),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 6.dp, end = 9.dp, top = 6.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             QIconButton("back", onDismiss)
             Row(
-                Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(22.dp)).background(c.field),
+                Modifier.weight(1f).height(48.dp).glassSurface(c, 24.dp, 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
@@ -112,7 +122,7 @@ fun AddressInput(tab: Tab, initial: String, onDismiss: () -> Unit) {
                 QTextField(
                     text, { text = it }, Modifier.weight(1f).focusRequester(fr).padding(end = 4.dp),
                     placeholder = L("搜索或输入网址"), keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go,
-                    bg = c.field, singleLine = true,
+                    bg = Color.Transparent, singleLine = true,
                     onDone = { go(text) },
                     trailing = {
                         if (text.isNotEmpty()) QIconButton("clear", { text = "" }, size = 32.dp, iconSize = 16.dp)
@@ -120,34 +130,60 @@ fun AddressInput(tab: Tab, initial: String, onDismiss: () -> Unit) {
                     },
                 )
             }
-            QText(L("取消"), color = c.primary, fontSize = 15.sp, modifier = Modifier.tap { onDismiss() }.padding(horizontal = 10.dp, vertical = 10.dp))
+            QText(
+                L("取消"), color = c.primary, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                modifier = Modifier.tap { onDismiss() }
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(c.primary.copy(alpha = 0.08f))
+                    .padding(horizontal = 13.dp, vertical = 8.dp),
+            )
         }
-        LazyColumn(Modifier.fillMaxSize().background(c.bar)) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 6.dp, bottom = 18.dp),
+        ) {
             if (suggestions.isEmpty() && text.isEmpty() && !tab.incognito) {
                 item { QText(L("搜索历史与书签匹配仅保存在本机"), color = c.sub, fontSize = 12.sp, modifier = Modifier.padding(16.dp)) }
             }
             items(suggestions) { s ->
                 Row(
-                    Modifier.fillMaxWidth().tap {
-                        when (s.kind) {
-                            "search" -> go("search:" + s.text)
-                            else -> go(s.text)
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 3.dp)
+                        .glassSurface(c, 16.dp, 6.dp)
+                        .tap {
+                            when (s.kind) {
+                                "search" -> go("search:" + s.text)
+                                else -> go(s.text)
+                            }
                         }
-                    }.padding(horizontal = 16.dp, vertical = 11.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(s.icon, tint = c.sub, size = 17.dp)
+                    Icon(s.icon, tint = if (s.kind == "search") c.primary else c.sub, size = 17.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         QText(s.text, fontSize = 15.sp, maxLines = 1)
                         if (s.sub.isNotBlank()) QText(s.sub, fontSize = 12.sp, color = c.sub, maxLines = 1)
                     }
-                    Icon("arrow_up", tint = c.sub, size = 14.dp, modifier = Modifier.tap { text = s.text })
+                    Icon(
+                        "arrow_up", tint = c.sub, size = 14.dp,
+                        modifier = Modifier.tap { text = s.text }
+                            .clip(RoundedCornerShape(8.dp)).background(c.field.copy(alpha = 0.7f))
+                            .padding(5.dp),
+                    )
                 }
             }
             if (text.isBlank() && !tab.incognito && SearchHistory.all(1).isNotEmpty()) {
                 item {
-                    Row(Modifier.fillMaxWidth().tap { SearchHistory.clear(); local.value = emptyList() }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .glassSurface(c, 16.dp, 6.dp)
+                            .tap { SearchHistory.clear(); local.value = emptyList() }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Icon("trash", tint = c.sub, size = 16.dp)
                         Spacer(Modifier.width(8.dp))
                         QText(L("清除搜索历史"), color = c.sub, fontSize = 13.sp)

@@ -284,10 +284,20 @@ fun BrowserToolbar(tab: Tab, top: Boolean, modifier: Modifier = Modifier) {
         modifier
             .padding(horizontal = 10.dp, vertical = 7.dp)
             .fillMaxWidth()
-            .shadow(if (c.isDark) 8.dp else 18.dp, capsule)
+            .shadow(
+                if (c.isDark) 14.dp else 22.dp,
+                capsule,
+                ambientColor = c.primary.copy(alpha = if (c.isDark) 0.30f else 0.20f),
+                spotColor = c.primary.copy(alpha = 0.16f),
+            )
             .clip(capsule)
-            .background(c.bar.copy(alpha = 0.97f))
-            .border(1.dp, c.stroke.copy(alpha = 0.75f), capsule)
+            .background(
+                Brush.verticalGradient(
+                    listOf(c.bar.copy(alpha = if (c.isDark) 0.97f else 0.98f), c.bar.copy(alpha = 0.91f)),
+                ),
+            )
+            .border(1.dp, Color.White.copy(alpha = if (c.isDark) 0.13f else 0.85f), capsule)
+            .border(1.dp, c.stroke.copy(alpha = 0.48f), capsule)
     }
     Row(
         shell.padding(horizontal = if (top) 0.dp else 2.dp, vertical = if (top) 0.dp else 3.dp),
@@ -306,8 +316,13 @@ fun BrowserToolbar(tab: Tab, top: Boolean, modifier: Modifier = Modifier) {
                 .weight(1f)
                 .height(40.dp)
                 .clip(RoundedCornerShape(20.dp))
-                .background(Brush.linearGradient(listOf(c.field, c.field.copy(alpha = 0.82f))))
-                .border(1.dp, c.stroke.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                .shadow(4.dp, RoundedCornerShape(20.dp), ambientColor = c.primary.copy(alpha = 0.12f))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(c.field.copy(alpha = 0.98f), c.field.copy(alpha = 0.82f)),
+                    ),
+                )
+                .border(1.dp, Color.White.copy(alpha = if (c.isDark) 0.10f else 0.75f), RoundedCornerShape(20.dp))
                 .tap { BrowserUi.addressInitial.value = if (tab.showHome) "" else page.url; BrowserUi.addressing.value = true }
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,

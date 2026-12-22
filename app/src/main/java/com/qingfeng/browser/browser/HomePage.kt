@@ -52,6 +52,7 @@ import com.qingfeng.browser.core.SettingsStore
 import com.qingfeng.browser.features.bookmarks.Bookmarks
 import com.qingfeng.browser.features.profile.Avatar
 import com.qingfeng.browser.ui.AppIcon
+import com.qingfeng.browser.ui.glassSurface
 import com.qingfeng.browser.ui.Card
 import com.qingfeng.browser.ui.ChoiceDialog
 import com.qingfeng.browser.ui.ConfirmDialog
@@ -177,9 +178,12 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
         Spacer(Modifier.height(22.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                AppIcon(size = 72.dp)
-                Spacer(Modifier.height(10.dp))
-                QText(L("青枫浏览器"), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Box(
+                    Modifier.size(92.dp).glassSurface(c, 46.dp, 22.dp),
+                    contentAlignment = Alignment.Center,
+                ) { AppIcon(size = 64.dp) }
+                Spacer(Modifier.height(12.dp))
+                QText(L("青枫浏览器"), fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         val searchTopSpace = when (settings.homeSearchBoxPosition) {
@@ -193,11 +197,8 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(50.dp)
-                .shadow(if (c.isDark) 4.dp else 14.dp, RoundedCornerShape(25.dp))
-                .clip(RoundedCornerShape(25.dp))
-                .background(c.card)
-                .border(1.dp, c.stroke.copy(alpha = 0.7f), RoundedCornerShape(25.dp))
+                .height(52.dp)
+                .glassSurface(c, 26.dp, if (c.isDark) 12.dp else 18.dp)
                 .tap { onSearch() }
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -255,10 +256,7 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                             Modifier
                                 .weight(1f)
                                 .padding(horizontal = 3.dp, vertical = 5.dp)
-                                .shadow(if (c.isDark) 1.dp else 6.dp, RoundedCornerShape(18.dp))
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(c.card)
-                                .border(1.dp, c.stroke.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                                .glassSurface(c, 18.dp, if (c.isDark) 10.dp else 14.dp)
                                 .pointerInput(site.url) {
                                     detectTapGestures(
                                         onTap = { if (editing) actionSite = site else onOpen(site.url) },
@@ -286,10 +284,7 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                             Modifier
                                 .weight(1f)
                                 .padding(horizontal = 3.dp, vertical = 5.dp)
-                                .shadow(if (c.isDark) 1.dp else 6.dp, RoundedCornerShape(18.dp))
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(c.card)
-                                .border(1.dp, c.stroke.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                                .glassSurface(c, 18.dp, if (c.isDark) 10.dp else 14.dp)
                                 .tap { addDialog = true }
                                 .padding(vertical = 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -313,10 +308,7 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                         Modifier
                             .weight(1f)
                             .padding(horizontal = 3.dp, vertical = 5.dp)
-                            .shadow(if (c.isDark) 1.dp else 6.dp, RoundedCornerShape(18.dp))
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(c.card)
-                            .border(1.dp, c.stroke.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                            .glassSurface(c, 18.dp, if (c.isDark) 10.dp else 14.dp)
                             .tap { addDialog = true }
                             .padding(vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,

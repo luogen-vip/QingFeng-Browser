@@ -1,6 +1,10 @@
 package com.qingfeng.browser.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,6 +40,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -80,14 +86,20 @@ fun QDialog(
             // 长内容（例如很长的 URL）不能把按钮顶到屏幕外：内容区限高并可滚动。
             // Dialog 的约束有时是 Infinity，直接乘 0.86 会得到非有限 Dp，heightIn 会抛异常导致闪退。
             val maxContent = if (maxHeight.value.isFinite()) minOf(maxHeight * 0.86f, 560.dp) else 560.dp
+            var shown by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { shown = true }
+            val dialogScale by animateFloatAsState(
+                if (shown) 1f else 0.90f,
+                spring(dampingRatio = 0.72f, stiffness = 420f),
+                label = "dialogScale",
+            )
+            val dialogAlpha by animateFloatAsState(if (shown) 1f else 0f, tween(180), label = "dialogAlpha")
             Column(
                 modifier
                     .padding(horizontal = 32.dp)
                     .heightIn(max = maxContent)
-                    .shadow(24.dp, RoundedCornerShape(DIALOG_RADIUS))
-                    .clip(RoundedCornerShape(DIALOG_RADIUS))
-                    .background(c.card)
-                    .border(1.dp, c.stroke.copy(alpha = 0.7f), RoundedCornerShape(DIALOG_RADIUS))
+                    .graphicsLayer { scaleX = dialogScale; scaleY = dialogScale; alpha = dialogAlpha }
+                    .glassSurface(c, DIALOG_RADIUS, 30.dp)
                     .padding(top = 22.dp, bottom = 14.dp, start = 22.dp, end = 22.dp),
             ) {
                 QText(
@@ -115,25 +127,41 @@ fun Sheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = colors()
-    AnimatedVisibility(visible = true, enter = fadeIn(), exit = fadeOut()) {
+    val scrimState = remember { MutableTransitionState(false).apply { targetState = true } }
+    val sheetState = remember { MutableTransitionState(false).apply { targetState = true } }
+    AnimatedVisibility(visibleState = scrimState, enter = fadeIn(tween(220)), exit = fadeOut(tween(160))) {
         Box(Modifier.fillMaxSize().background(c.scrim).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() })
     }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize()) {
         AnimatedVisibility(
-            visible = true,
+            visibleState = sheetState,
             modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(tween(220)) { it } + fadeIn(),
-            exit = slideOutVertically(tween(180)) { it } + fadeOut(),
+            enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 380f)) { it } + fadeIn(tween(200)),
+            exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(140)),
         ) {
+            val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
             Column(
                 modifier
                     .offset { IntOffset(0, dragOffset.roundToInt()) }
                     .fillMaxWidth()
-                    .shadow(28.dp, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                    .background(c.card)
-                    .border(1.dp, c.stroke.copy(alpha = 0.55f), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .shadow(
+                        34.dp, shape,
+                        ambientColor = c.primary.copy(alpha = if (c.isDark) 0.35f else 0.24f),
+                        spotColor = c.primary.copy(alpha = 0.22f),
+                    )
+                    .clip(shape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                c.card.copy(alpha = if (c.isDark) 0.97f else 1f),
+                                c.card.copy(alpha = if (c.isDark) 0.90f else 0.95f),
+                            ),
+                        ),
+                        shape,
+                    )
+                    .border(1.dp, Color.White.copy(alpha = if (c.isDark) 0.14f else 0.9f), shape)
+                    .border(1.dp, c.stroke.copy(alpha = 0.45f), shape)
                     .navigationBarsPadding()
                     .imePadding(),
             ) {
@@ -316,10 +344,7 @@ fun ListMenu(items: List<MenuEntry>, onDismiss: () -> Unit, title: String? = nul
         Column(
             Modifier
                 .padding(horizontal = 40.dp)
-                .shadow(24.dp, RoundedCornerShape(DIALOG_RADIUS))
-                .clip(RoundedCornerShape(DIALOG_RADIUS))
-                .background(c.card)
-                .border(1.dp, c.stroke.copy(alpha = 0.7f), RoundedCornerShape(DIALOG_RADIUS))
+                .glassSurface(c, DIALOG_RADIUS, 28.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
             if (title != null) {
@@ -362,16 +387,37 @@ fun ToolSheet(
         if (title != null) SheetHeader(title, onDismiss)
         if (header != null) header()
         val rows = list.chunked(columns)
-        Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
             rows.forEach { row ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
                     row.forEach { item ->
+                        var pressed by remember(item) { mutableStateOf(false) }
+                        val pressScale by animateFloatAsState(
+                            if (pressed) 0.90f else 1f,
+                            spring(dampingRatio = 0.52f, stiffness = 760f),
+                            label = "toolPress",
+                        )
+                        val compact = when (item.label) {
+                            L("JavaScript") -> "JS"
+                            L("添加到首页快捷网站") -> L("首页快捷")
+                            L("切换为手机模式") -> L("手机模式")
+                            L("切换为电脑模式") -> L("电脑模式")
+                            L("保存为 MHTML") -> "MHTML"
+                            L("网页信息与权限") -> L("网页权限")
+                            else -> item.label
+                        }
                         Column(
                             Modifier
                                 .weight(1f)
-                                .height(98.dp)
+                                .height(92.dp)
+                                .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
                                 .pointerInput(item) {
                                     detectTapGestures(
+                                        onPress = {
+                                            pressed = true
+                                            tryAwaitRelease()
+                                            pressed = false
+                                        },
                                         onTap = {
                                             if (!item.keepOpen) onDismiss()
                                             item.onClick()
@@ -389,14 +435,25 @@ fun ToolSheet(
                             Box {
                                 Box(
                                     Modifier
-                                        .size(52.dp)
-                                        .shadow(if (c.isDark) 1.dp else 5.dp, RoundedCornerShape(18.dp))
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(Brush.linearGradient(listOf(c.card, c.field)))
-                                        .border(1.dp, c.stroke.copy(alpha = 0.6f), RoundedCornerShape(18.dp)),
+                                        .size(54.dp)
+                                        .shadow(
+                                            10.dp, RoundedCornerShape(19.dp),
+                                            ambientColor = c.primary.copy(alpha = 0.24f),
+                                            spotColor = c.primary.copy(alpha = 0.16f),
+                                        )
+                                        .clip(RoundedCornerShape(19.dp))
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(
+                                                    if (c.isDark) c.field.copy(alpha = 0.96f) else Color.White,
+                                                    if (c.isDark) c.card else c.field.copy(alpha = 0.92f),
+                                                ),
+                                            ),
+                                        )
+                                        .border(1.dp, Color.White.copy(alpha = if (c.isDark) 0.16f else 0.88f), RoundedCornerShape(19.dp))
+                                        .border(1.dp, c.stroke.copy(alpha = 0.42f), RoundedCornerShape(19.dp)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    // 工具格保持中性色，仅危险操作使用红色，避免整片按钮发蓝。
                                     Icon(item.icon, tint = if (item.danger) c.danger else c.icon, size = 23.dp)
                                 }
                                 if (item.trailing.isNotBlank()) {
@@ -404,15 +461,16 @@ fun ToolSheet(
                                         item.trailing, color = c.onPrimary, fontSize = 9.sp,
                                         modifier = Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp)
                                             .clip(RoundedCornerShape(8.dp)).background(c.primary)
+                                            .shadow(3.dp, RoundedCornerShape(8.dp))
                                             .padding(horizontal = 4.dp, vertical = 1.dp),
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(5.dp))
                             QText(
-                                item.label, color = if (item.danger) c.danger else c.text, fontSize = 11.5.sp,
+                                compact, color = if (item.danger) c.danger else c.text, fontSize = 11.sp,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth(), align = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 1.dp), align = TextAlign.Center,
                             )
                         }
                     }

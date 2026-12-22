@@ -2,6 +2,13 @@ package com.qingfeng.browser.features.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,11 +37,11 @@ import com.qingfeng.browser.ui.Divider
 import com.qingfeng.browser.ui.EmptyView
 import com.qingfeng.browser.ui.Icon
 import com.qingfeng.browser.ui.QIconButton
-import com.qingfeng.browser.ui.QRadio
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.SettingGroup
 import com.qingfeng.browser.ui.SwitchRow
 import com.qingfeng.browser.ui.tap
+import com.qingfeng.browser.ui.glassSurface
 import com.qingfeng.browser.ui.theme.colors
 
 /** 搜索引擎列表（route "search_engines"） */
@@ -51,44 +58,84 @@ fun SearchEnginesScreen() {
         }
         LazyColumn(Modifier.fillMaxSize()) {
             item {
-                SettingGroup(title = L("点击切换默认搜索引擎，点击右侧编辑")) {
-                    Column {
-                        s.searchEngines.forEachIndexed { i, e ->
-                            if (i > 0) Divider()
-                            androidx.compose.foundation.layout.Row(
-                                Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                QRadio(e.key == s.effectiveDefaultEngineKey(), {
+                QText(
+                    L("默认搜索引擎"),
+                    color = c.sub, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                    modifier = Modifier.padding(start = 22.dp, top = 10.dp, bottom = 8.dp),
+                )
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(9.dp)) {
+                    s.searchEngines.forEach { e ->
+                        val active = e.key == s.effectiveDefaultEngineKey()
+                        androidx.compose.foundation.layout.Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .glassSurface(c, 20.dp, if (active) 16.dp else 10.dp)
+                                .then(
+                                    if (active) Modifier.border(
+                                        1.dp, c.primary.copy(alpha = 0.50f),
+                                        RoundedCornerShape(20.dp),
+                                    ) else Modifier,
+                                )
+                                .tap {
                                     SettingsStore.update { it.copy(defaultEngine = e.key, defaultEngineCustomized = true) }
-                                })
-                                Spacer(Modifier.width(8.dp))
-                                // 有图标地址就用图标地址；否则按搜索引擎域名取站点 favicon，识别不出来时显示首字母。
-                                SiteIcon(e.iconUrl.ifBlank { e.url }, 30.dp, radius = 8.dp, placeholder = "search", direct = e.iconUrl.isNotBlank())
-                                Spacer(Modifier.width(10.dp))
-                                Column(Modifier.weight(1f).tap {
-                                    SettingsStore.update { it.copy(defaultEngine = e.key, defaultEngineCustomized = true) }
-                                }) {
-                                    QText(e.displayName(), fontSize = 15.sp)
-                                    Spacer(Modifier.height(2.dp))
-                                    QText(e.url, color = c.sub, fontSize = 12.sp, maxLines = 1)
                                 }
-                                QIconButton("edit", { Router.push("search_engine_edit", mapOf("key" to e.key)) }, iconSize = 18.dp)
-                                QIconButton("trash", { if (s.searchEngines.size <= 1) hint = L("至少保留一个搜索引擎") else confirmDelete = e }, iconSize = 18.dp, tint = c.danger)
+                                .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box {
+                                SiteIcon(
+                                    e.iconUrl.ifBlank { e.url }, 38.dp, radius = 11.dp,
+                                    placeholder = "search", direct = e.iconUrl.isNotBlank(),
+                                )
+                                if (active) {
+                                    Box(
+                                        Modifier.size(17.dp).align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp)
+                                            .clip(androidx.compose.foundation.shape.CircleShape).background(c.primary),
+                                        contentAlignment = Alignment.Center,
+                                    ) { Icon("check", tint = c.onPrimary, size = 11.dp, strokeWidth = 2.4.dp) }
+                                }
                             }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    QText(
+                                        e.displayName(), fontSize = 16.sp,
+                                        fontWeight = if (active) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
+                                    if (active) {
+                                        QText(
+                                            L("当前"), color = c.primary, fontSize = 10.sp,
+                                            modifier = Modifier.padding(start = 7.dp)
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .background(c.primary.copy(alpha = 0.10f))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(3.dp))
+                                QText(
+                                    e.url.substringAfter("://").substringBefore("/"), color = c.sub, fontSize = 12.sp, maxLines = 1,
+                                )
+                            }
+                            QIconButton("edit", { Router.push("search_engine_edit", mapOf("key" to e.key)) }, size = 34.dp, iconSize = 17.dp)
+                            QIconButton(
+                                "trash",
+                                { if (s.searchEngines.size <= 1) hint = L("至少保留一个搜索引擎") else confirmDelete = e },
+                                size = 34.dp, iconSize = 17.dp, tint = c.danger,
+                            )
                         }
                     }
                 }
                 if (hint != null) {
-                    QText(hint!!, color = c.danger, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
+                    QText(hint!!, color = c.danger, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp))
                 }
-                SettingGroup(footer = L("“恢复预设”会把内置的百度、必应、DuckDuckGo、谷歌、Yandex、Naver 重新加入列表")) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(9.dp)) {
                     com.qingfeng.browser.ui.QButton(
                         L("跟随所在地区自动选择"), {
                             SettingsStore.update { it.copy(defaultEngineCustomized = false) }
-                        }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        }, Modifier.fillMaxWidth(), style = com.qingfeng.browser.ui.BtnStyle.Outline,
                     )
-                    Divider()
                     com.qingfeng.browser.ui.QButton(
                         L("恢复预设"), {
                             SettingsStore.update { st ->
@@ -96,7 +143,12 @@ fun SearchEnginesScreen() {
                                 st.copy(searchEngines = st.searchEngines + missing)
                             }
                         },
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        Modifier.fillMaxWidth(), style = com.qingfeng.browser.ui.BtnStyle.Outline,
+                    )
+                    QText(
+                        L("“恢复预设”会把内置的百度、必应、DuckDuckGo、谷歌、Yandex、Naver 重新加入列表"),
+                        color = c.sub, fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
                 SettingGroup {

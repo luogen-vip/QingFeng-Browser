@@ -32,7 +32,7 @@ fun ModulePage(
     content: LazyListScope.() -> Unit,
 ) {
     BackHandler(enabled = true) { onBack() }
-    Column(modifier.fillMaxSize().background(colors().bg).statusBarsPadding()) {
+    Column(modifier.fillMaxSize().background(colors().bg.copy(alpha = 0.86f))) {
         ActionBar(title, onBack = onBack, actions = actions)
         if (underBar != null) underBar()
         LazyColumn(Modifier.weight(1f).fillMaxSize(), content = content)

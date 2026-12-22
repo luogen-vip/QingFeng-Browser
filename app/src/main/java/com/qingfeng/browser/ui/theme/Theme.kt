@@ -11,7 +11,10 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.geometry.Offset
 import com.qingfeng.browser.core.App
 import com.qingfeng.browser.festival.FestivalState
 import com.qingfeng.browser.festival.FestivalTheme
@@ -129,11 +132,37 @@ fun QTheme(content: @Composable () -> Unit) {
     androidx.compose.runtime.SideEffect { FontHolder.family = family }
     CompositionLocalProvider(LocalC provides c, LocalQFont provides family) {
         androidx.compose.foundation.layout.Box(
-            modifier = androidx.compose.ui.Modifier.background(
+            modifier = androidx.compose.ui.Modifier.fillMaxSize().background(
                 if (festival != null) Brush.verticalGradient(listOf(c.bg, c.bg))
                 else Brush.verticalGradient(listOf(c.bg, c.bg2)),
             ),
-        ) { content() }
+        ) {
+            // 环境光层：让卡片像浮在页面上，而不是贴在纯色背景上。
+            Canvas(androidx.compose.ui.Modifier.fillMaxSize()) {
+                val a = if (c.isDark) 0.16f else 0.13f
+                val r1 = size.width * 0.95f
+                drawCircle(
+                    Brush.radialGradient(
+                        listOf(c.primary.copy(alpha = a), Color.Transparent),
+                        center = Offset(size.width * 0.08f, size.height * 0.02f),
+                        radius = r1,
+                    ),
+                    radius = r1,
+                    center = Offset(size.width * 0.08f, size.height * 0.02f),
+                )
+                val r2 = size.width * 0.8f
+                drawCircle(
+                    Brush.radialGradient(
+                        listOf(c.primaryAlt.copy(alpha = a * 0.7f), Color.Transparent),
+                        center = Offset(size.width * 0.95f, size.height * 0.78f),
+                        radius = r2,
+                    ),
+                    radius = r2,
+                    center = Offset(size.width * 0.95f, size.height * 0.78f),
+                )
+            }
+            content()
+        }
     }
 }
 

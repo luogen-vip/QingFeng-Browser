@@ -20,7 +20,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -365,7 +369,7 @@ private fun SpacerW() = androidx.compose.foundation.layout.Spacer(Modifier.width
 private fun AppRoot() {
     val stack by Router.stack.collectAsState()
     val fs by Tabs.fullscreen.collectAsState()
-    Box(Modifier.fillMaxSize().background(com.qingfeng.browser.ui.theme.colors().bg)) {
+    Box(Modifier.fillMaxSize()) {
         BrowserScreen()
         // 二级页面覆盖层
         SubPageHost(stack)
@@ -406,14 +410,22 @@ private fun SubPageHost(stack: List<Router.Page>) {
     AnimatedContent(
         targetState = stack.lastOrNull(),
         transitionSpec = {
-            (slideInHorizontally(tween(220)) { it } + fadeIn(tween(140))) togetherWith fadeOut(tween(120))
+            (
+                slideInHorizontally(spring(dampingRatio = 0.84f, stiffness = 420f)) { it / 5 } +
+                    scaleIn(initialScale = 0.965f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f)) +
+                    fadeIn(tween(190))
+            ) togetherWith (
+                fadeOut(tween(120)) +
+                    scaleOut(targetScale = 0.985f, animationSpec = tween(170)) +
+                    slideOutHorizontally(tween(170)) { -it / 12 }
+            )
         },
         label = "subpage",
     ) { top ->
         if (top == null) return@AnimatedContent
         val page = Router.registry[top.name] ?: return@AnimatedContent
         val key = "${top.name}:${top.args.hashCode()}"
-        Box(Modifier.fillMaxSize().background(com.qingfeng.browser.ui.theme.colors().bg)) {
+        Box(Modifier.fillMaxSize()) {
             stateHolder.SaveableStateProvider(key) { page(top.args) }
         }
     }

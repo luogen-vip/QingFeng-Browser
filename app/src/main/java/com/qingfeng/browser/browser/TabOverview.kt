@@ -44,6 +44,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -53,6 +54,7 @@ import com.qingfeng.browser.ui.Icon
 import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.theme.colors
+import com.qingfeng.browser.ui.glassSurface
 import com.qingfeng.browser.ui.tap
 import kotlin.math.roundToInt
 
@@ -68,11 +70,25 @@ fun TabOverview(onDismiss: () -> Unit) {
     var confirmCloseAll by remember { mutableStateOf(false) }
     val tabs = if (mode) incognito else normal
 
-    Column(Modifier.fillMaxSize().background(c.bar).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(
+        Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(c.bg.copy(alpha = 0.93f), c.bg2.copy(alpha = 0.84f))))
+            .statusBarsPadding(),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)
+                .glassSurface(c, 20.dp, if (c.isDark) 10.dp else 14.dp)
+                .padding(start = 14.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             QText(if (mode) L("无痕标签") else L("标签页"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.width(8.dp))
-            QText(tabs.size.toString(), fontSize = 13.sp, color = c.onPrimary, modifier = Modifier.clip(CircleShape).background(c.primary).padding(horizontal = 7.dp, vertical = 1.dp))
+            QText(
+                tabs.size.toString(), fontSize = 13.sp, color = c.onPrimary,
+                modifier = Modifier.shadow(4.dp, CircleShape).clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(c.primary, c.primaryAlt)))
+                    .padding(horizontal = 7.dp, vertical = 1.dp),
+            )
             Spacer(Modifier.weight(1f))
             QIconButton(if (grid) "list" else "grid", {
                 grid = !grid
@@ -102,12 +118,14 @@ fun TabOverview(onDismiss: () -> Unit) {
                     Column(
                         Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 36.dp, vertical = 20.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(if (active) c.card else c.bg)
-                            .border(if (active) 1.5.dp else 0.dp, c.primary, RoundedCornerShape(18.dp))
+                            .padding(horizontal = 30.dp, vertical = 18.dp)
+                            .glassSurface(c, 24.dp, if (active) 20.dp else 14.dp)
+                            .then(
+                                if (active) Modifier.border(1.5.dp, c.primary.copy(alpha = 0.55f), RoundedCornerShape(24.dp))
+                                else Modifier,
+                            )
                             .tap { Tabs.selectTab(t.id); onDismiss() }
-                            .padding(16.dp),
+                            .padding(18.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             SiteIcon(if (t.showHome) "" else t.url, 22.dp, radius = 6.dp)
@@ -181,10 +199,11 @@ private fun TabGrid(tabs: List<Tab>, currentId: Int, onDismiss: () -> Unit) {
                     .zIndex(if (draggingId == t.id) 1f else 0f)
                     .graphicsLayer { translationX = if (draggingId == t.id) dragOffset.x else 0f; translationY = if (draggingId == t.id) dragOffset.y else 0f }
                     .aspectRatio(0.75f)
-                    .shadow(if (draggingId == t.id) 8.dp else 0.dp, RoundedCornerShape(16.dp))
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(if (active) c.card else c.bg)
-                    .border(if (active) 1.5.dp else 0.dp, c.primary, RoundedCornerShape(16.dp))
+                    .glassSurface(c, 20.dp, if (draggingId == t.id) 22.dp else if (active) 16.dp else 12.dp)
+                    .then(
+                        if (active) Modifier.border(1.5.dp, c.primary.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                        else Modifier,
+                    )
                     .tap { if (!moved) { Tabs.selectTab(t.id); onDismiss() } }
                     .pointerInput(t.id, tabs.size) {
                         detectDragGesturesAfterLongPress(

@@ -34,20 +34,33 @@ fun SegRow(
     enabled: Boolean = true,
 ) {
     val c = colors()
-    Row(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            QText(title, fontSize = 15.sp, maxLines = 2)
+    if (options.size >= 3 || options.any { it.length >= 6 }) {
+        // 三选项及以上改为“标题在上、分段控件占满整行”，避免“跟…简…Eng…”截断。
+        Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp)) {
+            QText(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2)
             if (!summary.isNullOrEmpty()) {
                 Spacer(Modifier.height(3.dp))
                 QText(summary, color = c.sub, fontSize = 12.sp, maxLines = 3)
             }
+            Spacer(Modifier.height(10.dp))
+            Segmented(options, selected, { if (enabled) onSelect(it) }, Modifier.fillMaxWidth())
         }
-        Spacer(Modifier.width(12.dp))
-        androidx.compose.foundation.layout.Box(Modifier.width(168.dp)) {
-            Segmented(options, selected, { if (enabled) onSelect(it) })
+    } else {
+        Row(
+            modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                QText(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2)
+                if (!summary.isNullOrEmpty()) {
+                    Spacer(Modifier.height(3.dp))
+                    QText(summary, color = c.sub, fontSize = 12.sp, maxLines = 3)
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            androidx.compose.foundation.layout.Box(Modifier.width(160.dp)) {
+                Segmented(options, selected, { if (enabled) onSelect(it) })
+            }
         }
     }
 }

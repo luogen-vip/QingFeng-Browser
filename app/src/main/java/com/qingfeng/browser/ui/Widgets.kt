@@ -2,7 +2,9 @@ package com.qingfeng.browser.ui
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,6 +55,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -78,6 +82,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.qingfeng.browser.ui.theme.C
 import com.qingfeng.browser.ui.theme.colors
 
 val DIALOG_RADIUS = 28.dp
@@ -94,9 +99,47 @@ fun Modifier.tap(enabled: Boolean = true, onClick: () -> Unit): Modifier = compo
 @Composable
 fun Modifier.pressable(interaction: MutableInteractionSource, enabled: Boolean = true, onClick: () -> Unit): Modifier {
     val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        if (pressed && enabled) 0.965f else 1f,
+        spring(dampingRatio = 0.55f, stiffness = 780f),
+        label = "pressScale",
+    )
     return this
-        .alpha(if (pressed) 0.55f else 1f)
+        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .alpha(if (pressed && enabled) 0.82f else 1f)
         .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
+}
+
+/** 全应用统一的悬浮玻璃表面：柔和蓝色环境阴影 + 顶部高光描边 + 轻微纵向渐变。 */
+fun Modifier.glassSurface(c: C, radius: Dp = CARD_RADIUS, elevation: Dp = 12.dp): Modifier {
+    val shape = RoundedCornerShape(radius)
+    return this
+        .shadow(
+            elevation,
+            shape,
+            ambientColor = c.primary.copy(alpha = if (c.isDark) 0.28f else 0.20f),
+            spotColor = c.primary.copy(alpha = if (c.isDark) 0.18f else 0.12f),
+        )
+        .clip(shape)
+        .background(
+            Brush.verticalGradient(
+                listOf(
+                    c.card.copy(alpha = if (c.isDark) 0.97f else 1f),
+                    c.card.copy(alpha = if (c.isDark) 0.88f else 0.92f),
+                ),
+            ),
+            shape,
+        )
+        .border(
+            1.dp,
+            Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = if (c.isDark) 0.12f else 0.92f),
+                    c.stroke.copy(alpha = if (c.isDark) 0.55f else 0.58f),
+                ),
+            ),
+            shape,
+        )
 }
 
 /** 圆角卡片 */
@@ -109,12 +152,7 @@ fun Card(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = colors()
-    val shape = RoundedCornerShape(radius)
-    val base = modifier
-        .shadow(if (c.isDark) 2.dp else 10.dp, shape)
-        .clip(shape)
-        .background(c.card, shape)
-        .border(1.dp, c.stroke.copy(alpha = if (c.isDark) 0.55f else 0.75f), shape)
+    val base = modifier.glassSurface(c, radius, if (c.isDark) 10.dp else 14.dp)
     val m = if (onClick != null) base.tap { onClick() } else base
     Column(modifier = m.padding(contentPadding), content = content)
 }
@@ -160,7 +198,11 @@ fun QButton(
     Row(
         modifier
             .height(height)
-            .then(if (style == BtnStyle.Primary && enabled) Modifier.shadow(10.dp, shape) else Modifier)
+            .then(
+                if (style == BtnStyle.Primary && enabled)
+                    Modifier.shadow(14.dp, shape, ambientColor = c.primary.copy(alpha = 0.35f), spotColor = c.primary.copy(alpha = 0.22f))
+                else Modifier,
+            )
             .clip(shape)
             .then(fill)
             .then(if (border) Modifier.border(1.dp, c.stroke, shape) else Modifier)
@@ -252,6 +294,7 @@ fun QSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modi
                 .padding(start = 3.dp)
                 .size(20.dp)
                 .offset(x = 18.dp * anim)
+                .shadow(4.dp, CircleShape)
                 .background(Color.White, CircleShape),
         )
     }
@@ -415,7 +458,8 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
     Row(
         modifier
             .clip(RoundedCornerShape(FIELD_RADIUS))
-            .background(c.field)
+            .background(c.field.copy(alpha = if (c.isDark) 0.72f else 0.82f), RoundedCornerShape(FIELD_RADIUS))
+            .border(1.dp, c.stroke.copy(alpha = 0.55f), RoundedCornerShape(FIELD_RADIUS))
             .padding(3.dp),
     ) {
         options.forEachIndexed { i, label ->
@@ -423,16 +467,22 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
             Box(
                 Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (sel) c.card else Color.Transparent)
+                    .then(
+                        if (sel) Modifier
+                            .shadow(5.dp, RoundedCornerShape(9.dp), ambientColor = c.primary.copy(alpha = 0.18f))
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(c.card, RoundedCornerShape(9.dp))
+                            .border(1.dp, Color.White.copy(alpha = if (c.isDark) 0.13f else 0.9f), RoundedCornerShape(9.dp))
+                        else Modifier
+                    )
                     .tap { onSelect(i) }
-                    .padding(vertical = 8.dp),
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 QText(
                     label,
-                    color = if (sel) c.text else c.sub,
-                    fontSize = 13.sp,
+                    color = if (sel) c.primary else c.sub,
+                    fontSize = 12.5.sp,
                     fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                 )
@@ -524,18 +574,22 @@ fun SettingGroup(
     val c = colors()
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         if (title != null) {
-            QText(
-                title, color = c.sub, fontSize = 13.sp,
-                modifier = Modifier.padding(start = 4.dp, top = 14.dp, bottom = 8.dp),
-            )
+            Row(
+                Modifier.padding(start = 4.dp, top = 14.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.width(3.dp).height(13.dp).clip(RoundedCornerShape(2.dp))
+                        .background(Brush.verticalGradient(listOf(c.primary, c.primaryAlt))),
+                )
+                Spacer(Modifier.width(7.dp))
+                QText(title, color = c.sub, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            }
         }
         Column(
             Modifier
                 .fillMaxWidth()
-                .shadow(if (c.isDark) 2.dp else 8.dp, RoundedCornerShape(CARD_RADIUS))
-                .clip(RoundedCornerShape(CARD_RADIUS))
-                .background(c.card)
-                .border(1.dp, c.stroke.copy(alpha = if (c.isDark) 0.5f else 0.7f), RoundedCornerShape(CARD_RADIUS)),
+                .glassSurface(c, CARD_RADIUS, if (c.isDark) 10.dp else 16.dp),
             content = content,
         )
         if (footer != null) {
@@ -547,11 +601,13 @@ fun SettingGroup(
 
 @Composable
 fun ActionBar(title: String, onBack: () -> Unit, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = { }) {
+    val c = colors()
     Row(
         modifier
             .fillMaxWidth()
-            .background(colors().bar)
-            .border(width = 0.6.dp, color = colors().divider.copy(alpha = 0.7f))
+            .statusBarsPadding()
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .glassSurface(c, 20.dp, if (c.isDark) 10.dp else 14.dp)
             .padding(end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
