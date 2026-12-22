@@ -103,6 +103,8 @@ class MainActivity : ComponentActivity() {
     private var lastNetworkMobile = false
     private var pendingShareText: String? = null
     private var pendingNotifResult: ((Boolean) -> Unit)? = null
+    private var playbackScreenOn = false
+    private var fullscreenVideo = false
 
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val cb = pendingNotifResult
@@ -285,6 +287,7 @@ class MainActivity : ComponentActivity() {
         com.qingfeng.browser.festival.FestivalState.refresh(true)
         com.qingfeng.browser.festival.HolidayIconSync.apply(this)
         applyOrientation(App.settings.value.forceOrientation)
+        syncKeepScreenOn()
         if (Build.VERSION.SDK_INT >= 33 && !Notifications.granted(this) && !isFinishing) {
             val sp = getSharedPreferences("permissions", MODE_PRIVATE)
             if (!sp.getBoolean("notif_asked", false)) {
@@ -385,17 +388,26 @@ class MainActivity : ComponentActivity() {
             controller.systemBarsBehavior =
                 androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            fullscreenVideo = true
+            syncKeepScreenOn()
         } else {
             controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
             applyOrientation(App.settings.value.forceOrientation)
-            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            fullscreenVideo = false
+            syncKeepScreenOn()
         }
     }
 
-    /** 网页内嵌视频播放时保持亮屏；暂停/结束后恢复系统熄屏。全屏时由 setVideoFullscreen 统一管理。 */
+    /** 网页内嵌视频播放时保持亮屏；暂停/结束后按设置和全屏状态恢复。 */
     fun setPlaybackScreenOn(on: Boolean) {
-        if (on) {
+        playbackScreenOn = on
+        syncKeepScreenOn()
+    }
+
+    /** 汇总所有亮屏原因：设置里的屏幕常亮、视频播放、视频全屏。 */
+    fun syncKeepScreenOn() {
+        val keep = App.settings.value.keepScreenOn || playbackScreenOn || fullscreenVideo
+        if (keep) {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

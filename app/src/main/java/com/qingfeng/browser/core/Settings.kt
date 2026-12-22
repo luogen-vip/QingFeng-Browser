@@ -147,6 +147,8 @@ data class Settings(
     val webFilter: String = "none",              // none | grayscale | invert
     val fingerprintProtect: Boolean = false,     // 抹平部分 WebView/Canvas 指纹
     val forceOrientation: String = "auto",        // auto | portrait | landscape
+    /** 浏览网页时保持屏幕常亮（视频播放/全屏另有独立的亮屏逻辑） */
+    val keepScreenOn: Boolean = false,
     val uiFont: String = "",                     // 界面字体：空=系统，qfbuiltin:*=内置，其他=文件路径
     val webFont: String = "",                    // 网页字体：空=系统，qfbuiltin:*=内置，其他=文件路径
     val blockAds: Boolean = true,

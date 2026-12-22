@@ -228,6 +228,12 @@ fun SettingsScreen() {
                 Divider()
                 SwitchRow(L("网页深色模式"), s.webDarkMode, { v -> upd { it.copy(webDarkMode = v) } }, summary = L("强制网页使用深色背景显示"))
                 Divider()
+                SwitchRow(
+                    L("屏幕常亮"), s.keepScreenOn,
+                    { v -> upd { it.copy(keepScreenOn = v) }; com.qingfeng.browser.browser.MainActivityRef.get()?.syncKeepScreenOn() },
+                    summary = L("浏览网页时不自动熄屏，视频播放结束后仍保持亮屏"),
+                )
+                Divider()
                 SettingRow(
                     L("HTTP 代理"),
                     summary = if (s.proxyEnabled && s.proxyHost.isNotBlank()) "%s:%d".format(s.proxyHost, s.proxyPort) else L("未启用（仅浏览器 HTTP 代理）"),

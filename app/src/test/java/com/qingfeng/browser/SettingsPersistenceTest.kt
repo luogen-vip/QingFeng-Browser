@@ -75,6 +75,7 @@ class SettingsPersistenceTest {
         assertTrue(loaded.clipboardPrompt)
         assertTrue(loaded.webrtcEnabled)
         assertEquals(false, loaded.blockWebSocket)
+        assertEquals(false, loaded.keepScreenOn)
     }
 
     /** 1.1.7 新增开关的关闭值必须能落盘并在重启后恢复。 */
@@ -83,7 +84,13 @@ class SettingsPersistenceTest {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         save(
             ctx,
-            Settings(formDraft = false, clipboardPrompt = false, webrtcEnabled = false, blockWebSocket = true),
+            Settings(
+                formDraft = false,
+                clipboardPrompt = false,
+                webrtcEnabled = false,
+                blockWebSocket = true,
+                keepScreenOn = true,
+            ),
             migrated = true,
         )
         SettingsStore.init(ctx)
@@ -93,6 +100,7 @@ class SettingsPersistenceTest {
         assertEquals(false, loaded.clipboardPrompt)
         assertEquals(false, loaded.webrtcEnabled)
         assertEquals(true, loaded.blockWebSocket)
+        assertEquals(true, loaded.keepScreenOn)
     }
 
     /** 旧布局迁移不能再覆盖用户已经保存的地址栏/搜索框位置。 */

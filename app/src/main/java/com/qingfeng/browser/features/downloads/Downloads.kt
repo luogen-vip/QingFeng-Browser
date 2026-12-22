@@ -244,6 +244,8 @@ object Downloads {
         allowExternal: Boolean = true,
         /** 0 普通网页下载；[DownloadTask.SOURCE_INCOGNITO] 无痕下载，退出无痕时自动删除 */
         source: Int = 0,
+        /** 批量下载时静默逐条提示，只由调用方汇总提示一次 */
+        quiet: Boolean = false,
     ): Long {
         // 用户指定了外部下载器时，把下载链接直接交给它处理。
         // 注意：网页确认框点击“下载”后会传 skipConfirm=true，那只是跳过确认，不是跳过外部下载器。
@@ -261,10 +263,10 @@ object Downloads {
                     putExtra(Intent.EXTRA_TEXT, url)
                 })
             if (sent) {
-                Toasts.show(L("已交给外部下载器"))
+                if (!quiet) Toasts.show(L("已交给外部下载器"))
                 return -1
             }
-            Toasts.show(L("外部下载器不可用，已改用内置下载"))
+            if (!quiet) Toasts.show(L("外部下载器不可用，已改用内置下载"))
         }
         val base = suggestedName?.takeIf { it.isNotBlank() } ?: guessFileName(url, contentDisposition, mimeType)
         val name = freeName(Files.root(ctx), base)
@@ -280,10 +282,10 @@ object Downloads {
         val t = DownloadTask(id, url, name, "", mime, 0, 0, DownloadTask.STATUS_WAITING, "", referer ?: "", now, 0, source)
         addTask(t, TaskExtra(cookies, tree, userAgent ?: "", mirrors.distinct().filter { it != url }))
         if (skipConfirm) {
-            Toasts.show(L("开始下载：%s").format(name))
+            if (!quiet) Toasts.show(L("开始下载：%s").format(name))
             startService()
         } else {
-            Toasts.show(L("已添加下载任务：%s").format(name))
+            if (!quiet) Toasts.show(L("已添加下载任务：%s").format(name))
             confirming[id] = true
             enqueueConfirm(ConfirmRequest(id, url, userAgent, contentDisposition, mimeType, referer, tree.ifBlank { null }))
         }
@@ -330,7 +332,7 @@ object Downloads {
     }
 
     /** 直接保存一张图片（不弹确认框），保存到默认目录 */
-    fun saveImage(url: String, userAgent: String?, referer: String?, incognito: Boolean = false): Long {
+    fun saveImage(url: String, userAgent: String?, referer: String?, incognito: Boolean = false, quiet: Boolean = false): Long {
         val name = freeName(Files.root(ctx), guessFileName(url, null, "image/jpeg"))
         val mime = mimeOf(name)
         val cookies = cookieHeader(url)
@@ -344,7 +346,7 @@ object Downloads {
         val now = System.currentTimeMillis()
         val t = DownloadTask(id, url, name, "", mime, 0, 0, DownloadTask.STATUS_WAITING, "", referer ?: "", now, 0, source)
         addTask(t, TaskExtra(cookies, tree, userAgent ?: ""))
-        Toasts.show(L("开始保存图片：%s").format(name))
+        if (!quiet) Toasts.show(L("开始保存图片：%s").format(name))
         startService()
         return id
     }

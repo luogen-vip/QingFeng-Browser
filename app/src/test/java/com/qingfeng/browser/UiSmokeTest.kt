@@ -52,6 +52,13 @@ class UiSmokeTest {
         assertTrue(tab != null && !tab.showHome && tab.main.url.contains("github.com"))
     }
 
+    @Test fun pageResourcesRouteOpens() {
+        rule.runOnUiThread { Router.clear(); Router.push("page_resources") }
+        rule.waitForIdle()
+        rule.onNodeWithText("页面资源").assertExists()
+        rule.onNodeWithText("没有读取到页面资源，页面可能还未加载完成").assertExists()
+    }
+
     @Test fun settingsSearchOpens() {
         rule.runOnUiThread { Router.clear(); Router.push("settings_search") }
         rule.waitForIdle()

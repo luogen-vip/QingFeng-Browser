@@ -186,6 +186,7 @@ object Tabs {
         }
         // 音源 WebView 即将销毁，先结束收听，避免界面继续向已 destroy 的 WebView 发命令。
         Listen.stopIfTab(id)
+        AutoRefresh.stop(id)
         com.qingfeng.browser.features.passwords.PasswordAutofill.dropTab(id)
         val flow = listFlow(tab.incognito)
         val list = flow.value

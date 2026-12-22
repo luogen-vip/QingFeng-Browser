@@ -70,6 +70,7 @@ fun BrowserMenuSheet(tab: Tab) {
     var videoSniff by remember { mutableStateOf<List<String>>(emptyList()) }
     var captureMenu by remember { mutableStateOf(false) }
     var pageMeta by remember { mutableStateOf<PageMeta.Info?>(null) }
+    var refreshUi by remember { mutableStateOf(0) }
     var wsLogs by remember { mutableStateOf<List<WebSocketMonitor.Entry>?>(null) }
     val page = tab.page
     val hasPage = !tab.showHome && page.url.isNotBlank()
@@ -152,6 +153,10 @@ fun BrowserMenuSheet(tab: Tab) {
                     else pageMeta = info
                 }
             }, show = hasPage, keepOpen = true),
+            MenuEntry("image", L("页面资源"), {
+                BrowserUi.menu.value = false
+                Router.push("page_resources", mapOf("tabId" to tab.id.toString()))
+            }, show = hasPage),
             MenuEntry("code", L("WebSocket 日志"), {
                 val id = tab.id
                 AppScope.launch {
@@ -161,6 +166,22 @@ fun BrowserMenuSheet(tab: Tab) {
                 }
             }, show = hasPage, keepOpen = true),
             MenuEntry("find", L("页内查找"), { BrowserUi.finding.value = true }, show = hasPage),
+            MenuEntry("refresh", L("定时刷新"), {
+                val current = AutoRefresh.interval(tab.id)
+                val next = when (current) {
+                    0 -> 30
+                    30 -> 60
+                    60 -> 300
+                    300 -> 600
+                    else -> 0
+                }
+                AutoRefresh.set(tab.id, next)
+                refreshUi++
+                Toasts.show(
+                    if (next == 0) L("已关闭定时刷新")
+                    else L("每 %s 自动刷新一次").format(AutoRefresh.label(next))
+                )
+            }, trailing = refreshUi.let { AutoRefresh.label(AutoRefresh.interval(tab.id)) }, keepOpen = true, show = hasPage),
             MenuEntry("arrow_up", L("回到顶部"), {
                 val wv = tab.page.webView
                 if (wv != null) {
@@ -233,6 +254,12 @@ fun BrowserMenuSheet(tab: Tab) {
                     }
                 )
             }, trailing = orientationLabel, keepOpen = true),
+            MenuEntry("sun", L("屏幕常亮"), {
+                val next = !settings.keepScreenOn
+                SettingsStore.update { it.copy(keepScreenOn = next) }
+                MainActivityRef.get()?.syncKeepScreenOn()
+                Toasts.show(if (next) L("已开启屏幕常亮") else L("已关闭屏幕常亮"))
+            }, trailing = if (settings.keepScreenOn) L("开") else L("关"), keepOpen = true),
             MenuEntry("text_size", L("文字大小"), { textSize = true }, keepOpen = true),
             MenuEntry("source", L("阅读模式"), {
                 BrowserUi.menu.value = false
