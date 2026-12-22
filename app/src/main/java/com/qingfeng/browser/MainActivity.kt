@@ -85,8 +85,29 @@ class MainActivity : ComponentActivity() {
     private var mobileDataDialogShown = false
     private var lastNetworkMobile = false
     private var pendingShareText: String? = null
+    private var pendingNotifResult: ((Boolean) -> Unit)? = null
 
-    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val cb = pendingNotifResult
+        pendingNotifResult = null
+        cb?.invoke(granted)
+    }
+
+    /**
+     * 网页通知首次真正要弹出时再申请系统通知权限。
+     * 仅靠启动时申请一次不够：用户拒绝/跳过过一次，之后网页通知会被系统静默拦截，表现为“点了没反应”。
+     */
+    fun ensureNotificationPermission(onResult: (Boolean) -> Unit) {
+        if (Notifications.granted(this)) { onResult(true); return }
+        if (Build.VERSION.SDK_INT < 33 || isFinishing || isDestroyed) { onResult(false); return }
+        pendingNotifResult = onResult
+        try {
+            notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        } catch (_: Exception) {
+            pendingNotifResult = null
+            onResult(false)
+        }
+    }
 
     private val networkCallback = object : android.net.ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {

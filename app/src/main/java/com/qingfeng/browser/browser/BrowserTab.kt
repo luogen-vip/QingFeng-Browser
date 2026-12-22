@@ -140,14 +140,21 @@ class WebBridgeHost(private val tabId: Int, private val page: PageState) {
                 val host = page.host()
                 val perm = SitePermissions.get(host, SitePermissions.KIND_NOTIFICATIONS)
                 when (perm) {
-                    "allow" -> page.webView!!.evalJs("window.__qfNotifPerm='granted';window.__qfNotifResult&&window.__qfNotifResult('granted');")
-                    "deny" -> page.webView!!.evalJs("window.__qfNotifPerm='denied';window.__qfNotifResult&&window.__qfNotifResult('denied');")
+                    "allow" -> {
+                        sessionNotif.add(host)
+                        page.webView!!.evalJs("window.__qfNotifPerm='granted';window.__qfNotifResult&&window.__qfNotifResult('granted');")
+                    }
+                    "deny" -> {
+                        sessionNotif.remove(host)
+                        page.webView!!.evalJs("window.__qfNotifPerm='denied';window.__qfNotifResult&&window.__qfNotifResult('denied');")
+                    }
                     else -> {
                         if (UiEvents.permission.value == null) {
                             UiEvents.permission.value = UiEvents.PermReq(
                                 tab.id, "notifications", host, page.url, null, null,
                             ) { result ->
                                 val r = if (result == "allow") "granted" else "denied"
+                                if (result == "allow") sessionNotif.add(host) else sessionNotif.remove(host)
                                 page.webView!!.evalJs("window.__qfNotifPerm='$r';window.__qfNotifResult&&window.__qfNotifResult('$r');")
                             }
                         } else {
@@ -159,7 +166,7 @@ class WebBridgeHost(private val tabId: Int, private val page: PageState) {
             }
             "notify" -> {
                 val host = page.host()
-                if (SitePermissions.get(host, SitePermissions.KIND_NOTIFICATIONS) == "allow") {
+                if (SitePermissions.get(host, SitePermissions.KIND_NOTIFICATIONS) == "allow" || host in sessionNotif) {
                     WebNotifier.show(tab, o.optString("title", host), o.optString("body"), o.optString("icon"), o.optString("url").ifBlank { page.url })
                 }
                 return true
@@ -175,6 +182,11 @@ class WebBridgeHost(private val tabId: Int, private val page: PageState) {
             }
         }
         return false
+    }
+
+    companion object {
+        /** “仅本次允许”时也要让原生 notify 放行，否则站点权限仍是 ask，通知会被静默丢弃。 */
+        private val sessionNotif = ConcurrentHashMap.newKeySet<String>()
     }
 }
 
@@ -394,12 +406,17 @@ object Engine {
 
     const val DARK_JS = "try{(function(){var a=function(){var s=document.createElement('style');s.textContent='html{filter:invert(1) hue-rotate(180deg)!important;background:#111!important}img,video,picture,canvas,svg,iframe{filter:invert(1) hue-rotate(180deg)!important}';(document.head||document.documentElement).appendChild(s)};if(document.head)a();else new MutationObserver(function(o,r){r.disconnect();a()}).observe(document.documentElement,{childList:true})})()}catch(e){}"
 
-    /** 网页通知接管：仅在安全上下文生效 */
+    /** 网页通知接管：在页面脚本执行前覆盖 Notification，并同步 navigator.permissions 状态。 */
     const val NOTIFICATION_JS = "try{if(window.isSecureContext&&!window.__qfNotif){window.__qfNotif=1;window.__qfNotifPerm='default';" +
-        "var P=function(cb){var p=new Promise(function(res){window.__qfNotifResult=res;window.QF.postMessage(JSON.stringify({type:'notifPerm',data:{}}))});if(cb)p.then(cb);return p};" +
-        "var N=function(t,o){if(!(this instanceof N))return new N(t,o);o=o||{};window.QF.postMessage(JSON.stringify({type:'notify',data:{title:String(t),body:String(o.body||''),icon:String(o.icon||''),tag:String(o.tag||''),url:location.href}}))};" +
-        "Object.defineProperty(N,'permission',{get:function(){return window.__qfNotifPerm}});N.requestPermission=P;N.maxActions=0;N.__qf=1;window.Notification=N}}catch(e){}"
-
+        "var P=function(cb){if(window.__qfNotifPerm==='granted'){var p=Promise.resolve('granted');if(cb)p.then(cb);return p}" +
+        "if(window.__qfNotifPerm==='denied'){var d=Promise.resolve('denied');if(cb)d.then(cb);return d}" +
+        "var q=new Promise(function(res){window.__qfNotifResult=res;try{window.QF.postMessage(JSON.stringify({type:'notifPerm',data:{}}))}catch(e){res('denied')}});if(cb)q.then(cb);return q};" +
+        "var send=function(t,o){try{window.QF.postMessage(JSON.stringify({type:'notify',data:{title:String(t),body:String(o&&o.body||''),icon:String(o&&o.icon||''),tag:String(o&&o.tag||''),url:location.href}}))}catch(e){}};" +
+        "var N=function(t,o){if(!(this instanceof N))return new N(t,o);o=o||{};if(window.__qfNotifPerm==='granted')send(t,o);else P().then(function(s){if(s==='granted')send(t,o)});return this};" +
+        "Object.defineProperty(N,'permission',{get:function(){return window.__qfNotifPerm}});N.requestPermission=P;N.maxActions=0;N.__qf=1;" +
+        "try{Object.defineProperty(window,'Notification',{configurable:true,get:function(){return N}})}catch(e){window.Notification=N}" +
+        "try{var NP=window.navigator&&navigator.permissions;if(NP&&NP.query){var Q=NP.query.bind(NP);NP.query=function(d){if(d&&d.name==='notifications'){return Promise.resolve({state:window.__qfNotifPerm==='granted'?'granted':(window.__qfNotifPerm==='denied'?'denied':'prompt'),onchange:null})}return Q(d)}}}catch(e){}" +
+        "}}catch(e){}"
     /** 自动识别电话与邮箱 */
     val LINKIFY_JS: String by lazy {
         val tel = "(?:\\\\+?86[- ]?)?(?:1[3-9]\\\\d{9}|400[- ]?\\\\d{3}[- ]?\\\\d{4}|0\\\\d{2,3}[- ]?\\\\d{7,8})"
@@ -521,6 +538,8 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
         if (url.startsWith("https://appassets.androidplatform.net/qf/")) {
             return Engine.assetLoader.shouldInterceptRequest(Uri.parse(url))
         }
+        // WebView 主框架和图片元素都渲染不了 ICO/CUR；统一转成 PNG，地址栏直链也能显示。
+        com.qingfeng.browser.core.IcoProxy.response(url, page.url)?.let { return it }
         if (tab.incognito) IncognitoCleaner.hosts.add(request.url.host ?: "")
         val s = App.settings.value
         if (s.blockAds && com.qingfeng.browser.features.ads.AdBlocker.loaded()) {
@@ -851,6 +870,25 @@ object WebNotifier {
     fun clearHistory() { _history.value = emptyList() }
 
     fun show(tab: Tab, title: String, body: String, iconUrl: String, url: String) {
+        val ctx = App.ctx
+        // 系统通知权限未授予时，Android 13+ 会静默丢弃通知。这里主动补一次申请，
+        // 用户授权后继续发送，避免“网页点测试通知毫无反应”。
+        if (!Notifications.granted(ctx)) {
+            val activity = MainActivityRef.get()
+            if (activity == null) {
+                com.qingfeng.browser.core.Toasts.show(L("请在系统设置中允许通知"))
+                return
+            }
+            activity.ensureNotificationPermission { ok ->
+                if (ok) showNow(tab, title, body, iconUrl, url)
+                else com.qingfeng.browser.core.Toasts.show(L("请在系统设置中允许通知，才能显示网页通知"))
+            }
+            return
+        }
+        showNow(tab, title, body, iconUrl, url)
+    }
+
+    private fun showNow(tab: Tab, title: String, body: String, iconUrl: String, url: String) {
         val ctx = App.ctx
         val host = tab.page.host()
         _history.value = (listOf(

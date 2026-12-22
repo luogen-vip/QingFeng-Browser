@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -146,7 +149,7 @@ fun BrowserScreen() {
     }
 
     val top = settings.addressBarPosition == "top"
-    Box(Modifier.fillMaxSize().background(c.bg)) {
+    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.bg, c.bg2)))) {
         Column(Modifier.fillMaxSize()) {
             // 地址栏位置在布局层面真正生效：底部模式把工具栏放到网页区域之后。
             if (top) ToolbarSlot(tab, hidden && !tab.showHome && tab.split == null, top = true)
@@ -213,7 +216,7 @@ private fun ErrorOverlay(tab: Tab) {
         else -> L("无法打开网页") to L("网页加载失败，请检查网址或网络后重试。")
     }
     Column(
-        Modifier.fillMaxSize().background(c.bg).verticalScroll(rememberScrollState()).padding(24.dp),
+        Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.bg, c.bg2))).verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(36.dp))
@@ -274,8 +277,20 @@ fun BrowserToolbar(tab: Tab, top: Boolean, modifier: Modifier = Modifier) {
     val fav by Bookmarks.changed.collectAsState()
     val bookmarked = remember(page.url, fav) { page.url.isNotBlank() && com.qingfeng.browser.features.bookmarks.Bookmarks.isBookmarked(page.url) }
     val adBlockOn = settings.blockAds
+    val capsule = RoundedCornerShape(26.dp)
+    val shell = if (top) {
+        modifier.fillMaxWidth().background(c.bar).border(0.6.dp, c.divider.copy(alpha = 0.55f))
+    } else {
+        modifier
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .fillMaxWidth()
+            .shadow(if (c.isDark) 8.dp else 18.dp, capsule)
+            .clip(capsule)
+            .background(c.bar.copy(alpha = 0.97f))
+            .border(1.dp, c.stroke.copy(alpha = 0.75f), capsule)
+    }
     Row(
-        modifier.fillMaxWidth().background(c.bar),
+        shell.padding(horizontal = if (top) 0.dp else 2.dp, vertical = if (top) 0.dp else 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Spacer(Modifier.width(2.dp))
@@ -289,9 +304,10 @@ fun BrowserToolbar(tab: Tab, top: Boolean, modifier: Modifier = Modifier) {
         Row(
             Modifier
                 .weight(1f)
-                .height(36.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(c.field)
+                .height(40.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Brush.linearGradient(listOf(c.field, c.field.copy(alpha = 0.82f))))
+                .border(1.dp, c.stroke.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
                 .tap { BrowserUi.addressInitial.value = if (tab.showHome) "" else page.url; BrowserUi.addressing.value = true }
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -320,11 +336,12 @@ fun BrowserToolbar(tab: Tab, top: Boolean, modifier: Modifier = Modifier) {
             val desktop = settings.desktopMode || settings.userAgentMode == "desktop"
             val modeLabel = if (settings.userAgentMode == "custom") L("自定义") else if (desktop) L("电脑") else L("手机")
             QText(
-                modeLabel, fontSize = 10.sp, color = c.sub,
+                modeLabel, fontSize = 10.sp, color = if (desktop) c.primary else c.sub,
                 modifier = Modifier
                     .padding(start = 4.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(c.chip)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (desktop) c.primary.copy(alpha = 0.12f) else c.chip)
+                    .border(0.7.dp, if (desktop) c.primary.copy(alpha = 0.35f) else c.stroke.copy(alpha = 0.4f), RoundedCornerShape(50))
                     .tap {
                         val next = !desktop
                         SettingsStore.update { it.copy(desktopMode = next, userAgentMode = if (next) "desktop" else "mobile") }

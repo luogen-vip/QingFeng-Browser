@@ -2,6 +2,7 @@ package com.qingfeng.browser.browser
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -190,9 +193,11 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(46.dp)
-                .clip(RoundedCornerShape(23.dp))
+                .height(50.dp)
+                .shadow(if (c.isDark) 4.dp else 14.dp, RoundedCornerShape(25.dp))
+                .clip(RoundedCornerShape(25.dp))
                 .background(c.card)
+                .border(1.dp, c.stroke.copy(alpha = 0.7f), RoundedCornerShape(25.dp))
                 .tap { onSearch() }
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -247,16 +252,24 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                 Row(Modifier.fillMaxWidth()) {
                     row.forEach { site ->
                         Column(
-                            Modifier.weight(1f).padding(vertical = 8.dp).pointerInput(site.url) {
-                                detectTapGestures(
-                                    onTap = { if (editing) actionSite = site else onOpen(site.url) },
-                                    onLongPress = { actionSite = site },
-                                )
-                            },
+                            Modifier
+                                .weight(1f)
+                                .padding(horizontal = 3.dp, vertical = 5.dp)
+                                .shadow(if (c.isDark) 1.dp else 6.dp, RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(c.card)
+                                .border(1.dp, c.stroke.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                                .pointerInput(site.url) {
+                                    detectTapGestures(
+                                        onTap = { if (editing) actionSite = site else onOpen(site.url) },
+                                        onLongPress = { actionSite = site },
+                                    )
+                                }
+                                .padding(vertical = 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Box {
-                                SiteIcon(site.url, 48.dp)
+                                SiteIcon(site.url, 44.dp)
                                 if (editing) {
                                     Box(
                                         Modifier.size(18.dp).clip(CircleShape).background(c.danger).align(Alignment.TopEnd),
@@ -270,11 +283,19 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                     }
                     if (rows.last() == row && row.size < columns) {
                         Column(
-                            Modifier.weight(1f).padding(vertical = 8.dp).tap { addDialog = true },
+                            Modifier
+                                .weight(1f)
+                                .padding(horizontal = 3.dp, vertical = 5.dp)
+                                .shadow(if (c.isDark) 1.dp else 6.dp, RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(c.card)
+                                .border(1.dp, c.stroke.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                                .tap { addDialog = true }
+                                .padding(vertical = 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Box(
-                                Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(c.field),
+                                Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(c.field, c.chip))),
                                 contentAlignment = Alignment.Center,
                             ) { Icon("plus", tint = c.sub, size = 24.dp) }
                             Spacer(Modifier.height(6.dp))
@@ -289,10 +310,18 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
             if (sites.size % columns == 0) {
                 Row(Modifier.fillMaxWidth()) {
                     Column(
-                        Modifier.weight(1f).padding(vertical = 8.dp).tap { addDialog = true },
+                        Modifier
+                            .weight(1f)
+                            .padding(horizontal = 3.dp, vertical = 5.dp)
+                            .shadow(if (c.isDark) 1.dp else 6.dp, RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(c.card)
+                            .border(1.dp, c.stroke.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                            .tap { addDialog = true }
+                            .padding(vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(c.field), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(c.field, c.chip))), contentAlignment = Alignment.Center) {
                             Icon("plus", tint = c.sub, size = 24.dp)
                         }
                         Spacer(Modifier.height(6.dp))
@@ -442,8 +471,9 @@ fun FlowChips(items: List<String>, onClear: (() -> Unit)? = null, onClick: (Stri
         items.forEach { item ->
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(c.chip)
+                    .border(1.dp, c.stroke.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                     .tap { onClick(item) }
                     .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -455,7 +485,7 @@ fun FlowChips(items: List<String>, onClear: (() -> Unit)? = null, onClick: (Stri
         }
         if (onClear != null) {
             Row(
-                Modifier.clip(RoundedCornerShape(8.dp)).tap { onClear() }.padding(horizontal = 10.dp, vertical = 7.dp),
+                Modifier.clip(RoundedCornerShape(12.dp)).tap { onClear() }.padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon("trash", tint = c.primary, size = 14.dp)

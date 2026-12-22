@@ -51,8 +51,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -78,10 +80,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qingfeng.browser.ui.theme.colors
 
-val DIALOG_RADIUS = 16.dp
-val CARD_RADIUS = 12.dp
-val FIELD_RADIUS = 10.dp
-val BUTTON_RADIUS = 10.dp
+val DIALOG_RADIUS = 28.dp
+val CARD_RADIUS = 20.dp
+val FIELD_RADIUS = 14.dp
+val BUTTON_RADIUS = 14.dp
 
 /** 统一点击：无水波纹，按压时整体变淡。 */
 fun Modifier.tap(enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
@@ -107,9 +109,12 @@ fun Card(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = colors()
+    val shape = RoundedCornerShape(radius)
     val base = modifier
-        .clip(RoundedCornerShape(radius))
-        .background(c.card, RoundedCornerShape(radius))
+        .shadow(if (c.isDark) 2.dp else 10.dp, shape)
+        .clip(shape)
+        .background(c.card, shape)
+        .border(1.dp, c.stroke.copy(alpha = if (c.isDark) 0.55f else 0.75f), shape)
     val m = if (onClick != null) base.tap { onClick() } else base
     Column(modifier = m.padding(contentPadding), content = content)
 }
@@ -149,12 +154,16 @@ fun QButton(
         BtnStyle.Danger -> { bg = c.danger; fg = Color.White }
     }
     val shape = RoundedCornerShape(BUTTON_RADIUS)
+    val fill = if (style == BtnStyle.Primary)
+        Modifier.background(Brush.linearGradient(listOf(c.primary, c.primaryAlt)), shape)
+    else Modifier.background(bg, shape)
     Row(
         modifier
             .height(height)
+            .then(if (style == BtnStyle.Primary && enabled) Modifier.shadow(10.dp, shape) else Modifier)
             .clip(shape)
-            .background(bg)
-            .then(if (border) Modifier.border(1.dp, c.divider, shape) else Modifier)
+            .then(fill)
+            .then(if (border) Modifier.border(1.dp, c.stroke, shape) else Modifier)
             .alpha(if (enabled) 1f else 0.4f)
             .tap(enabled) { onClick() }
             .padding(horizontal = 12.dp),
@@ -231,7 +240,9 @@ fun QSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modi
         modifier
             .size(width = 44.dp, height = 26.dp)
             .clip(RoundedCornerShape(13.dp))
-            .background(if (anim > 0.5f) c.primary else c.divider)
+            .background(
+                if (anim > 0.5f) Brush.linearGradient(listOf(c.primary, c.primaryAlt)) else Brush.linearGradient(listOf(c.divider, c.divider)),
+            )
             .alpha(if (enabled) 1f else 0.5f)
             .tap(enabled) { onCheckedChange(!checked) },
         contentAlignment = Alignment.CenterStart,
@@ -365,6 +376,7 @@ fun QTextField(
             .then(if (singleLine) Modifier.height(44.dp) else Modifier.defaultMinSize(minHeight = 44.dp))
             .clip(RoundedCornerShape(FIELD_RADIUS))
             .background(bg ?: c.field)
+            .border(1.dp, c.stroke.copy(alpha = 0.55f), RoundedCornerShape(FIELD_RADIUS))
             .then(if (singleLine) Modifier.padding(horizontal = 12.dp) else Modifier.padding(horizontal = 12.dp, vertical = 11.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -435,7 +447,10 @@ fun QChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifi
     Row(
         modifier
             .clip(RoundedCornerShape(50))
-            .background(if (selected) c.primary else c.chip)
+            .background(
+                if (selected) Brush.linearGradient(listOf(c.primary, c.primaryAlt)) else Brush.linearGradient(listOf(c.chip, c.chip)),
+                RoundedCornerShape(50),
+            )
             .tap { onClick() }
             .padding(horizontal = 14.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -517,8 +532,10 @@ fun SettingGroup(
         Column(
             Modifier
                 .fillMaxWidth()
+                .shadow(if (c.isDark) 2.dp else 8.dp, RoundedCornerShape(CARD_RADIUS))
                 .clip(RoundedCornerShape(CARD_RADIUS))
-                .background(c.card),
+                .background(c.card)
+                .border(1.dp, c.stroke.copy(alpha = if (c.isDark) 0.5f else 0.7f), RoundedCornerShape(CARD_RADIUS)),
             content = content,
         )
         if (footer != null) {
@@ -534,6 +551,7 @@ fun ActionBar(title: String, onBack: () -> Unit, modifier: Modifier = Modifier, 
         modifier
             .fillMaxWidth()
             .background(colors().bar)
+            .border(width = 0.6.dp, color = colors().divider.copy(alpha = 0.7f))
             .padding(end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -584,10 +602,17 @@ fun Loading(modifier: Modifier = Modifier, size: Dp = 28.dp) {
 @Composable
 fun ProgressLine(progress: Float, modifier: Modifier = Modifier) {
     val c = colors()
-    Canvas(modifier.fillMaxWidth().height(3.dp)) {
+    Canvas(modifier.fillMaxWidth().height(4.dp)) {
         val sz = this.size
-        drawRect(c.divider, size = sz)
-        drawRect(c.primary, size = Size(sz.width * progress.coerceIn(0f, 1f), sz.height))
+        drawRoundRect(c.divider, size = sz, cornerRadius = androidx.compose.ui.geometry.CornerRadius(sz.height / 2))
+        val w = sz.width * progress.coerceIn(0f, 1f)
+        if (w > 0f) {
+            drawRoundRect(
+                Brush.horizontalGradient(listOf(c.primary, c.primaryAlt)),
+                size = Size(w, sz.height),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(sz.height / 2),
+            )
+        }
     }
 }
 

@@ -188,7 +188,7 @@ fun fileBadge(fileName: String): String? {
         e == "rar" -> "RAR"
         e == "7z" -> "7Z"
         e in setOf("tar", "gz", "tgz", "bz2", "xz", "zst") -> "压缩包"
-        e == "apk" -> "APK"
+        e == "apk" -> null
         e in setOf("xapk", "apks", "apkm") -> e.uppercase()
         e in setOf("exe", "msi", "bat") -> "EXE"
         e == "iso" -> "ISO"
@@ -242,7 +242,7 @@ fun FileThumb(path: String, fileName: String, size: Dp, modifier: Modifier = Mod
                     maxLines = 1,
                 )
             } else {
-                Icon(icon, tint = if (icon == "apk") Color(0xFF8A919E) else Color.White, size = 24.dp)
+                Icon(icon, tint = if (icon == "apk") Color(0xFF2FBF71) else Color.White, size = 24.dp)
             }
         }
     }

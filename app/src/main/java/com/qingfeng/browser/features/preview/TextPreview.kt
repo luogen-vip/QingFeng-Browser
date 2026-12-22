@@ -86,7 +86,7 @@ fun TextPreview(path: String) {
     LaunchedEffect(hits, hit) {
         if (hit in hits.indices) state.animateScrollToItem(hits[hit].coerceAtLeast(0))
     }
-    Column(Modifier.fillMaxSize().background(c.bg)) {
+    Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.bg, c.bg2)))) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             QTextField(query, { query = it; hit = if (query.isEmpty()) -1 else 0 }, Modifier.weight(1f), placeholder = L("搜索"), leadingIcon = "search")
             Spacer(Modifier.width(6.dp))

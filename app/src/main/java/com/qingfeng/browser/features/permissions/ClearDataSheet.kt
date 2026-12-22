@@ -75,9 +75,9 @@ object ClearKinds {
     val RANGES: List<Long?> = listOf(null, 3600_000L, 24 * 3600_000L, 7 * 24 * 3600_000L)
     fun rangeLabel(i: Int): String = when (i) {
         0 -> L("全部")
-        1 -> L("最近1小时")
-        2 -> L("最近24小时")
-        else -> L("最近7天")
+        1 -> L("1小时")
+        2 -> L("24小时")
+        else -> L("7天")
     }
 }
 
@@ -215,7 +215,7 @@ private object ClearPrefs {
     private const val SP = "clear_data_selection"
     private fun sp() = App.ctx.getSharedPreferences(SP, android.content.Context.MODE_PRIVATE)
     fun load(): Set<String> {
-        val raw = sp().getString("kinds", null) ?: return setOf(ClearKinds.COOKIES, ClearKinds.CACHE, ClearKinds.HISTORY)
+        val raw = sp().getString("kinds", null) ?: return setOf(ClearKinds.CACHE)
         return raw.split(',').filter { it in ClearKinds.ALL }.toSet()
     }
     fun save(kinds: Set<String>) {

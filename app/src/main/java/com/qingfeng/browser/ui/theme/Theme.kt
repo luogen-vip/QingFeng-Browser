@@ -9,6 +9,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import com.qingfeng.browser.core.App
@@ -16,18 +17,22 @@ import com.qingfeng.browser.festival.FestivalState
 import com.qingfeng.browser.festival.FestivalTheme
 
 /**
- * 应用配色。国产浏览器风格：浅色为白底 + 浅灰背景 + 蓝色主色，深色为深灰背景。
+ * 应用配色。轻质感路线：冷白/浅蓝灰底 + 纯白浮层 + 蓝紫主色，
+ * 用更柔和的描边、渐变和层次代替旧版大面积纯色扁平块。
  */
 @Immutable
 data class C(
-    val bg: Color,          // 页面背景
+    val bg: Color,          // 页面背景（渐变起点）
+    val bg2: Color,         // 页面背景（渐变终点）
     val bar: Color,         // 工具栏 / 标题栏
     val card: Color,        // 卡片
     val field: Color,       // 输入框底色
     val text: Color,
     val sub: Color,         // 次要文字
     val divider: Color,
+    val stroke: Color,      // 细描边
     val primary: Color,
+    val primaryAlt: Color,  // 主色渐变终点
     val onPrimary: Color,
     val danger: Color,
     val warn: Color,
@@ -42,42 +47,48 @@ data class C(
 
     companion object {
         val light = C(
-            bg = Color(0xFFF4F6F8),
-            bar = Color(0xFFFFFFFF),
+            bg = Color(0xFFEEF2F9),
+            bg2 = Color(0xFFF8FAFF),
+            bar = Color(0xFFFCFDFF),
             card = Color(0xFFFFFFFF),
-            field = Color(0xFFF2F3F5),
-            text = Color(0xFF1C1F23),
-            sub = Color(0xFF858B96),
-            divider = Color(0xFFECEEF1),
-            primary = Color(0xFF2F6BFF),
+            field = Color(0xFFF1F4FB),
+            text = Color(0xFF111827),
+            sub = Color(0xFF7B8598),
+            divider = Color(0xFFE4E9F2),
+            stroke = Color(0xFFDFE6F2),
+            primary = Color(0xFF2C6BFF),
+            primaryAlt = Color(0xFF5B9BFF),
             onPrimary = Color.White,
             danger = Color(0xFFE5484D),
-            warn = Color(0xFFF59E0B),
-            success = Color(0xFF22A06B),
-            icon = Color(0xFF3C424D),
-            press = Color(0x14000000),
-            scrim = Color(0x66000000),
+            warn = Color(0xFFF0A11A),
+            success = Color(0xFF16A34A),
+            icon = Color(0xFF384152),
+            press = Color(0x12000000),
+            scrim = Color(0x6B09111F),
             onBadge = Color.White,
-            chip = Color(0xFFEDF1F7),
+            chip = Color(0xFFEAF0FB),
         )
         val dark = C(
-            bg = Color(0xFF111317),
-            bar = Color(0xFF1A1D22),
-            card = Color(0xFF20242B),
-            field = Color(0xFF262B33),
-            text = Color(0xFFE9EBEE),
-            sub = Color(0xFF8E959F),
-            divider = Color(0xFF2A2F37),
-            primary = Color(0xFF5B8CFF),
+            bg = Color(0xFF0C1017),
+            bg2 = Color(0xFF141A24),
+            bar = Color(0xFF151B25),
+            card = Color(0xFF1A2130),
+            field = Color(0xFF232B3A),
+            text = Color(0xFFF2F5FA),
+            sub = Color(0xFF93A0B4),
+            divider = Color(0xFF293245),
+            stroke = Color(0xFF2C3648),
+            primary = Color(0xFF6E9DFF),
+            primaryAlt = Color(0xFF8BB9FF),
             onPrimary = Color.White,
             danger = Color(0xFFFF6369),
             warn = Color(0xFFFBBF24),
             success = Color(0xFF34C38F),
-            icon = Color(0xFFC2C7CF),
+            icon = Color(0xFFC7CFDB),
             press = Color(0x1FFFFFFF),
             scrim = Color(0x99000000),
             onBadge = Color.White,
-            chip = Color(0xFF2A3039),
+            chip = Color(0xFF222C3D),
         )
     }
 }
@@ -118,7 +129,10 @@ fun QTheme(content: @Composable () -> Unit) {
     androidx.compose.runtime.SideEffect { FontHolder.family = family }
     CompositionLocalProvider(LocalC provides c, LocalQFont provides family) {
         androidx.compose.foundation.layout.Box(
-            modifier = androidx.compose.ui.Modifier.background(c.bg),
+            modifier = androidx.compose.ui.Modifier.background(
+                if (festival != null) Brush.verticalGradient(listOf(c.bg, c.bg))
+                else Brush.verticalGradient(listOf(c.bg, c.bg2)),
+            ),
         ) { content() }
     }
 }

@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -43,6 +44,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -81,8 +84,10 @@ fun QDialog(
                 modifier
                     .padding(horizontal = 32.dp)
                     .heightIn(max = maxContent)
+                    .shadow(24.dp, RoundedCornerShape(DIALOG_RADIUS))
                     .clip(RoundedCornerShape(DIALOG_RADIUS))
                     .background(c.card)
+                    .border(1.dp, c.stroke.copy(alpha = 0.7f), RoundedCornerShape(DIALOG_RADIUS))
                     .padding(top = 22.dp, bottom = 14.dp, start = 22.dp, end = 22.dp),
             ) {
                 QText(
@@ -125,8 +130,10 @@ fun Sheet(
                 modifier
                     .offset { IntOffset(0, dragOffset.roundToInt()) }
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                    .background(c.bar)
+                    .shadow(28.dp, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .background(c.card)
+                    .border(1.dp, c.stroke.copy(alpha = 0.55f), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                     .navigationBarsPadding()
                     .imePadding(),
             ) {
@@ -309,8 +316,10 @@ fun ListMenu(items: List<MenuEntry>, onDismiss: () -> Unit, title: String? = nul
         Column(
             Modifier
                 .padding(horizontal = 40.dp)
+                .shadow(24.dp, RoundedCornerShape(DIALOG_RADIUS))
                 .clip(RoundedCornerShape(DIALOG_RADIUS))
                 .background(c.card)
+                .border(1.dp, c.stroke.copy(alpha = 0.7f), RoundedCornerShape(DIALOG_RADIUS))
                 .verticalScroll(rememberScrollState()),
         ) {
             if (title != null) {
@@ -379,7 +388,12 @@ fun ToolSheet(
                         ) {
                             Box {
                                 Box(
-                                    Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(c.field),
+                                    Modifier
+                                        .size(52.dp)
+                                        .shadow(if (c.isDark) 1.dp else 5.dp, RoundedCornerShape(18.dp))
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(Brush.linearGradient(listOf(c.card, c.field)))
+                                        .border(1.dp, c.stroke.copy(alpha = 0.6f), RoundedCornerShape(18.dp)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     // 工具格保持中性色，仅危险操作使用红色，避免整片按钮发蓝。
