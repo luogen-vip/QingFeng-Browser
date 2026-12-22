@@ -336,6 +336,36 @@ fun SettingsScreen() {
                     summary = L("关闭后，无痕里下载的文件会保留在普通下载列表"),
                 )
                 Divider()
+                SwitchRow(
+                    L("表单草稿"), s.formDraft,
+                    { v -> upd { it.copy(formDraft = v) } },
+                    summary = L("网页表单输入自动保存，刷新后恢复；密码框永不保存"),
+                )
+                Divider()
+                SwitchRow(
+                    L("剪贴板读取确认"), s.clipboardPrompt,
+                    { v -> upd { it.copy(clipboardPrompt = v) } },
+                    summary = L("网页读取剪贴板时先弹出确认，不静默放行"),
+                )
+                Divider()
+                SwitchRow(
+                    L("网页摄像头/麦克风"), s.webrtcEnabled,
+                    { v -> upd { it.copy(webrtcEnabled = v) } },
+                    summary = L("关闭后网页无法请求摄像头或麦克风"),
+                )
+                Divider()
+                SwitchRow(
+                    L("网页 WebSocket"), !s.blockWebSocket,
+                    { v -> upd { it.copy(blockWebSocket = !v) } },
+                    summary = L("关闭后网页无法建立 WebSocket 连接"),
+                )
+                Divider()
+                SettingRow(
+                    L("离线缓存列表"), summary = L("查看已保存的离线正文"),
+                    onClick = { Router.push("offline_pages") },
+                    leading = { Icon("storage", tint = c.primary, size = 22.dp) },
+                )
+                Divider()
                 SettingRow(L("清除浏览数据"), onClick = { Router.push("clear_data") }, leading = { Icon("clear", tint = c.primary, size = 22.dp) })
                 Divider()
                 SettingRow(L("网站权限管理"), onClick = { Router.push("site_permissions") }, leading = { Icon("permission", tint = c.primary, size = 22.dp) })

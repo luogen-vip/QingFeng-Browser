@@ -216,6 +216,22 @@ class WebBridgeHost(private val tabId: Int, private val page: PageState) {
                 }
                 return true
             }
+            "clipboardRead" -> {
+                val id = o.optJSONObject("data")?.optString("id").orEmpty()
+                if (id.isNotBlank()) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        UiEvents.clipboard.value = UiEvents.ClipboardReq(tab.id, id, page.host(), page.url) { text, ok ->
+                            val result = if (ok) "true" else "false"
+                            val js = "window.__qfClipResult(" +
+                                com.qingfeng.browser.core.jsString(id) + "," +
+                                com.qingfeng.browser.core.jsString(text ?: "") + "," +
+                                result + ")"
+                            evalJs(js)
+                        }
+                    }
+                }
+                return true
+            }
             "videoMenu" -> {
                 val url = o.optJSONObject("data")?.optString("url").orEmpty()
                 if (url.isNotBlank()) {
@@ -441,6 +457,9 @@ object Engine {
         sb.append(NOTIFICATION_JS)
         sb.append(VideoControls.KEEP_SCREEN_JS)
         sb.append(VideoControls.LONG_PRESS_JS)
+        sb.append(WebSocketMonitor.js(App.settings.value.blockWebSocket))
+        if (App.settings.value.formDraft) sb.append(FormDraft.JS)
+        if (App.settings.value.clipboardPrompt) sb.append(ClipboardGuard.JS)
         if (Tabs.byId(page.tabId)?.muted == true) sb.append(TabAudio.js(true))
         val filter = App.settings.value.webFilter
         if (filter != "none") sb.append(PageFilter.js(filter))
@@ -462,6 +481,9 @@ object Engine {
         sb.append(NOTIFICATION_JS)
         sb.append(VideoControls.KEEP_SCREEN_JS)
         sb.append(VideoControls.LONG_PRESS_JS)
+        sb.append(WebSocketMonitor.js(App.settings.value.blockWebSocket))
+        if (App.settings.value.formDraft) sb.append(FormDraft.JS)
+        if (App.settings.value.clipboardPrompt) sb.append(ClipboardGuard.JS)
         if (Tabs.byId(page.tabId)?.muted == true) sb.append(TabAudio.js(true))
         val filter = App.settings.value.webFilter
         if (filter != "none") sb.append(PageFilter.js(filter))
@@ -864,6 +886,12 @@ class PageChrome(val tab: Tab, val page: PageState) : WebChromeClient() {
         val wantsCamera = resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
         val wantsMic = resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
         if (!wantsCamera && !wantsMic) { request.deny(); return }
+        // 用户可全局关闭网页摄像头/麦克风；关闭时连站点权限弹窗都不再出现。
+        if (!App.settings.value.webrtcEnabled) {
+            request.deny()
+            com.qingfeng.browser.core.Toasts.show(com.qingfeng.browser.core.L("网页摄像头/麦克风已在设置中关闭"))
+            return
+        }
         val camPerm = SitePermissions.get(host, SitePermissions.KIND_CAMERA)
         val micPerm = SitePermissions.get(host, SitePermissions.KIND_MIC)
         val camRuntime = ContextCompat.checkSelfPermission(App.ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED

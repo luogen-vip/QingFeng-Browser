@@ -156,6 +156,14 @@ data class Settings(
     val autoFillPasswords: Boolean = true,
     val autoFillForms: Boolean = true,
     val telMailLinkify: Boolean = true,
+    /** 网页表单自动保存草稿，刷新后恢复；密码框永不保存 */
+    val formDraft: Boolean = true,
+    /** 网页读取剪贴板时弹原生确认 */
+    val clipboardPrompt: Boolean = true,
+    /** 是否允许网页使用摄像头/麦克风（WebRTC 画面采集） */
+    val webrtcEnabled: Boolean = true,
+    /** 禁止网页建立 WebSocket 连接；关闭时只记录日志 */
+    val blockWebSocket: Boolean = false,
     // ---- 网络代理（WebView 的 HTTP 代理；不是全局 VPN） ----
     val proxyEnabled: Boolean = false,
     val proxyHost: String = "",

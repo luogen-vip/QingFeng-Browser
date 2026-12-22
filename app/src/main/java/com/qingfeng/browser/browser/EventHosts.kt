@@ -94,6 +94,7 @@ fun EventHosts(tab: Tab) {
     val ext by UiEvents.external.collectAsState()
     val ctxMenu by UiEvents.contextMenu.collectAsState()
     val videoMenu by UiEvents.videoMenu.collectAsState()
+    val clipboardReq by UiEvents.clipboard.collectAsState()
     val chooser by UiEvents.chooser.collectAsState()
     val pending by Tabs.pendingDownload.collectAsState()
     val context = LocalContext.current
@@ -167,6 +168,36 @@ fun EventHosts(tab: Tab) {
             }
             Spacer(Modifier.height(8.dp))
             QText(L("选择“允许”或“拒绝”会为该网站记住此设置，可随时在 网页信息 → 网站权限 中修改。"), fontSize = 12.sp, color = c.sub)
+        }
+    }
+
+    clipboardReq?.let { req ->
+        fun finish(text: String?, ok: Boolean) {
+            UiEvents.clipboard.value = null
+            req.result(text, ok)
+        }
+        QDialog(
+            onDismiss = { finish(null, false) },
+            title = L("网页想读取剪贴板"),
+            buttons = {
+                QButton(L("拒绝"), { finish(null, false) }, Modifier.weight(1f), style = BtnStyle.Outline)
+                QButton(L("仅本次允许"), {
+                    val text = try {
+                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        val clip = cm.primaryClip
+                        if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(context).toString() else ""
+                    } catch (_: Exception) { "" }
+                    finish(text, true)
+                }, Modifier.weight(1f), style = BtnStyle.Primary)
+            },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SiteIcon(req.url, 36.dp)
+                Spacer(Modifier.width(10.dp))
+                QText(fmt(L("%s 想要读取你复制的内容"), req.host), fontSize = 14.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            QText(L("允许后网页才能拿到剪贴板文字，本次授权只在当前页面有效。"), fontSize = 12.sp, color = c.sub)
         }
     }
 

@@ -60,6 +60,14 @@ object UiEvents {
 
     class VideoMenuReq(val tabId: Int, val url: String, val pageUrl: String, val title: String)
 
+    class ClipboardReq(
+        val tabId: Int,
+        val id: String,
+        val host: String,
+        val url: String,
+        val result: (String?, Boolean) -> Unit,
+    )
+
     class ChooserReq(val tabId: Int, val cb: ValueCallback<Array<Uri>>, val multiple: Boolean, val acceptTypes: String)
 
     /** 恶意网址 / 证书错误 拦截页 */
@@ -80,12 +88,13 @@ object UiEvents {
     val external = MutableStateFlow<ExternalReq?>(null)
     val contextMenu = MutableStateFlow<ContextReq?>(null)
     val videoMenu = MutableStateFlow<VideoMenuReq?>(null)
+    val clipboard = MutableStateFlow<ClipboardReq?>(null)
     val chooser = MutableStateFlow<ChooserReq?>(null)
     val warning = MutableStateFlow<WarningReq?>(null)
 
     fun anyOpen(): Boolean =
         jsDialog.value != null || permission.value != null || external.value != null ||
-            contextMenu.value != null || videoMenu.value != null || warning.value != null || chooser.value != null
+            contextMenu.value != null || videoMenu.value != null || clipboard.value != null || warning.value != null || chooser.value != null
 
     fun dismissAll() {
         while (jsDialog.value != null) resolveJs(false)
@@ -98,6 +107,8 @@ object UiEvents {
         external.value = null
         contextMenu.value = null
         videoMenu.value = null
+        clipboard.value?.let { it.result(null, false) }
+        clipboard.value = null
         warning.value = null
         chooser.value?.let { it.cb.onReceiveValue(null) }
         chooser.value = null

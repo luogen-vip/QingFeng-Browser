@@ -69,6 +69,8 @@ fun BrowserMenuSheet(tab: Tab) {
     var bookmarkQuick by remember { mutableStateOf(false) }
     var videoSniff by remember { mutableStateOf<List<String>>(emptyList()) }
     var captureMenu by remember { mutableStateOf(false) }
+    var pageMeta by remember { mutableStateOf<PageMeta.Info?>(null) }
+    var wsLogs by remember { mutableStateOf<List<WebSocketMonitor.Entry>?>(null) }
     val page = tab.page
     val hasPage = !tab.showHome && page.url.isNotBlank()
     val downloadTasks by com.qingfeng.browser.features.downloads.Downloads.tasks.collectAsState()
@@ -142,6 +144,22 @@ fun BrowserMenuSheet(tab: Tab) {
                 BrowserUi.menu.value = false
                 Router.push("qr_code", mapOf("url" to page.url, "tabId" to tab.id.toString()))
             }, show = hasPage),
+            MenuEntry("info", L("页面元信息"), {
+                val id = tab.id
+                AppScope.launch {
+                    val info = PageMeta.load(id)
+                    if (info == null) Toasts.show(L("没有读取到页面元信息"))
+                    else pageMeta = info
+                }
+            }, show = hasPage, keepOpen = true),
+            MenuEntry("code", L("WebSocket 日志"), {
+                val id = tab.id
+                AppScope.launch {
+                    val logs = WebSocketMonitor.logs(id)
+                    if (logs.isEmpty()) Toasts.show(L("当前页面还没有 WebSocket 连接"))
+                    else wsLogs = logs
+                }
+            }, show = hasPage, keepOpen = true),
             MenuEntry("find", L("页内查找"), { BrowserUi.finding.value = true }, show = hasPage),
             MenuEntry("arrow_up", L("回到顶部"), {
                 val wv = tab.page.webView
@@ -247,6 +265,29 @@ fun BrowserMenuSheet(tab: Tab) {
                 tab.allPages().forEach { it.webView?.reload() }
                 Toasts.show(if (next) L("已恢复加载图片") else L("已开启省流量模式"))
             }, trailing = if (settings.loadImages) L("开") else L("关")),
+            MenuEntry("edit", L("表单草稿"), {
+                val next = !settings.formDraft
+                SettingsStore.update { it.copy(formDraft = next) }
+                tab.allPages().forEach { p -> p.webView?.reload() }
+                Toasts.show(if (next) L("已开启表单草稿，刷新页面后生效") else L("已关闭表单草稿"))
+            }, trailing = if (settings.formDraft) L("开") else L("关"), keepOpen = true),
+            MenuEntry("copy", L("剪贴板读取确认"), {
+                val next = !settings.clipboardPrompt
+                SettingsStore.update { it.copy(clipboardPrompt = next) }
+                tab.allPages().forEach { p -> p.webView?.reload() }
+                Toasts.show(if (next) L("网页读取剪贴板时会先询问") else L("已允许网页静默读取剪贴板"))
+            }, trailing = if (settings.clipboardPrompt) L("询问") else L("放行"), keepOpen = true),
+            MenuEntry("camera", L("网页摄像头/麦克风"), {
+                val next = !settings.webrtcEnabled
+                SettingsStore.update { it.copy(webrtcEnabled = next) }
+                Toasts.show(if (next) L("已允许网页请求摄像头/麦克风") else L("已禁止网页使用摄像头/麦克风"))
+            }, trailing = if (settings.webrtcEnabled) L("开") else L("关"), keepOpen = true),
+            MenuEntry("shield", L("WebSocket 连接"), {
+                val next = !settings.blockWebSocket
+                SettingsStore.update { it.copy(blockWebSocket = next) }
+                tab.allPages().forEach { p -> p.webView?.reload() }
+                Toasts.show(if (next) L("已禁止网页建立 WebSocket，刷新后生效") else L("已允许网页 WebSocket"))
+            }, trailing = if (settings.blockWebSocket) L("禁止") else L("允许"), keepOpen = true),
             MenuEntry("code", L("JavaScript"), {
                 val next = !settings.javaScript
                 SettingsStore.update { it.copy(javaScript = next) }
@@ -260,6 +301,14 @@ fun BrowserMenuSheet(tab: Tab) {
                 Toasts.show(if (next) L("已开启强制缩放") else L("已关闭强制缩放"))
             }, trailing = if (settings.forceZoom) L("开") else L("关")),
             MenuEntry("file", L("保存为 MHTML"), { saveMhtml(tab) }, show = hasPage),
+            MenuEntry("download", L("离线保存正文"), {
+                BrowserUi.menu.value = false
+                com.qingfeng.browser.features.offline.OfflineArticles.save(tab.id)
+            }, show = hasPage),
+            MenuEntry("storage", L("离线缓存列表"), {
+                BrowserUi.menu.value = false
+                Router.push("offline_pages")
+            }, keepOpen = true),
             MenuEntry("print", L("导出 PDF"), { exportPdf(tab) }, show = hasPage),
             MenuEntry("html", L("查看源码"), {
                 Router.push("source", mapOf("url" to Uri.encode(page.url).toString(), "tabId" to tab.id.toString()))
@@ -360,6 +409,50 @@ fun BrowserMenuSheet(tab: Tab) {
         items += MenuEntry("close", L("关闭"), { videoSniff = emptyList() })
         ListMenu(items, onDismiss = { videoSniff = emptyList() }, title = L("嗅探到 %d 个视频").format(videoSniff.size))
     }
+    pageMeta?.let { info ->
+        val rows = info.rows()
+        val dump = rows.joinToString("\n") { (k, v) -> "$k：$v" }
+        ListMenu(
+            listOf(
+                MenuEntry("copy", L("复制全部信息"), {
+                    copyToClipboard(App.ctx, dump)
+                    Toasts.show(L("已复制页面元信息"))
+                }),
+            ) + rows.map { (k, v) ->
+                MenuEntry("copy", k, {
+                    copyToClipboard(App.ctx, v)
+                    Toasts.show(L("已复制") + k)
+                }, subtitle = v.take(300))
+            },
+            onDismiss = { pageMeta = null },
+            title = L("页面元信息"),
+        )
+    }
+
+    wsLogs?.let { logs ->
+        ListMenu(
+            listOf(
+                MenuEntry("trash", L("清空日志"), {
+                    WebSocketMonitor.clear(tab.id)
+                    wsLogs = null
+                    Toasts.show(L("已清空 WebSocket 日志"))
+                }),
+            ) + logs.takeLast(20).map { e ->
+                MenuEntry(
+                    "code",
+                    e.type + " · " + e.url.take(60),
+                    {
+                        copyToClipboard(App.ctx, e.data.ifBlank { e.url })
+                        Toasts.show(L("已复制 WebSocket 内容"))
+                    },
+                    subtitle = e.data.ifBlank { e.url },
+                )
+            },
+            onDismiss = { wsLogs = null },
+            title = L("WebSocket 日志（最近 20 条）"),
+        )
+    }
+
     if (bookmarkQuick) {
         val items = remember(bookmarkQuick) { Bookmarks.all().filter { it.isFolder == 0 }.take(15) }
         ListMenu(

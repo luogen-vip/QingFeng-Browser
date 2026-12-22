@@ -55,6 +55,8 @@ object WebToolsModule {
         com.qingfeng.browser.core.Router.register("source") { SourceViewerScreen(it) }
         com.qingfeng.browser.core.Router.register("reader_view") { ReaderViewScreen(it) }
         com.qingfeng.browser.core.Router.register("qr_code") { com.qingfeng.browser.features.qr.QrScreen(it) }
+        com.qingfeng.browser.core.Router.register("offline_pages") { com.qingfeng.browser.features.offline.OfflinePagesScreen() }
+        com.qingfeng.browser.core.Router.register("offline_reader") { com.qingfeng.browser.features.offline.OfflineReaderScreen(it) }
 
         PageScripts.start.add { url -> UserScriptGm.injectionFor(url, "start") }
         PageScripts.end.add { url -> UserScriptGm.injectionFor(url, "end") }

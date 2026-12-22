@@ -58,6 +58,43 @@ class SettingsPersistenceTest {
         assertEquals("baidu", loaded.effectiveDefaultEngineKey())
     }
 
+    /** 1.1.7 新增隐私开关：旧配置没有这些字段时必须用默认值，不能变成关闭。 */
+    @Test
+    fun newPrivacySwitchesDefaultOnForOldConfig() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        prefs.edit().clear()
+            .putString("json", """{"themeMode":"dark"}""")
+            .putBoolean("settingsMigration107", true)
+            .commit()
+        SettingsStore.init(ctx)
+
+        val loaded = SettingsStore.settings.value
+        assertEquals("dark", loaded.themeMode)
+        assertTrue(loaded.formDraft)
+        assertTrue(loaded.clipboardPrompt)
+        assertTrue(loaded.webrtcEnabled)
+        assertEquals(false, loaded.blockWebSocket)
+    }
+
+    /** 1.1.7 新增开关的关闭值必须能落盘并在重启后恢复。 */
+    @Test
+    fun newPrivacySwitchesPersistOffValues() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        save(
+            ctx,
+            Settings(formDraft = false, clipboardPrompt = false, webrtcEnabled = false, blockWebSocket = true),
+            migrated = true,
+        )
+        SettingsStore.init(ctx)
+
+        val loaded = SettingsStore.settings.value
+        assertEquals(false, loaded.formDraft)
+        assertEquals(false, loaded.clipboardPrompt)
+        assertEquals(false, loaded.webrtcEnabled)
+        assertEquals(true, loaded.blockWebSocket)
+    }
+
     /** 旧布局迁移不能再覆盖用户已经保存的地址栏/搜索框位置。 */
     @Test
     fun savedLayoutIsNotOverwrittenByLegacyMigration() {
