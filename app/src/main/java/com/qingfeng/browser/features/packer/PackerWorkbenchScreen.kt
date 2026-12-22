@@ -2,6 +2,7 @@ package com.qingfeng.browser.features.packer
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,7 +59,6 @@ import com.qingfeng.browser.ui.QButton
 import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.QTextField
-import com.qingfeng.browser.ui.tap
 import com.qingfeng.browser.ui.theme.colors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -331,7 +331,7 @@ private fun RecordCard(
             .clip(RoundedCornerShape(18.dp))
             .background(c.card)
             .border(1.dp, c.stroke.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-            .tap { onEdit() }
+            .combinedClickable(onClick = onEdit, onLongClick = onMore)
             .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

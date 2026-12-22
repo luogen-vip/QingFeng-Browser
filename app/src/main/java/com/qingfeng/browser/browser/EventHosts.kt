@@ -93,6 +93,7 @@ fun EventHosts(tab: Tab) {
     val perm by UiEvents.permission.collectAsState()
     val ext by UiEvents.external.collectAsState()
     val ctxMenu by UiEvents.contextMenu.collectAsState()
+    val videoMenu by UiEvents.videoMenu.collectAsState()
     val chooser by UiEvents.chooser.collectAsState()
     val pending by Tabs.pendingDownload.collectAsState()
     val context = LocalContext.current
@@ -233,6 +234,32 @@ fun EventHosts(tab: Tab) {
             else -> listOf(MenuEntry("copy", L("复制"), { copyToClipboard(App.ctx, m.text) }))
         }
         ListMenu(items, onDismiss = { UiEvents.contextMenu.value = null }, title = m.title.ifBlank { m.text.ifBlank { m.src.ifBlank { m.url } } })
+    }
+
+    videoMenu?.let { m ->
+        val canDownload = m.url.startsWith("http://", true) || m.url.startsWith("https://", true)
+        ListMenu(
+            listOf(
+                MenuEntry("copy", L("复制视频地址"), {
+                    UiEvents.videoMenu.value = null
+                    copyToClipboard(App.ctx, m.url)
+                }),
+                MenuEntry("download", L("下载视频"), {
+                    UiEvents.videoMenu.value = null
+                    if (canDownload) {
+                        Downloads.submit(m.url, com.qingfeng.browser.core.Http.ua(), null, null, m.pageUrl)
+                    } else {
+                        com.qingfeng.browser.core.Toasts.show(L("这是 blob/data 流，当前无法直接下载；先复制地址"))
+                    }
+                }),
+                MenuEntry("open_in_new", L("在新标签打开"), {
+                    UiEvents.videoMenu.value = null
+                    Tabs.openUrl(m.url, newTab = true)
+                }),
+            ),
+            onDismiss = { UiEvents.videoMenu.value = null },
+            title = m.title.ifBlank { L("视频") },
+        )
     }
 
     imageSearchSrc?.let { src ->

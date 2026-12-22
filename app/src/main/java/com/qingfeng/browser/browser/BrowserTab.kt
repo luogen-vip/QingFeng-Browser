@@ -205,6 +205,25 @@ class WebBridgeHost(private val tabId: Int, private val page: PageState) {
                 }
                 return true
             }
+            "videoState" -> {
+                val playing = o.optJSONObject("data")?.optBoolean("playing") == true
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    MainActivityRef.get()?.setPlaybackScreenOn(playing)
+                }
+                return true
+            }
+            "videoMenu" -> {
+                val url = o.optJSONObject("data")?.optString("url").orEmpty()
+                if (url.isNotBlank()) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        UiEvents.videoMenu.value = UiEvents.VideoMenuReq(
+                            tab.id, url, page.url,
+                            o.optJSONObject("data")?.optString("title").orEmpty(),
+                        )
+                    }
+                }
+                return true
+            }
         }
         return false
     }
@@ -414,6 +433,8 @@ object Engine {
     fun startScripts(page: PageState): String {
         val sb = StringBuilder(WebMessages.BRIDGE_JS)
         sb.append(NOTIFICATION_JS)
+        sb.append(VideoControls.KEEP_SCREEN_JS)
+        sb.append(VideoControls.LONG_PRESS_JS)
         if (App.settings.value.forceZoom) sb.append(FORCE_ZOOM_JS)
         val font = App.settings.value.webFont
         if (font.isNotBlank()) sb.append(fontCss(font))
@@ -429,6 +450,8 @@ object Engine {
         if (App.settings.value.telMailLinkify) sb.append(LINKIFY_JS)
         if (App.settings.value.webDarkMode) sb.append(DARK_JS)
         sb.append(NOTIFICATION_JS)
+        sb.append(VideoControls.KEEP_SCREEN_JS)
+        sb.append(VideoControls.LONG_PRESS_JS)
         for (f in PageScripts.end) {
             try { f(page.url)?.let { sb.append(it).append('\n') } } catch (_: Exception) { }
         }

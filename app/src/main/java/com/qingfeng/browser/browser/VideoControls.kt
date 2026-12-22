@@ -1,0 +1,91 @@
+package com.qingfeng.browser.browser
+
+import org.json.JSONObject
+
+/**
+ * 网页视频控制。
+ *
+ * WebView 的原生全屏 custom view 只是把 <video> 挪到一个新容器，
+ * 原生播放条会自己隐藏，返回/画中画按钮也没法由壳统一控制。
+ * 这里用页面里的第一个“正在播放/最大的 video”作为目标，
+ * 通过 evaluateJavascript 做播放、暂停、进度、音量、倍速与地址嗅探。
+ */
+data class VideoState(
+    val hasVideo: Boolean = false,
+    val paused: Boolean = true,
+    val time: Double = 0.0,
+    val duration: Double = 0.0,
+    val volume: Double = 1.0,
+    val muted: Boolean = false,
+    val rate: Float = 1f,
+) {
+    val progress: Float
+        get() = if (duration > 0) (time / duration).toFloat().coerceIn(0f, 1f) else 0f
+}
+
+object VideoControls {
+
+    private const val FIND = "(function(){try{var vs=Array.prototype.slice.call(document.querySelectorAll('video'));" +
+        "if(!vs.length)return null;var v=null;for(var i=0;i<vs.length;i++){if(!vs[i].paused&&!vs[i].ended){v=vs[i];break}}" +
+        "if(!v){for(var j=0;j<vs.length;j++){if(vs[j].readyState>0){v=vs[j];break}}}" +
+        "return v||vs[0]||null}catch(e){return null}})()"
+
+    fun query(): String = "(function(){try{var v=$FIND;if(!v)return '{\"has\":false}';" +
+        "return JSON.stringify({has:true,paused:!!v.paused,time:v.currentTime||0," +
+        "duration:isFinite(v.duration)?v.duration:0,volume:v.volume,muted:!!v.muted,rate:v.playbackRate||1})" +
+        "}catch(e){return '{\"has\":false}'}})()"
+
+    fun playPause(): String = action("if(v.paused){v.play()}else{v.pause()}")
+    fun seek(ratio: Float): String = action("try{v.currentTime=Math.max(0,Math.min(1,$ratio))*(isFinite(v.duration)?v.duration:0)}catch(e){}")
+    fun setRate(rate: Float): String = action("try{v.playbackRate=$rate}catch(e){}")
+    fun setMuted(muted: Boolean): String = action("try{v.muted=${if (muted) "true" else "false"}}catch(e){}")
+    fun setVolume(volume: Float): String = action("try{v.volume=Math.max(0,Math.min(1,$volume));v.muted=false}catch(e){}")
+
+    fun url(): String = "(function(){try{var v=$FIND;if(!v)return '';var u=v.currentSrc||v.src||'';" +
+        "if(!u){var s=v.querySelector('source');if(s)u=s.src||s.getAttribute('src')||''}" +
+        "return u||''}catch(e){return ''}})()"
+
+    fun parse(raw: String?): VideoState {
+        if (raw.isNullOrBlank() || raw == "null") return VideoState()
+        return try {
+            val text = org.json.JSONTokener(raw).nextValue()
+            val o = if (text is String) JSONObject(text) else (text as? JSONObject ?: return VideoState())
+            if (!o.optBoolean("has")) return VideoState()
+            VideoState(
+                hasVideo = true,
+                paused = o.optBoolean("paused", true),
+                time = o.optDouble("time", 0.0),
+                duration = o.optDouble("duration", 0.0),
+                volume = o.optDouble("volume", 1.0),
+                muted = o.optBoolean("muted", false),
+                rate = o.optDouble("rate", 1.0).toFloat(),
+            )
+        } catch (_: Exception) {
+            VideoState()
+        }
+    }
+
+    private fun action(body: String): String =
+        "(function(){try{var v=$FIND;if(!v)return false;$body;return true}catch(e){return false}})()"
+
+    /** 页面里注入：把正在播放的视频状态告诉原生层，用来保持屏幕常亮。 */
+    const val KEEP_SCREEN_JS = "try{(function(){if(window.__qfVideoKeep)return;window.__qfVideoKeep=1;" +
+        "function upd(){try{var vs=Array.prototype.slice.call(document.querySelectorAll('video'));" +
+        "var playing=vs.some(function(v){return !v.paused&&!v.ended&&v.readyState>0});" +
+        "if(window.QF)QF.post(JSON.stringify({type:'videoState',data:{playing:playing}}));}catch(e){}}" +
+        "['play','playing','pause','ended','emptied'].forEach(function(e){document.addEventListener(e,upd,true)});" +
+        "setInterval(upd,1500);upd();})()}catch(e){}"
+
+    /** 长按视频：把视频地址交给原生长按菜单，避免 WebView 原生菜单吞掉。 */
+    const val LONG_PRESS_JS = "try{(function(){if(window.__qfVideoMenu)return;window.__qfVideoMenu=1;" +
+        "var timer=0,sx=0,sy=0;function send(v){try{var u=v.currentSrc||v.src||'';" +
+        "if(!u){var s=v.querySelector('source');if(s)u=s.src||s.getAttribute('src')||''}" +
+        "if(u&&window.QF)QF.post(JSON.stringify({type:'videoMenu',data:{url:u,page:location.href,title:document.title}}));}catch(e){}}" +
+        "function find(t){return t&&t.closest?t.closest('video'):null}" +
+        "document.addEventListener('contextmenu',function(e){var v=find(e.target);if(v){e.preventDefault();send(v)}},true);" +
+        "document.addEventListener('touchstart',function(e){var v=find(e.target);if(!v)return;var t=e.touches&&e.touches[0];" +
+        "sx=t?t.clientX:0;sy=t?t.clientY:0;timer=setTimeout(function(){send(v)},500)},true);" +
+        "document.addEventListener('touchmove',function(e){var t=e.touches&&e.touches[0];" +
+        "if(t&&(Math.abs(t.clientX-sx)>12||Math.abs(t.clientY-sy)>12)){clearTimeout(timer);timer=0}},true);" +
+        "document.addEventListener('touchend',function(){clearTimeout(timer);timer=0},true);})()}catch(e){}"
+}

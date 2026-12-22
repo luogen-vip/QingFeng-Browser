@@ -31,13 +31,20 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -60,6 +67,8 @@ import androidx.core.view.WindowCompat
 import com.qingfeng.browser.browser.BrowserScreen
 import com.qingfeng.browser.browser.MainActivityRef
 import com.qingfeng.browser.browser.Tabs
+import com.qingfeng.browser.browser.VideoControls
+import com.qingfeng.browser.browser.VideoState
 import com.qingfeng.browser.browser.handleLongClick
 import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.AppScope
@@ -81,6 +90,7 @@ import com.qingfeng.browser.ui.ConfirmDialog
 import com.qingfeng.browser.ui.Icon
 import com.qingfeng.browser.ui.QButton
 import com.qingfeng.browser.ui.QIconButton
+import com.qingfeng.browser.ui.QSlider
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.tap
 import com.qingfeng.browser.ui.theme.QTheme
@@ -370,6 +380,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** 网页内嵌视频播放时保持亮屏；暂停/结束后恢复系统熄屏。全屏时由 setVideoFullscreen 统一管理。 */
+    fun setPlaybackScreenOn(on: Boolean) {
+        if (on) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     override fun onBackPressed() {
         val tabId = Tabs.fullscreen.value
         if (tabId != -1) { exitFullscreen(tabId); return }
@@ -455,16 +474,60 @@ private fun SubPageHost(stack: List<Router.Page>) {
 }
 
 @Composable
+private fun videoTime(seconds: Double): String {
+    if (!seconds.isFinite() || seconds <= 0) return "0:00"
+    val total = seconds.toLong()
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}
+
+@Composable
 private fun FullscreenVideo(tabId: Int) {
     val tab = Tabs.byId(tabId) ?: return
     val view = tab.page.fullscreenView ?: return
+    val web = tab.page.webView
     var controls by remember { mutableStateOf(true) }
-    LaunchedEffect(controls) { if (controls) { kotlinx.coroutines.delay(3000); controls = false } }
+    var snapshot by remember { mutableStateOf(VideoState()) }
+    var seeking by remember { mutableStateOf<Float?>(null) }
+
+    LaunchedEffect(web) {
+        while (true) {
+            web?.evaluateJavascript(VideoControls.query()) { raw ->
+                snapshot = VideoControls.parse(raw)
+            }
+            kotlinx.coroutines.delay(650)
+        }
+    }
+    LaunchedEffect(controls, snapshot.paused) {
+        if (controls && !snapshot.paused) {
+            kotlinx.coroutines.delay(4000)
+            controls = false
+        }
+    }
     DisposableEffect(tabId) {
         val activity = MainActivityRef.get()
         activity?.setVideoFullscreen(true)
         onDispose { activity?.setVideoFullscreen(false) }
     }
+
+    fun send(js: String) {
+        web?.evaluateJavascript(js, null)
+    }
+    fun downloadVideo() {
+        web?.evaluateJavascript(VideoControls.url()) { raw ->
+            val text = runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull().orEmpty()
+            if (text.isBlank()) {
+                Toasts.show(L("没有找到可下载的视频地址"))
+            } else if (text.startsWith("blob:", true) || text.startsWith("data:", true)) {
+                Toasts.show(L("这是 blob/data 流，当前 WebView 不能直接下载；可以长按视频复制地址"))
+            } else {
+                Downloads.submit(text, com.qingfeng.browser.core.Http.ua(), null, null, tab.page.url)
+            }
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -479,13 +542,19 @@ private fun FullscreenVideo(tabId: Int) {
                 (view.parent as? ViewGroup)?.let { if (it !== fl) { it.removeView(view); fl.addView(view, FrameLayout.LayoutParams(-1, -1)) } }
             },
         )
-        androidx.compose.animation.AnimatedVisibility(visible = controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopStart)) {
+
+        // 这层必须放在控件下面。之前它盖在返回/画中画按钮上，点击只会切换控件显隐，
+        // 看起来就是“返回键和画中画按钮完全没反应”。
+        Box(Modifier.fillMaxSize().tap { controls = !controls })
+
+        AnimatedVisibility(visible = controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopStart)) {
             Row(
-                Modifier.fillMaxWidth().background(Color(0x66000000)).statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
+                Modifier.fillMaxWidth().background(Color(0x88000000)).statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 QIconButton("back", { MainActivityRef.get()?.exitFullscreen(tabId) }, tint = Color.White)
                 QText(tab.page.title, color = Color.White, fontSize = 15.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                QIconButton("download", { downloadVideo() }, tint = Color.White)
                 QIconButton("pip", {
                     try {
                         if (Build.VERSION.SDK_INT >= 26) {
@@ -493,11 +562,72 @@ private fun FullscreenVideo(tabId: Int) {
                             val h = view.height.takeIf { it > 0 } ?: 9
                             MainActivityRef.get()?.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(w, h)).build())
                         }
-                    } catch (_: Exception) { }
+                    } catch (_: Exception) {
+                        Toasts.show(L("当前系统不支持画中画"))
+                    }
                 }, tint = Color.White)
             }
         }
-        Box(Modifier.fillMaxSize().tap { controls = !controls })
+
+        if (controls) {
+            Box(Modifier.align(Alignment.Center), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(58.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(Color(0x66000000)).tap { send(VideoControls.playPause()) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    com.qingfeng.browser.ui.Icon(
+                        if (snapshot.paused) "play" else "pause",
+                        tint = Color.White,
+                        size = 28.dp,
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
+            Column(
+                Modifier.fillMaxWidth().background(Color(0x99000000)).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    QText(videoTime(snapshot.time), color = Color.White, fontSize = 12.sp, modifier = Modifier.width(46.dp))
+                    val progress = seeking ?: snapshot.progress
+                    QSlider(
+                        progress,
+                        { v -> seeking = v },
+                        Modifier.weight(1f),
+                        onValueChangeFinished = {
+                            seeking?.let { send(VideoControls.seek(it)) }
+                            seeking = null
+                        },
+                    )
+                    QText(videoTime(snapshot.duration), color = Color.White, fontSize = 12.sp, modifier = Modifier.width(46.dp))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    QIconButton(if (snapshot.muted || snapshot.volume == 0.0) "mute" else "volume", {
+                        send(VideoControls.setMuted(!snapshot.muted))
+                    }, tint = Color.White, size = 34.dp, iconSize = 18.dp)
+                    QSlider(
+                        snapshot.volume.toFloat().coerceIn(0f, 1f),
+                        { v -> send(VideoControls.setVolume(v)) },
+                        Modifier.width(90.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                        listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { r ->
+                            QButton(
+                                if (r == 1f) "1x" else "${r}x",
+                                { send(VideoControls.setRate(r)) },
+                                style = if (snapshot.rate == r) BtnStyle.Primary else BtnStyle.Text,
+                                height = 30.dp,
+                                fontSize = 11.sp,
+                            )
+                            Spacer(Modifier.width(2.dp))
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

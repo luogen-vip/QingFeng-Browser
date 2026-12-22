@@ -596,8 +596,13 @@ public class ShellActivity extends Activity {
                         + "window.Notification=QfNotification;})()", null);
             }
             // 降低被识别为 WebView 的概率；无法做到数学意义上的 100% 隐身。
-            w.evaluateJavascript("(function(){try{if(!window.chrome)window.chrome={runtime:{}};"
-                    + "Object.defineProperty(navigator,'webdriver',{get:function(){return false},configurable:true});}catch(e){}})()", null);
+            w.evaluateJavascript("(function(){try{"
+                    + "if(!window.chrome)window.chrome={runtime:{}};"
+                    + "Object.defineProperty(navigator,'webdriver',{get:function(){return false},configurable:true});"
+                    // 部分站点会直接检查 plugins/mimeTypes 是否为空来判断 WebView。
+                    + "try{if(!navigator.plugins||navigator.plugins.length===0)Object.defineProperty(navigator,'plugins',{get:function(){return [1,2,3,4,5]}});}catch(e){}"
+                    + "try{if(!navigator.mimeTypes||navigator.mimeTypes.length===0)Object.defineProperty(navigator,'mimeTypes',{get:function(){return [1,2]}});}catch(e){}"
+                    + "}catch(e){}})()", null);
             if (!TextUtils.isEmpty(cfg.injectCss)) {
                 String css = cfg.injectCss.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
                 w.evaluateJavascript("(function(){var s=document.createElement('style');s.textContent='"
