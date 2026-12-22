@@ -373,8 +373,10 @@ object Engine {
         st.loadsImagesAutomatically = s.loadImages
         st.blockNetworkImage = !s.loadImages
         st.userAgentString = when {
-            s.userAgentMode == "desktop" || s.desktopMode -> Http.DESKTOP_UA
+            // 自定义预设（Windows Edge / macOS Safari）本身带 desktop=true，
+            // 必须先判 custom，否则会被 desktopMode 覆盖成通用 Windows Chrome UA。
             s.userAgentMode == "custom" && s.customUA.isNotBlank() -> s.customUA
+            s.userAgentMode == "desktop" || s.desktopMode -> Http.DESKTOP_UA
             else -> Http.mobileUa()
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, s.thirdPartyCookies)
@@ -396,8 +398,8 @@ object Engine {
             p.webView!!.settings.blockNetworkImage = !s.loadImages
             p.webView!!.settings.javaScriptEnabled = s.javaScript
             val ua = when {
-                s.userAgentMode == "desktop" || s.desktopMode -> Http.DESKTOP_UA
                 s.userAgentMode == "custom" && s.customUA.isNotBlank() -> s.customUA
+                s.userAgentMode == "desktop" || s.desktopMode -> Http.DESKTOP_UA
                 else -> Http.mobileUa()
             }
             if (p.webView!!.settings.userAgentString != ua) {

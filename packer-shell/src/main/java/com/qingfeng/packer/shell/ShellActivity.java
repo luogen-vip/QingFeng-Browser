@@ -92,6 +92,7 @@ public class ShellActivity extends Activity {
         WebView web;
         String url;
         boolean loaded;
+        boolean started;
     }
 
     @Override
@@ -208,6 +209,18 @@ public class ShellActivity extends Activity {
             rebuildNav();
         }
 
+        if (pages.isEmpty()) {
+            // 配置里没有合法网址时，不要留一整块主题色空白；给用户一个明确提示。
+            TextView tv = new TextView(this);
+            tv.setText(TextUtils.isEmpty(cfg.startUrl) ? "未配置网页地址" : "网页地址无效：" + cfg.startUrl);
+            tv.setTextColor(isLight(cfg.themeColor) ? 0xFF1B2430 : 0xFFFFFFFF);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            tv.setGravity(Gravity.CENTER);
+            tv.setPadding(dp(28), dp(28), dp(28), dp(28));
+            root.addView(tv, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            return;
+        }
         if (cfg.splash) {
             splash = buildSplash();
             root.addView(splash, new FrameLayout.LayoutParams(
@@ -258,14 +271,24 @@ public class ShellActivity extends Activity {
     }
 
     private void loadPage(Page p) {
+        p.started = false;
         try {
+            if (TextUtils.isEmpty(p.url) && !cfg.offline) {
+                showErrorOnce(p.web, p.url, "网页地址为空");
+                return;
+            }
             if (cfg.offline) {
                 p.web.loadUrl("file:///android_asset/qf/offline/index.html");
             } else {
                 p.web.loadUrl(p.url);
             }
+            // 某些站点/内核组合会既不报错也不触发 onPageStarted，页面只剩壳的背景色。
+            // 超时后显示可重试的错误页，避免用户对着整块主题色以为应用坏了。
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                if (!p.started) showErrorOnce(p.web, p.url, "页面加载超时或网页拒绝加载");
+            }, 6000);
         } catch (Throwable t) {
-            p.web.loadDataWithBaseURL(null, errorHtml("无法打开页面", "", ""), "text/html", "utf-8", null);
+            showErrorOnce(p.web, p.url, t.getMessage() == null ? "" : t.getMessage());
         }
     }
 
@@ -292,13 +315,15 @@ public class ShellActivity extends Activity {
             s.setAllowUniversalAccessFromFileURLs(true);
         }
         s.setUserAgentString(prepareUa(s.getUserAgentString()));
+        // 透明 WebView 在部分机型上首次绘制失败会直接露出壳的主题色，表现为整页蓝色空白。
+        // 用白/深色底兜底，至少能区分“没有内容”和“壳背景”。
+        w.setBackgroundColor(cfg.darkMode ? 0xFF111111 : Color.WHITE);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
         // 每个 WebView 各有一个桥；Activity 保存全部桥以分发拍照/选文件回调。
         QfBridge pageBridge = new QfBridge(this, w);
         bridges.add(pageBridge);
         bridge = pageBridge;
-        w.setBackgroundColor(Color.TRANSPARENT);
         w.addJavascriptInterface(pageBridge, "QfNative");
         w.setWebViewClient(new Client());
         w.setWebChromeClient(new Chrome());
@@ -312,11 +337,10 @@ public class ShellActivity extends Activity {
         }
         String ua = base == null ? "" : base;
         ua = ua.replace("; wv", "").replace(" wv", "");
-        if (ua.contains("Version/")) {
-            ua = "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + "; " + Build.MODEL
-                    + ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-        }
-        return ua;
+        // 与浏览器端保持同一套手机 UA；通用 Android UA 容易被站点判定为 WebView/机器人，
+        // 直接返回空白页面（例如抖音打包后整页无内容）。保留机型信息更接近真实浏览器。
+        return "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + "; " + Build.MODEL
+                + ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36";
     }
 
     private class Client extends WebViewClient {
@@ -361,6 +385,8 @@ public class ShellActivity extends Activity {
 
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            Page p = pageOf(view);
+            if (p != null) p.started = true;
             erroredPages.remove(view);
             if (progress != null && cfg.showProgress) {
                 progress.setVisibility(View.VISIBLE);

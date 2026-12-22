@@ -80,8 +80,8 @@ fun PackerConfigScreen(args: Map<String, String>) {
     val c = colors()
     val scope = rememberCoroutineScope()
     val id = args["id"].orEmpty()
-    val record = remember(id) { PackStore.get(id) }
-    if (record == null) {
+    var record by remember(id) { mutableStateOf(PackStore.get(id) ?: PackRecord()) }
+    if (record.id.isBlank()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             QText(L("打包记录不存在"), color = c.sub, fontSize = 14.sp)
         }
@@ -103,6 +103,16 @@ fun PackerConfigScreen(args: Map<String, String>) {
     var packageTip by remember { mutableStateOf("") }
     var confirmDeleteKey by remember { mutableStateOf(false) }
 
+    fun setUrl(v: String) {
+        val old = cfg.url
+        cfg = cfg.copy(url = v)
+        // 默认只有一个“主页”时，网页地址就是它的地址；不同步会让 startUrl 与底部导航
+        // 指向两个不同的页面，生成 APK 后可能打开空白/旧页面。
+        if (cfg.bottomNav.size == 1 && cfg.bottomNav[0].url == old) {
+            cfg = cfg.copy(bottomNav = listOf(cfg.bottomNav[0].copy(url = v)))
+        }
+    }
+
     fun save() {
         record.config = cfg
         PackStore.update(record)
@@ -110,6 +120,24 @@ fun PackerConfigScreen(args: Map<String, String>) {
 
     fun doBuild() {
         save()
+        // 已经产出过安装包的记录，再次打包时新建一条记录，保留旧 APK。
+        // 这样工作台里每个历史版本都有自己的图标和“删除安装包”入口，
+        // 不会像以前一样直接覆盖同一个 apk 文件、旧包凭空消失。
+        if (record.apkPath.isNotBlank() || record.status == "built") {
+            val oldIcon = cfg.iconPath.ifBlank {
+                PackStore.iconFile(record.id).takeIf { it.exists() }?.absolutePath.orEmpty()
+            }
+            val oldSplash = cfg.splashPath.ifBlank {
+                PackStore.splashFile(record.id).takeIf { it.exists() }?.absolutePath.orEmpty()
+            }
+            val fresh = PackStore.create(cfg.copy())
+            val newIcon = copyPackAsset(oldIcon, PackStore.iconFile(fresh.id))
+            val newSplash = copyPackAsset(oldSplash, PackStore.splashFile(fresh.id))
+            fresh.config = fresh.config.copy(iconPath = newIcon, splashPath = newSplash)
+            PackStore.update(fresh)
+            record = fresh
+            cfg = fresh.config.copy()
+        }
         record.status = "building"
         record.error = ""
         PackStore.update(record)
@@ -291,7 +319,9 @@ fun PackerConfigScreen(args: Map<String, String>) {
             themeColor = newTheme,
             splashColor = newSplash,
             iconPath = newIcon,
-            iconAuto = if (newIcon.isBlank()) cfg.iconAuto else false,
+            // 自动抓取成功后不能把开关改回关：用户看到图标已抓到、开关却是关的，
+            // 会以为自动抓取没生效。只有手动选择图标时才在图片选择器里置 false。
+            iconAuto = cfg.iconAuto,
         )
     }
 
@@ -330,7 +360,7 @@ fun PackerConfigScreen(args: Map<String, String>) {
 
             SettingGroup(title = L("基本信息")) {
                 Column(Modifier.padding(14.dp)) {
-                    Field(L("网页地址"), cfg.url, { cfg = cfg.copy(url = it) }, "https://example.com", KeyboardType.Uri)
+                    Field(L("网页地址"), cfg.url, { setUrl(it) }, "https://example.com", KeyboardType.Uri)
                     Spacer(Modifier.height(10.dp))
                     Field(
                         L("应用名称"), cfg.appName,
@@ -843,6 +873,17 @@ private fun ColorPicker(color: String, onChange: (String) -> Unit) {
         leadingIcon = "code",
         fontSize = 12.sp,
     )
+}
+
+private fun copyPackAsset(srcPath: String, dest: File): String {
+    if (srcPath.isBlank()) return ""
+    return runCatching {
+        val src = File(srcPath)
+        if (!src.exists()) return ""
+        dest.parentFile?.mkdirs()
+        src.copyTo(dest, overwrite = true)
+        dest.absolutePath
+    }.getOrDefault("")
 }
 
 private fun parseColor(s: String): Color =

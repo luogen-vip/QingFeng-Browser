@@ -72,7 +72,7 @@ public final class QfConfig {
             c.packageName = str(o, "packageName", c.packageName);
             c.versionName = str(o, "versionName", c.versionName);
             c.versionCode = o.optInt("versionCode", 1);
-            c.startUrl = str(o, "startUrl", c.startUrl);
+            c.startUrl = str(o, "startUrl", c.startUrl).trim();
             c.themeColor = color(o.optString("themeColor", "#2F6BFF"), c.themeColor);
             c.splashBg = color(o.optString("splashBg", "#2F6BFF"), c.splashBg);
             c.navColor = color(o.optString("navColor", "#FFFFFF"), c.navColor);

@@ -33,14 +33,14 @@ internal object PackerIcons {
         color: String,
         auto: Boolean,
     ): Bitmap? {
-        if (!auto && customPath.isNotBlank()) {
-            val b = ImageDecode.decode(File(customPath))
-            if (b != null) return b
-        }
+        val local = if (customPath.isNotBlank()) ImageDecode.decode(File(customPath)) else null
+        if (!auto && local != null) return local
         if (url.startsWith("http")) {
             fetchFavicon(url)?.let { return it }
         }
-        return null
+        // 自动抓取失败时，配置页已经抓到的本地图标仍应作为兜底，
+        // 否则明明预览里有图标，打包后却退回模板默认图/字母图。
+        return local
     }
 
     fun letter(title: String, color: String): Bitmap {

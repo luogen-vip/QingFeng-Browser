@@ -20,7 +20,15 @@ object PackEngine {
         record: PackRecord,
         onProgress: (PackProgress) -> Unit,
     ): PackRecord = withContext(Dispatchers.IO) {
-        val cfg = record.config
+        val cfg = record.config.also {
+            // 地址/名称末尾的空格或换行会让 WebView 静默加载空白页，打包前统一清掉。
+            it.url = it.url.trim()
+            it.appName = it.appName.trim()
+            // 单页应用的主页必须与 startUrl 一致，否则壳会去加载底栏里的旧地址。
+            if (it.bottomNav.size == 1) {
+                it.bottomNav = listOf(it.bottomNav[0].copy(url = it.url))
+            }
+        }
         validate(cfg)
         val work = PackStore.workDir().apply { mkdirs() }
         val template = File(work, "template.apk")
@@ -34,10 +42,15 @@ object PackEngine {
             if (!template.exists() || template.length() < 100_000) throw PackBuildException("内置打包模板损坏")
 
             onProgress(PackProgress("生成图标", 12, "抓取图标并生成自适应图标"))
+            // 配置页抓到的图标保存在记录目录；即使用户清空了配置里的路径，
+            // 或者旧记录路径失效，也优先用这个真实文件，避免退回默认安卓图标。
+            val iconSource = sequenceOf(cfg.iconPath, PackStore.iconFile(record.id).absolutePath)
+                .firstOrNull { it.isNotBlank() && File(it).exists() }
+                .orEmpty()
             val icon = PackerIcons.load(
                 cfg.url,
                 cfg.appName,
-                cfg.iconPath,
+                iconSource,
                 cfg.themeColor,
                 cfg.iconAuto,
             ) ?: PackerIcons.letter(cfg.appName.ifBlank { "Q" }, cfg.themeColor)

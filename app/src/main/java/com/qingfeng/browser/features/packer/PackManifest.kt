@@ -115,6 +115,11 @@ internal object PackManifest {
 
         val activityAttrs = mutableListOf(
             BinaryXml.string("name", NAME, "com.qingfeng.packer.shell.ShellActivity"),
+            // 部分桌面/安装器只读取 launcher activity 的 label/icon；只在 application 上写
+            // 会出现桌面显示类名或默认安卓图标。这里给启动 Activity 也明确写一份。
+            BinaryXml.string("label", LABEL, config.appName.ifBlank { "网页应用" }),
+            BinaryXml.ref("icon", ICON, meta.icon),
+            BinaryXml.ref("roundIcon", ROUND_ICON, meta.roundIcon),
             BinaryXml.bool("exported", EXPORTED, true),
             BinaryXml.int("launchMode", LAUNCH_MODE, 1),
             BinaryXml.int("configChanges", CONFIG_CHANGES, CONFIG_CHANGES_VALUE),

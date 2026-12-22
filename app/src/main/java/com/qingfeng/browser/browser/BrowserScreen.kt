@@ -150,7 +150,10 @@ fun BrowserScreen() {
             tab.page.webView!!.goBack()
         } else if (!tab.showHome && com.qingfeng.browser.features.rss.RssReturn.consume(tab.id)) {
             // 从 RSS 文章打开网页后，返回先回到订阅列表，不直接掉回浏览器首页。
+            // 同时关闭这篇文章标签页：否则回到订阅列表后再按一次返回，底下还是同一篇文章，
+            // 会出现“文章页又闪一遍”的重复返回栈。
             tab.page.webView?.stopLoading()
+            Tabs.closeTab(tab.id)
             com.qingfeng.browser.core.Router.push("rss")
         } else if (!tab.showHome) {
             // 关闭分屏面板或回到首页

@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -32,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -42,6 +46,7 @@ import com.qingfeng.browser.core.Router
 import com.qingfeng.browser.core.Toasts
 import com.qingfeng.browser.core.fmtSize
 import com.qingfeng.browser.core.fmtTime
+import com.qingfeng.browser.core.ImageDecode
 import com.qingfeng.browser.ui.ActionBar
 import com.qingfeng.browser.ui.BtnStyle
 import com.qingfeng.browser.ui.ConfirmDialog
@@ -57,6 +62,7 @@ import com.qingfeng.browser.ui.tap
 import com.qingfeng.browser.ui.theme.colors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun PackerWorkbenchScreen(args: Map<String, String>) {
@@ -275,6 +281,29 @@ fun PackerWorkbenchScreen(args: Map<String, String>) {
     }
 }
 
+/** 打包记录图标：优先显示配置里的图标（自动抓取或手动上传），没有时退回占位图标。 */
+@Composable
+private fun PackRecordIcon(r: PackRecord, size: androidx.compose.ui.unit.Dp) {
+    val path = remember(r.id, r.config.iconPath) {
+        r.config.iconPath.ifBlank {
+            PackStore.iconFile(r.id).takeIf { it.exists() }?.absolutePath.orEmpty()
+        }
+    }
+    val bmp = remember(path) {
+        if (path.isBlank()) null else ImageDecode.decode(File(path))
+    }
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(size / 4)).background(colors().field),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bmp != null) {
+            Image(bmp.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.size(size))
+        } else {
+            com.qingfeng.browser.ui.Icon("apk", tint = colors().sub, size = size * 0.5f)
+        }
+    }
+}
+
 @Composable
 private fun RecordCard(
     r: PackRecord,
@@ -306,6 +335,8 @@ private fun RecordCard(
             .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            PackRecordIcon(r, 44.dp)
+            Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
                 QText(r.displayName(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 Spacer(Modifier.height(3.dp))

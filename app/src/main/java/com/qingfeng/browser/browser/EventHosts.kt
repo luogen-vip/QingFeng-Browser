@@ -212,7 +212,11 @@ fun EventHosts(tab: Tab) {
                 MenuEntry("search", L("以图搜图"), { imageSearchSrc = m.src }),
                 MenuEntry("copy", L("复制图片链接"), { copyToClipboard(App.ctx, m.src) }),
                 MenuEntry("share", L("分享图片链接"), { shareText(App.ctx, m.src) }),
-            ) + if (m.url.isNotBlank()) listOf(MenuEntry("open_in_new", L("打开链接"), { Tabs.openUrl(m.url, newTab = true) })) else emptyList()
+            ) + if (m.url.isNotBlank()) listOf(MenuEntry("open_in_new", L("打开链接"), {
+                // 从图片/视频长按打开链接时留在当前标签页，让 WebView 历史保留来源页；
+                // 原先强制新标签会导致返回直接掉回浏览器首页，看不到刚才的图片/视频。
+                Tabs.openUrl(m.url, newTab = false)
+            })) else emptyList()
             "link" -> listOf(
                 MenuEntry("open_in_new", L("新标签打开"), { Tabs.openUrl(url, newTab = true) }),
                 MenuEntry("tabs", L("后台打开"), { Tabs.newTab(url, background = true) }),

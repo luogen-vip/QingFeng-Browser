@@ -218,14 +218,10 @@ fun launchExternalIntent(ctx: Context, intent: Intent, fallbackUrl: String = "")
         val view = Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl))
         if (start(view)) return true
     }
-    // 最后尝试系统选择器，避免 resolveActivity 因包可见性返回 null 而误报没有应用。
-    return try {
-        val chooser = Intent.createChooser(Intent(intent).apply { setPackage(null); component = null }, L("打开方式"))
-        ctx.startActivity(if (ctx !is android.app.Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else chooser)
-        true
-    } catch (_: Exception) {
-        false
-    }
+    // 最后不要再无条件拉起系统选择器：没有可处理应用时，某些 ROM 的 ResolverActivity
+    // 只显示“没有应用可执行此操作”，却留下一个透明窗口拦截触摸，表现为网页卡死、
+    // 按返回关掉提示后才恢复滑动。这里的各层 start 已覆盖系统解析，全部失败就如实返回 false。
+    return false
 }
 
 fun openFileWith(ctx: Context, file: File, mime: String = "*/*") {

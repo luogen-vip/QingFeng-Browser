@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -350,6 +351,25 @@ class MainActivity : ComponentActivity() {
         if (Tabs.fullscreen.value == tabId) Tabs.fullscreen.value = -1
     }
 
+    /**
+     * 网页视频全屏时真正进入沉浸式横屏：隐藏状态栏/导航栏并强制横屏。
+     * 只把 custom view 铺满 Compose 区域而保留系统栏，看起来就是“只横屏、没全屏”。
+     */
+    fun setVideoFullscreen(on: Boolean) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (on) {
+            controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     override fun onBackPressed() {
         val tabId = Tabs.fullscreen.value
         if (tabId != -1) { exitFullscreen(tabId); return }
@@ -440,6 +460,11 @@ private fun FullscreenVideo(tabId: Int) {
     val view = tab.page.fullscreenView ?: return
     var controls by remember { mutableStateOf(true) }
     LaunchedEffect(controls) { if (controls) { kotlinx.coroutines.delay(3000); controls = false } }
+    DisposableEffect(tabId) {
+        val activity = MainActivityRef.get()
+        activity?.setVideoFullscreen(true)
+        onDispose { activity?.setVideoFullscreen(false) }
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
