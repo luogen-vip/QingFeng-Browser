@@ -7,6 +7,7 @@ import com.qingfeng.browser.features.passwords.PasswordAutofill
 import com.qingfeng.browser.features.passwords.PasswordStore
 import com.qingfeng.browser.features.passwords.PasswordsScreen
 import com.qingfeng.browser.features.permissions.ClearDataScreen
+import com.qingfeng.browser.features.permissions.ClearDetailScreen
 import com.qingfeng.browser.features.permissions.SitePermDetailScreen
 import com.qingfeng.browser.features.permissions.SitePermissionsScreen
 import com.qingfeng.browser.i18n.enPasswords
@@ -31,6 +32,7 @@ object SettingsModule {
         Router.register("web_notifications") { com.qingfeng.browser.features.notifications.WebNotificationsScreen() }
         Router.register("fonts") { FontsScreen() }
         Router.register("clear_data") { ClearDataScreen() }
+        Router.register("clear_detail") { ClearDetailScreen(it) }
         Router.register("site_permissions") { SitePermissionsScreen() }
         Router.register("site_perm_detail") { SitePermDetailScreen(it) }
         Router.register("passwords") { PasswordsScreen() }

@@ -188,9 +188,14 @@ fun BrowserMenuSheet(tab: Tab) {
             MenuEntry("volume", L("朗读屏幕"), {
                 BrowserUi.menu.value = false
                 tab.readerActive = true
-                if (com.qingfeng.browser.features.reader.Reader.state.value.tabId != tab.id) {
+                val reader = com.qingfeng.browser.features.reader.Reader.state.value
+                if (reader.tabId != tab.id || reader.selection) {
                     com.qingfeng.browser.features.reader.Reader.start(tab.id)
                 }
+            }, show = hasPage),
+            MenuEntry("volume", L("朗读选中文字"), {
+                BrowserUi.menu.value = false
+                com.qingfeng.browser.features.reader.Reader.readSelectionFromPage(tab.id)
             }, show = hasPage),
             MenuEntry("info", L("网页信息与权限"), { siteInfo = true }, show = hasPage, keepOpen = true),
             MenuEntry("settings", L("设置"), { Router.push("settings") }),

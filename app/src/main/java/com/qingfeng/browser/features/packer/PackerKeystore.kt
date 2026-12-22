@@ -7,6 +7,7 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
+import org.bouncycastle.jce.provider.BouncyCastleProvider
 
 data class SigningKey(
     val alias: String,
@@ -37,11 +38,15 @@ object PackerKeystore {
         val pass = if (debug) DEBUG_PASS else DEFAULT_PASS
         val alias = if (debug) DEBUG_ALIAS else DEFAULT_ALIAS
         val bytes = ctx.assets.open(asset).use { it.readBytes() }
-        val ks = KeyStore.getInstance("PKCS12")
-        ks.load(ByteArrayInputStream(bytes), pass.toCharArray())
-        val key = ks.getKey(alias, pass.toCharArray()) as? PrivateKey
-            ?: throw IllegalArgumentException("默认签名密钥读取失败")
-        val chain = ks.getCertificateChain(alias).map { it as X509Certificate }
+        // 内置密钥用 keytool 17 生成，使用 PBES2 + AES-256 + SHA-256。
+        // Android 7/8 的系统 BC 版本较旧，可能直接抛出“Wrong version of key store”；
+        // 先走系统 Provider，失败后自动用随包的现代 BC 解析同一份 PKCS12。
+        val ks = loadKeyStore(bytes, pass)
+        val key = runCatching { ks.getKey(alias, pass.toCharArray()) as? PrivateKey }.getOrNull()
+            ?: throw IllegalArgumentException("默认签名密钥读取失败：找不到私钥 $alias")
+        val chain = runCatching { ks.getCertificateChain(alias)?.map { it as X509Certificate } }.getOrNull()
+            ?: throw IllegalArgumentException("默认签名证书链读取失败")
+        if (chain.isEmpty()) throw IllegalArgumentException("默认签名证书链为空")
         return SigningKey(alias, key, chain, sha256(chain.first().encoded), "青枫默认签名", debug)
     }
 
@@ -109,19 +114,37 @@ object PackerKeystore {
         return SigningKey(pick, key, chain, sha256(c.encoded), subject(c), isDebug(c, pick))
     }
 
+    private val bcProvider: BouncyCastleProvider by lazy { BouncyCastleProvider() }
+
+    /**
+     * 依次尝试系统 Provider 和随包的 BouncyCastle。
+     * JKS 已在上面用手写解析器处理；这里重点是 PKCS12 与 BKS。
+     */
     private fun loadKeyStore(bytes: ByteArray, password: String): KeyStore {
-        val types = listOf("PKCS12", "JKS", "BKS")
-        var last: Throwable? = null
+        val types = listOf("PKCS12", "BKS", "JKS")
+        val errors = mutableListOf<String>()
         for (type in types) {
+            // 1) 系统自带的 Provider。Android 不同版本对 PBES2/AES-256 支持差异很大。
             try {
                 val ks = KeyStore.getInstance(type)
                 ks.load(ByteArrayInputStream(bytes), password.toCharArray())
                 return ks
             } catch (t: Throwable) {
-                last = t
+                errors += "$type: ${t.message ?: t.javaClass.simpleName}"
+            }
+            // 2) 随包 BC。用 getInstance(type, provider) 而不是全局注册，避免替换系统 BC 影响 TLS/WebView。
+            try {
+                val ks = KeyStore.getInstance(type, bcProvider)
+                ks.load(ByteArrayInputStream(bytes), password.toCharArray())
+                return ks
+            } catch (t: Throwable) {
+                errors += "BC-$type: ${t.message ?: t.javaClass.simpleName}"
             }
         }
-        throw IllegalArgumentException("无法读取密钥库：${last?.message ?: "格式不支持或密码错误"}")
+        throw IllegalArgumentException(
+            "无法读取密钥库：格式不支持或密码错误" +
+                errors.distinct().take(3).joinToString("；", prefix = "（", postfix = "）"),
+        )
     }
 
     fun sha256(bytes: ByteArray): String =

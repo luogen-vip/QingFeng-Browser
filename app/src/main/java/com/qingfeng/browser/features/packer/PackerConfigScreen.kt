@@ -259,21 +259,35 @@ fun PackerConfigScreen(args: Map<String, String>) {
     // 首次打开草稿时读取网页标题、theme-color 与 PWA 图标；只补空值，不覆盖用户已经输入的内容。
     LaunchedEffect(record.id) {
         if (record.status != "draft" || cfg.url.isBlank()) return@LaunchedEffect
-        val probe = withContext(Dispatchers.IO) { PackProbe.read(cfg.url) }
-        if (probe == null) return@LaunchedEffect
-        val newName = cfg.appName.takeIf { it.isNotBlank() && it != L("网页应用") }
-            ?: probe.manifestName.ifBlank { probe.title }.trim().take(24)
+        // HTML 抓不到时仍继续尝试 favicon：有的站点首页拒绝脚本抓取，但根目录图标可用。
+        val probe = withContext(Dispatchers.IO) { PackProbe.read(cfg.url) } ?: PackProbe.Result()
+        val probeName = probe.manifestName.ifBlank { probe.title }.trim().take(24)
+            .takeIf { it.isNotBlank() && !it.equals("www", true) && !it.startsWith("www.", true) }.orEmpty()
+        val currentLooksAuto = cfg.nameAuto || cfg.appName.isBlank() || cfg.appName == L("网页应用")
+        val newName = if (currentLooksAuto) probeName.ifBlank { PackEngine.siteName(cfg.url) } else cfg.appName
         val newTheme = if (cfg.themeColor.equals("#2F6BFF", true) && probe.themeColor.isNotBlank()) probe.themeColor else cfg.themeColor
         val newSplash = if (cfg.splashColor.equals("#2F6BFF", true) && probe.themeColor.isNotBlank()) probe.themeColor else cfg.splashColor
         var newIcon = cfg.iconPath
-        if (newIcon.isBlank() && probe.icon != null) {
-            val f = PackStore.iconFile(record.id)
-            f.parentFile?.mkdirs()
-            runCatching { f.writeBytes(probe.icon) }
-            if (f.exists() && f.length() > 0) newIcon = f.absolutePath
+        if (newIcon.isBlank() && cfg.iconAuto) {
+            // 配置页也先抓一次 favicon：坏掉的 ICO、JS 空壳首页都能在这里回退，
+            // 不必等到点“开始打包”才看见图标还是模板默认图。
+            val fetched = probe.icon ?: withContext(Dispatchers.IO) {
+                PackerIcons.load(cfg.url, newName.ifBlank { cfg.appName }, "", cfg.themeColor, true)?.let { bmp ->
+                    val out = java.io.ByteArrayOutputStream()
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    out.toByteArray()
+                }
+            }
+            if (fetched != null) {
+                val f = PackStore.iconFile(record.id)
+                f.parentFile?.mkdirs()
+                runCatching { f.writeBytes(fetched) }
+                if (f.exists() && f.length() > 0) newIcon = f.absolutePath
+            }
         }
         cfg = cfg.copy(
             appName = newName.ifBlank { cfg.appName },
+            nameAuto = currentLooksAuto,
             themeColor = newTheme,
             splashColor = newSplash,
             iconPath = newIcon,
@@ -318,7 +332,11 @@ fun PackerConfigScreen(args: Map<String, String>) {
                 Column(Modifier.padding(14.dp)) {
                     Field(L("网页地址"), cfg.url, { cfg = cfg.copy(url = it) }, "https://example.com", KeyboardType.Uri)
                     Spacer(Modifier.height(10.dp))
-                    Field(L("应用名称"), cfg.appName, { cfg = cfg.copy(appName = it) }, L("显示在桌面上的名字"))
+                    Field(
+                        L("应用名称"), cfg.appName,
+                        { cfg = cfg.copy(appName = it, nameAuto = false) },
+                        L("显示在桌面上的名字"),
+                    )
                     Spacer(Modifier.height(4.dp))
                     QText(L("建议 2~10 个字，太长会被桌面截断。"), color = c.sub, fontSize = 11.sp)
                     Spacer(Modifier.height(10.dp))

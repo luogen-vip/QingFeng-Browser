@@ -38,6 +38,10 @@ object WebToolsModule {
         Rss.init(ctx)
         Weather.init(ctx)
         Reader.init(ctx)
+        // 划词朗读条常驻注入：选中文字后页面底部出现“朗读选中 / 整段 / 复制”。
+        PageScripts.end.add { url ->
+            if (url.startsWith("http")) Reader.SELECTION_JS else null
+        }
         Userscripts.init(ctx)
         UserScriptGm.init()
 

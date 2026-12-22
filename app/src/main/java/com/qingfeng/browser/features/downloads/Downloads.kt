@@ -240,10 +240,13 @@ object Downloads {
         suggestedName: String? = null,
         skipConfirm: Boolean = false,
         mirrors: List<String> = emptyList(),
+        /** 应用自身更新必须走内置下载与安装链路；网页/用户新建下载则应尊重“下载方式”设置。 */
+        allowExternal: Boolean = true,
     ): Long {
-        // 用户指定了外部下载器时，把下载链接直接交给它处理；应用内更新等内部任务仍走内置下载。
+        // 用户指定了外部下载器时，把下载链接直接交给它处理。
+        // 注意：网页确认框点击“下载”后会传 skipConfirm=true，那只是跳过确认，不是跳过外部下载器。
         val external = App.settings.value.externalDownloader
-        if (!skipConfirm && external.isNotBlank()) {
+        if (allowExternal && external.isNotBlank()) {
             fun send(intent: Intent): Boolean = try {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ctx.startActivity(intent)

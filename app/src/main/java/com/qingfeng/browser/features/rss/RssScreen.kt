@@ -6,14 +6,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +44,7 @@ import com.qingfeng.browser.ui.ConfirmDialog
 import com.qingfeng.browser.ui.EmptyView
 import com.qingfeng.browser.ui.InputDialog
 import com.qingfeng.browser.ui.Loading
+import com.qingfeng.browser.ui.QChip
 import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.SettingRow
@@ -91,6 +95,12 @@ fun RssScreen(args: Map<String, String>) {
     var addBusy by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<RssSource?>(null) }
     var renameTarget by remember { mutableStateOf<RssSource?>(null) }
+    // 订阅源筛选：默认“全部”，点 chip 只看某一个源，避免第二个源要一直往下滚才看得到。
+    var selectedSource by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(sources) {
+        if (selectedSource != null && sources.none { it.id == selectedSource }) selectedSource = null
+    }
+    val visibleSources = if (selectedSource == null) sources else sources.filter { it.id == selectedSource }
 
     LaunchedEffect(Unit) { Rss.refreshAll() }
     BackHandler { Router.pop() }
@@ -110,13 +120,11 @@ fun RssScreen(args: Map<String, String>) {
 
         val pr = rememberPullRefreshState()
         PullRefreshBox(state = pr, enabled = true, onRefresh = {
+            // 刷新本身并发执行；转圈只做视觉反馈，900ms 后收起，不让慢源把“圈”挂在屏幕上几秒。
+            AppScope.launch { Rss.refreshAll() }
             AppScope.launch {
-                try {
-                    // 某个订阅源网络慢时，已返回的文章已经显示；刷新圈最多转 10 秒，避免一直卡住。
-                    kotlinx.coroutines.withTimeoutOrNull(10_000) { Rss.refreshAll() }
-                } finally {
-                    pr.refreshing = false
-                }
+                kotlinx.coroutines.delay(900)
+                pr.refreshing = false
             }
         }) {
         LazyColumn(Modifier.fillMaxSize()) {
@@ -133,7 +141,27 @@ fun RssScreen(args: Map<String, String>) {
                 }
             }
             if (sources.isNotEmpty()) {
-                sources.forEach { s ->
+                item(key = "rss-filter") {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        QChip(
+                            String.format(L("全部 %d"), merged.size),
+                            selectedSource == null,
+                            { selectedSource = null },
+                        )
+                        sources.forEach { s ->
+                            QChip(
+                                "${s.title.ifBlank { s.url }.take(10)} ${itemsMap[s.id]?.size ?: 0}",
+                                selectedSource == s.id,
+                                { selectedSource = s.id },
+                            )
+                        }
+                    }
+                }
+                visibleSources.forEach { s ->
                     val list = itemsMap[s.id].orEmpty()
                     item(key = "rss-source-${s.id}") {
                         Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 2.dp)) {

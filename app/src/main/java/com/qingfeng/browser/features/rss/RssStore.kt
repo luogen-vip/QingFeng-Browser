@@ -7,12 +7,18 @@ import com.qingfeng.browser.core.AppScope
 import com.qingfeng.browser.core.long
 import com.qingfeng.browser.core.str
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.TimeUnit
 import okhttp3.Request
 import org.xmlpull.v1.XmlPullParser
 import java.io.StringReader
@@ -57,6 +63,14 @@ object Rss {
     val refreshing: StateFlow<Boolean> = _refreshing
 
     private val mutex = Mutex()
+    private val refreshingLock = AtomicBoolean(false)
+    private val feedClient by lazy {
+        com.qingfeng.browser.core.Http.client.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
+            .build()
+    }
 
     fun init(ctx: android.content.Context) {
         AppScope.launch { reload() }
@@ -123,27 +137,29 @@ object Rss {
         mutex.withLock { fetchSource(source) } ?: emptyList()
     }
 
-    /** 刷新全部订阅源；返回成功的数量 */
+    /** 刷新全部订阅源；并发进行，先返回的源立即更新列表，慢源不会拖住其它内容。 */
     suspend fun refreshAll(): Int = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            _refreshing.value = true
-            var ok = 0
+        if (!refreshingLock.compareAndSet(false, true)) return@withContext 0
+        _refreshing.value = true
+        try {
             val errs = HashMap<Long, String>()
-            try {
-                for (s in _sources.value) {
-                    val list = try {
-                        fetchSource(s)
-                    } catch (e: Exception) {
-                        errs[s.id] = message(e)
-                        null
+            val results = coroutineScope {
+                _sources.value.map { s ->
+                    async {
+                        try {
+                            fetchSource(s) != null
+                        } catch (e: Exception) {
+                            synchronized(errs) { errs[s.id] = message(e) }
+                            false
+                        }
                     }
-                    if (list != null) ok++
-                }
-            } finally {
-                _refreshing.value = false
+                }.awaitAll()
             }
             _errors.value = errs
-            ok
+            results.count { it }
+        } finally {
+            _refreshing.value = false
+            refreshingLock.set(false)
         }
     }
 
@@ -163,7 +179,7 @@ object Rss {
         val parsed = parse(feed.xml, feed.url) ?: throw FeedError("parse")
         if (parsed.isEmpty()) throw FeedError("empty")
         val tagged = parsed.map { it.copy(sourceId = s.id) }
-        _items.value = _items.value + (s.id to tagged)
+        _items.update { it + (s.id to tagged) }
         return tagged
     }
 
@@ -214,7 +230,7 @@ object Rss {
             .header("Accept", "application/rss+xml, application/atom+xml, application/xml, text/html, */*")
             .build()
         return try {
-            com.qingfeng.browser.core.Http.client.newCall(req).execute().use { resp ->
+            feedClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
                 val bytes = resp.body?.bytes() ?: return null
                 val cap = if (bytes.size > 5_000_000) bytes.copyOf(5_000_000) else bytes

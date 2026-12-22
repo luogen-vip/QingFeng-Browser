@@ -20,6 +20,8 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -43,11 +45,13 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +59,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -69,6 +74,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -84,6 +90,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qingfeng.browser.ui.theme.C
 import com.qingfeng.browser.ui.theme.colors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 val DIALOG_RADIUS = 28.dp
 val CARD_RADIUS = 20.dp
@@ -251,6 +259,26 @@ fun QIconButton(
 
 @Composable
 fun QText(
+    text: AnnotatedString,
+    modifier: Modifier = Modifier,
+    color: Color = colors().text,
+    fontSize: TextUnit = 15.sp,
+    fontWeight: FontWeight? = null,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Ellipsis,
+    align: TextAlign = TextAlign.Start,
+) {
+    androidx.compose.foundation.text.BasicText(
+        text = text,
+        modifier = modifier,
+        style = TextStyle(color = color, fontSize = fontSize, fontWeight = fontWeight, textAlign = align, fontFamily = com.qingfeng.browser.ui.theme.LocalQFont.current),
+        maxLines = maxLines,
+        overflow = overflow,
+    )
+}
+
+@Composable
+fun QText(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = colors().text,
@@ -403,6 +431,8 @@ fun QTextField(
     bg: Color? = null,
 ) {
     val c = colors()
+    val bring = remember { BringIntoViewRequester() }
+    val focusScope = rememberCoroutineScope()
     val action = KeyboardActions(
         onDone = { onDone?.invoke() },
         onSearch = { onDone?.invoke() },
@@ -411,6 +441,7 @@ fun QTextField(
     )
     Row(
         modifier
+            .bringIntoViewRequester(bring)
             .then(if (singleLine) Modifier.height(44.dp) else Modifier.defaultMinSize(minHeight = 44.dp))
             .clip(RoundedCornerShape(FIELD_RADIUS))
             .background(bg ?: c.field)
@@ -429,7 +460,18 @@ fun QTextField(
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { state ->
+                    if (state.isFocused) {
+                        // 输入法弹出是异步的：先让 IME 完成布局，再把整个输入框滚进可视区。
+                        // 多行反馈框在键盘上方被遮住时，会随输入自动上移；失焦后列表恢复原位。
+                        focusScope.launch {
+                            delay(280)
+                            runCatching { bring.bringIntoView() }
+                            delay(320)
+                            runCatching { bring.bringIntoView() }
+                        }
+                    }
+                },
                 singleLine = singleLine,
                 maxLines = maxLines,
                 enabled = enabled,

@@ -78,14 +78,34 @@ fun LicensesScreen() {
 
 private data class FeedbackType(val label: String, val prefix: String)
 
+/** 未提交的反馈草稿：返回上一级再进来仍然保留，提交后才清空。 */
+private object FeedbackDraft {
+    private const val SP = "feedback_draft"
+    data class Draft(val type: Int, val content: String, val contact: String)
+    private fun sp(ctx: android.content.Context) =
+        ctx.getSharedPreferences(SP, android.content.Context.MODE_PRIVATE)
+    fun load(ctx: android.content.Context): Draft = Draft(
+        sp(ctx).getInt("type", 0).coerceIn(0, 2),
+        sp(ctx).getString("content", "").orEmpty(),
+        sp(ctx).getString("contact", "").orEmpty(),
+    )
+    fun save(ctx: android.content.Context, type: Int, content: String, contact: String) {
+        sp(ctx).edit().putInt("type", type).putString("content", content).putString("contact", contact).apply()
+    }
+    fun clear(ctx: android.content.Context) {
+        sp(ctx).edit().clear().apply()
+    }
+}
+
 @Composable
 fun FeedbackScreen() {
     val ctx = LocalContext.current
     val settings by App.settings.collectAsState()
     val types = listOf(FeedbackType(L("功能建议"), "[功能建议]"), FeedbackType(L("问题反馈"), "[问题反馈]"), FeedbackType(L("其他"), "[其他]"))
-    var type by remember { mutableIntStateOf(0) }
-    var content by remember { mutableStateOf("") }
-    var contact by remember { mutableStateOf("") }
+    val draft = remember { FeedbackDraft.load(ctx) }
+    var type by remember { mutableIntStateOf(draft.type) }
+    var content by remember { mutableStateOf(draft.content) }
+    var contact by remember { mutableStateOf(draft.contact) }
     val c = colors()
 
     val version = remember { AboutModule.versionName(ctx) }
@@ -112,7 +132,10 @@ fun FeedbackScreen() {
             SettingGroup(title = L("反馈类型")) {
                 Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     types.forEachIndexed { i, t ->
-                        QChip(t.label, i == type, { type = i })
+                        QChip(t.label, i == type, {
+                            type = i
+                            FeedbackDraft.save(ctx, i, content, contact)
+                        })
                     }
                 }
             }
@@ -121,7 +144,10 @@ fun FeedbackScreen() {
             SettingGroup(title = L("反馈内容")) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     QTextField(
-                        content, { content = it.take(2000) }, singleLine = false, maxLines = 8,
+                        content, {
+                            content = it.take(2000)
+                            FeedbackDraft.save(ctx, type, content, contact)
+                        }, singleLine = false, maxLines = 8,
                         placeholder = L("请描述您遇到的问题或希望增加的功能（至少 5 个字）"),
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -133,7 +159,10 @@ fun FeedbackScreen() {
         }
         item {
             SettingGroup(title = L("联系方式"), footer = L("选填。填写邮箱或其它联系方式，方便我们在需要时向您了解详情。")) {
-                QTextField(contact, { contact = it.take(100) }, Modifier.fillMaxWidth().padding(16.dp), placeholder = L("邮箱或其它联系方式"))
+                QTextField(contact, {
+                    contact = it.take(100)
+                    FeedbackDraft.save(ctx, type, content, contact)
+                }, Modifier.fillMaxWidth().padding(16.dp), placeholder = L("邮箱或其它联系方式"))
             }
         }
         item {
@@ -147,6 +176,9 @@ fun FeedbackScreen() {
                                 val url = "https://github.com/" + settings.updateRepo.trim().trimStart('/') +
                                     "/issues/new?title=" + java.net.URLEncoder.encode(title(), "UTF-8") +
                                     "&body=" + java.net.URLEncoder.encode(body(), "UTF-8")
+                                FeedbackDraft.clear(ctx)
+                                content = ""
+                                contact = ""
                                 AboutModule.openInTab(url, newTab = true)
                             }
                         }
@@ -172,6 +204,9 @@ fun FeedbackScreen() {
                                         putExtra(android.content.Intent.EXTRA_TEXT, body())
                                     }
                                     ctx.startActivity(android.content.Intent.createChooser(intent, L("发送反馈")))
+                                    FeedbackDraft.clear(ctx)
+                                    content = ""
+                                    contact = ""
                                     true
                                 } catch (_: Exception) {
                                     false

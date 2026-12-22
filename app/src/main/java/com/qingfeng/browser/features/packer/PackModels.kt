@@ -20,6 +20,8 @@ data class PackNav(
 data class PackConfig(
     var url: String = "",
     var appName: String = "",
+    /** 名称是否仍由网页信息自动填充；用户手改后为 false，避免重新抓取覆盖。 */
+    var nameAuto: Boolean = true,
     var packageName: String = "",
     var versionName: String = "1.0.0",
     var versionCode: Int = 1,

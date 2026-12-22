@@ -16,6 +16,15 @@ import java.io.File
 import java.util.zip.ZipFile
 
 internal object PackerIcons {
+    /** 图标抓取要快：配置页不能为了一个 favicon 等 25 秒。 */
+    private val iconClient by lazy {
+        com.qingfeng.browser.core.Http.client.newBuilder()
+            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
+
 
     fun load(
         url: String,
@@ -75,30 +84,34 @@ internal object PackerIcons {
         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
         val base = "${uri.scheme}://${uri.host}"
         val candidates = linkedSetOf(
+            "$base/apple-touch-icon.png",
             "$base/favicon.ico",
             "$base/favicon.png",
-            "$base/apple-touch-icon.png",
         )
         runCatching {
             val req = Request.Builder().url(url).header("User-Agent", Http.ua()).build()
-            Http.client.newCall(req).execute().use { r ->
+            iconClient.newCall(req).execute().use { r ->
                 if (r.isSuccessful) {
                     val html = r.body?.string()?.take(400_000) ?: ""
-                    Regex("<link[^>]+rel=[\"'](?:shortcut icon|icon|apple-touch-icon)[\"'][^>]*>", RegexOption.IGNORE_CASE)
-                        .findAll(html).forEach { m ->
-                            val href = Regex("href=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
-                                .find(m.value)?.groupValues?.get(1)
-                            if (!href.isNullOrBlank()) {
-                                runCatching { candidates.add(java.net.URI(url).resolve(href).toString()) }
-                            }
+                    // 属性顺序不固定，逐条 <link> 解析 rel/href，兼容 shortcut icon、apple-touch-icon 与多 rel。
+                    Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(html).forEach { m ->
+                        val tag = m.value
+                        val rel = Regex("\\b" + "rel" + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", RegexOption.IGNORE_CASE)
+                            .find(tag)?.groupValues?.let { it[1].ifBlank { it[2].ifBlank { it[3] } } }?.lowercase().orEmpty()
+                        if (!(rel.contains("icon") || rel.contains("apple-touch-icon"))) return@forEach
+                        val href = Regex("\\b" + "href" + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", RegexOption.IGNORE_CASE)
+                            .find(tag)?.groupValues?.let { it[1].ifBlank { it[2].ifBlank { it[3] } } }?.trim().orEmpty()
+                        if (href.isNotBlank() && !href.startsWith("data:")) {
+                            runCatching { candidates.add(java.net.URI(url).resolve(href).toString()) }
                         }
+                    }
                 }
             }
         }
         for (c in candidates) {
             runCatching {
                 val req = Request.Builder().url(c).header("User-Agent", Http.ua()).build()
-                Http.client.newCall(req).execute().use { r ->
+                iconClient.newCall(req).execute().use { r ->
                     if (!r.isSuccessful) return@use null
                     val bytes = r.body?.bytes() ?: return@use null
                     if (bytes.size > 8 * 1024 * 1024) return@use null

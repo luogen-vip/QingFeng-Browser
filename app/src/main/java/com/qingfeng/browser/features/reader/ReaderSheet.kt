@@ -7,19 +7,26 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,6 +36,7 @@ import com.qingfeng.browser.ui.Divider
 import com.qingfeng.browser.ui.Icon
 import com.qingfeng.browser.ui.Loading
 import com.qingfeng.browser.ui.QButton
+import com.qingfeng.browser.ui.QCheck
 import com.qingfeng.browser.ui.QChip
 import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QText
@@ -94,9 +102,43 @@ fun ReaderSheet(tabId: Int, onDismiss: () -> Unit) {
                     st.error != null -> TextRow(L("×"), st.error!!, c.danger)
                     st.sentences.isEmpty() -> TextRow("", L("这个页面没有可朗读的正文"), c.sub)
                     else -> {
-                        QText(current, fontSize = 16.sp, maxLines = 3)
+                        // 上面的顺序对“前半段”不完整，直接用 AnnotatedString 的 addStyle 更准确。
+                        val annotated = remember(current, st.charStart, st.charEnd) {
+                            buildAnnotatedString {
+                                append(current)
+                                val s = st.charStart.coerceIn(0, current.length)
+                                val e = st.charEnd.coerceIn(s, current.length)
+                                if (e > s) addStyle(SpanStyle(background = c.primary.copy(alpha = 0.30f)), s, e)
+                            }
+                        }
+                        QText(annotated, fontSize = 16.sp, maxLines = 4)
                         Spacer(Modifier.height(8.dp))
-                        QText(String.format(L("%d / %d"), st.index + 1, st.sentences.size), color = c.sub, fontSize = 12.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            QText(String.format(L("%d / %d"), st.index + 1, st.sentences.size), color = c.sub, fontSize = 12.sp)
+                            Spacer(Modifier.weight(1f))
+                            QText(L("点击下方句子可跳转"), color = c.sub, fontSize = 11.sp)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        val listState = rememberLazyListState()
+                        LaunchedEffect(st.index) {
+                            runCatching { listState.animateScrollToItem(st.index) }
+                        }
+                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 190.dp), state = listState) {
+                            itemsIndexed(st.sentences) { i, sentence ->
+                                val bg = if (i == st.index) c.primary.copy(alpha = 0.12f) else androidx.compose.ui.graphics.Color.Transparent
+                                QText(
+                                    sentence,
+                                    fontSize = 13.sp,
+                                    color = if (i == st.index) c.text else c.sub,
+                                    maxLines = 2,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(bg)
+                                        .tap { Reader.speakAt(i) }
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -123,7 +165,15 @@ fun ReaderSheet(tabId: Int, onDismiss: () -> Unit) {
                     Spacer(Modifier.width(6.dp))
                 }
                 Spacer(Modifier.weight(1f))
+                QButton(L("重新朗读"), { Reader.restart() }, style = BtnStyle.Outline, height = 34.dp, fontSize = 13.sp)
+                Spacer(Modifier.width(8.dp))
                 QButton(L("停止"), { Reader.stop(); onDismiss() }, style = BtnStyle.Danger, height = 34.dp, fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                QCheck(st.skipCode, { Reader.setSkipCode(it) }, size = 18.dp)
+                Spacer(Modifier.width(10.dp))
+                QText(L("跳过代码块（<pre>/<code>）"), color = c.sub, fontSize = 12.sp)
             }
             Spacer(Modifier.height(16.dp))
         }

@@ -14,7 +14,7 @@ object PackPreflight {
     fun inspect(ctx: Context, cfg: PackConfig): PackCheck {
         val warnings = mutableListOf<String>()
         if (cfg.buildType == "debug") warnings += "当前使用调试签名：可以安装测试，但不适合正式发布或覆盖已上架版本。"
-        val key = runCatching {
+        val result = runCatching {
             when {
                 cfg.buildType == "debug" -> PackerKeystore.default(ctx, true)
                 cfg.signingMode == "custom" -> PackerKeystore.load(
@@ -25,11 +25,17 @@ object PackPreflight {
                 )
                 else -> PackerKeystore.default(ctx, false)
             }
-        }.getOrNull()
+        }
+        val key = result.getOrNull()
         if (key == null) {
+            val detail = result.exceptionOrNull()?.message?.take(180)
             return PackCheck(
                 warnings = warnings,
-                blocking = if (cfg.signingMode == "custom") "自定义签名读取失败：请检查密钥库密码、别名和私钥密码。" else "默认签名读取失败。",
+                blocking = if (cfg.signingMode == "custom") {
+                    "自定义签名读取失败：请检查密钥库密码、别名和私钥密码。" + (detail?.let { "（$it）" } ?: "")
+                } else {
+                    "默认签名读取失败：" + (detail ?: "内置证书无法解析")
+                },
             )
         }
         if (cfg.signingMode == "custom" && key.isDebug) {

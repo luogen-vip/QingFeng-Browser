@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,6 +17,13 @@ import java.util.zip.ZipFile
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PackEngineTest {
+    @Test
+    fun siteNameNeverUsesWwwPrefix() {
+        assertEquals("Douyin", PackEngine.siteName("https://www.douyin.com/"))
+        assertEquals("Example", PackEngine.siteName("https://m.example.com/"))
+        assertEquals("网页应用", PackEngine.siteName(""))
+    }
+
     @Test
     fun fullBuildEndToEnd() = runBlocking {
         val ctx = RuntimeEnvironment.getApplication()

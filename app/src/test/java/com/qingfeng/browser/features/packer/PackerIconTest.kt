@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.zip.ZipFile
@@ -15,6 +16,18 @@ import java.util.zip.ZipFile
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PackerIconTest {
+
+    @Test
+    fun builtInReleaseAndDebugKeysLoad() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val release = PackerKeystore.default(ctx, false)
+        val debug = PackerKeystore.default(ctx, true)
+        assertEquals(PackerKeystore.DEFAULT_ALIAS, release.alias)
+        assertEquals(PackerKeystore.DEBUG_ALIAS, debug.alias)
+        assertTrue(release.certSha256.length == 64)
+        assertTrue(debug.certSha256.length == 64)
+        assertTrue(release.privateKey.algorithm.isNotBlank())
+    }
 
     @Test
     fun replaceAllIconResourcesAndSign() {

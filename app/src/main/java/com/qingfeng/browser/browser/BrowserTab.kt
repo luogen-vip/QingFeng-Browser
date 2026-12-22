@@ -120,6 +120,26 @@ class Tab(val id: Int, val incognito: Boolean) {
 
 /** 网页可调用的原生桥 */
 class WebBridgeHost(private val tabId: Int, private val page: PageState) {
+    /** 网页划词条：朗读选中文字或整段；只接受文本，不暴露文件/页面对象。 */
+    @android.webkit.JavascriptInterface
+    fun speakSelection(text: String) {
+        com.qingfeng.browser.features.reader.Reader.speakSelection(tabId, text.take(20000))
+    }
+
+    /** 网页划词条：复制选中文字（页面自身 clipboard 权限常被站点策略拦截，这里用原生剪贴板兜底）。 */
+    @android.webkit.JavascriptInterface
+    fun copyText(text: String) {
+        val clean = text.take(20000)
+        if (clean.isBlank()) return
+        com.qingfeng.browser.core.AppScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+            runCatching {
+                val cm = com.qingfeng.browser.core.App.ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("QingFeng", clean))
+                com.qingfeng.browser.core.Toasts.show(com.qingfeng.browser.core.L("已复制选中文字"))
+            }
+        }
+    }
+
     @android.webkit.JavascriptInterface
     fun post(message: String) {
         val tab = Tabs.byId(tabId) ?: return

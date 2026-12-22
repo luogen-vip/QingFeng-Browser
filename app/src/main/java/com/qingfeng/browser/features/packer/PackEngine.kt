@@ -173,15 +173,29 @@ object PackEngine {
         return "com.qingfeng.$a.$b${(1000..9999).random()}"
     }
 
+    /** 网页没有 title 时的站点名：www.douyin.com -> Douyin，而不是 Www。 */
+    fun siteName(url: String): String {
+        val host = runCatching { java.net.URI(url).host }.getOrNull().orEmpty()
+        return host
+            .removePrefix("www.")
+            .removePrefix("m.")
+            .substringBefore('.')
+            .replace('-', ' ')
+            .trim()
+            .replaceFirstChar { if (it.isLowerCase()) it.uppercase() else it.toString() }
+            .ifBlank { "网页应用" }
+    }
+
     fun defaultConfig(url: String = "", title: String = ""): PackConfig {
-        val host = runCatching { java.net.URI(url).host }.getOrNull() ?: ""
-        val name = title.trim().ifBlank {
-            host.substringBefore('.').replaceFirstChar { if (it.isLowerCase()) it.uppercase() else it.toString() }
-                .ifBlank { "网页应用" }
-        }.take(24)
+        val host = runCatching { java.net.URI(url).host }.getOrNull().orEmpty()
+        val pageName = title.trim()
+            .takeIf { it.isNotBlank() && !it.startsWith("www.", true) && !it.equals("www", true) && !it.equals(host, true) }
+            .orEmpty()
+        val name = (pageName.ifBlank { siteName(url) }).take(24)
         return PackConfig(
             url = url,
             appName = name,
+            nameAuto = true,
             packageName = randomPackage(),
             permissions = PackPermissions.defaultSelected(),
             bottomNav = if (url.isNotBlank()) listOf(PackNav("主页", url)) else emptyList(),
