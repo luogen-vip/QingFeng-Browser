@@ -53,7 +53,8 @@ class UiSmokeTest {
     }
 
     @Test fun pageResourcesRouteOpens() {
-        rule.runOnUiThread { Router.clear(); Router.push("page_resources") }
+        // 前面的测试可能留下了正在加载的 GitHub 标签；先关闭普通标签，保证这里是空态。
+        rule.runOnUiThread { Tabs.closeAllNormal(); Router.clear(); Router.push("page_resources") }
         rule.waitForIdle()
         rule.onNodeWithText("页面资源").assertExists()
         rule.onNodeWithText("没有读取到页面资源，页面可能还未加载完成").assertExists()

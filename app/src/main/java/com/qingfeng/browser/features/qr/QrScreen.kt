@@ -36,8 +36,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.qingfeng.browser.browser.QrClassifier
+import com.qingfeng.browser.browser.QrPayload
 import com.qingfeng.browser.browser.QrTools
-import com.qingfeng.browser.browser.Tabs
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.Router
 import com.qingfeng.browser.core.Toasts
@@ -47,7 +48,6 @@ import com.qingfeng.browser.ui.ActionBar
 import com.qingfeng.browser.ui.BtnStyle
 import com.qingfeng.browser.ui.Divider
 import com.qingfeng.browser.ui.QButton
-import com.qingfeng.browser.ui.QDialog
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.SettingGroup
 import com.qingfeng.browser.ui.theme.colors
@@ -64,7 +64,7 @@ fun QrScreen(args: Map<String, String>) {
     val tabId = args["tabId"]?.toIntOrNull()
     val scope = rememberCoroutineScope()
     var scanning by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<QrPayload?>(null) }
     val qr by produceState<Bitmap?>(null, url) {
         value = withContext(Dispatchers.Default) { if (url.isBlank()) null else QrTools.generate(url, 720) }
     }
@@ -76,7 +76,7 @@ fun QrScreen(args: Map<String, String>) {
             scanning = true
             val text = QrTools.decodeUri { ctx.contentResolver.openInputStream(uri) }
             scanning = false
-            if (text == null) QrTools.toastNoQr() else result = text
+            if (text == null) QrTools.toastNoQr() else result = QrClassifier.classify(text)
         }
     }
 
@@ -86,12 +86,12 @@ fun QrScreen(args: Map<String, String>) {
             scanning = true
             val text = QrTools.scanTab(tabId)
             scanning = false
-            if (text == null) QrTools.toastNoQr() else result = text
+            if (text == null) QrTools.toastNoQr() else result = QrClassifier.classify(text)
         }
     }
 
     Column(Modifier.fillMaxSize()) {
-        ActionBar(L("二维码"), { Router.pop() })
+        ActionBar(L("二维码与扫一扫"), { Router.pop() })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             SettingGroup(title = L("当前网页二维码")) {
                 Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -121,38 +121,23 @@ fun QrScreen(args: Map<String, String>) {
                 }
             }
 
-            SettingGroup(title = L("识别二维码"), footer = L("识别当前网页时只截取屏幕正在显示的画面；二维码被挡住时先滚动到屏幕中间。")) {
+            SettingGroup(
+                title = L("识别二维码"),
+                footer = L("摄像头扫描支持二维码、条码和微信/支付宝等链接；上传图片时只读取你选择的这一张图。"),
+            ) {
+                QButton(L("打开摄像头扫一扫"), {
+                    Router.push("qr_scan")
+                }, Modifier.fillMaxWidth().padding(12.dp), style = BtnStyle.Primary)
+                Divider()
                 QButton(L(if (scanning) "识别中…" else "识别当前网页画面"), { scanPage() }, Modifier.fillMaxWidth().padding(12.dp), enabled = !scanning)
                 Divider()
-                QButton(L("从相册选择图片识别"), { picker.launch("image/*") }, Modifier.fillMaxWidth().padding(12.dp), enabled = !scanning)
+                QButton(L("上传本地图片识别"), { picker.launch("image/*") }, Modifier.fillMaxWidth().padding(12.dp), enabled = !scanning)
             }
             Spacer(Modifier.height(20.dp))
         }
     }
 
-    result?.let { text ->
-        QDialog(
-            onDismiss = { result = null },
-            title = L("识别结果"),
-            buttons = {
-                QButton(L("关闭"), { result = null }, Modifier.weight(1f), style = BtnStyle.Outline)
-                if (text.startsWith("http://") || text.startsWith("https://")) {
-                    QButton(L("打开"), {
-                        result = null
-                        Tabs.openUrl(text, newTab = true)
-                        Router.pop()
-                    }, Modifier.weight(1f), style = BtnStyle.Primary)
-                } else {
-                    QButton(L("复制"), {
-                        copyToClipboard(ctx, text)
-                        Toasts.show(L("已复制识别结果"))
-                    }, Modifier.weight(1f), style = BtnStyle.Primary)
-                }
-            },
-        ) {
-            QText(text, fontSize = 14.sp)
-            Spacer(Modifier.height(8.dp))
-            QText(L("如果是网址，可以直接用新标签打开。"), fontSize = 12.sp, color = c.sub)
-        }
+    result?.let { payload ->
+        QrResultDialog(payload, onDismiss = { result = null }, onOpenUrl = { Router.pop() })
     }
 }

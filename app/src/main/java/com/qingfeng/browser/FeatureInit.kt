@@ -34,6 +34,7 @@ object SettingsModuleBridge {
         Strings.register(com.qingfeng.browser.i18n.enExtra)
         Strings.register(com.qingfeng.browser.i18n.enFestival)
         Strings.register(com.qingfeng.browser.i18n.enResources)
+        Strings.register(com.qingfeng.browser.i18n.enQr)
         Strings.register(com.qingfeng.browser.i18n.enLanguagePack)
         Strings.init()
         Tabs.init(ctx)

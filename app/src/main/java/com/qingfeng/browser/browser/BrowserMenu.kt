@@ -145,6 +145,10 @@ fun BrowserMenuSheet(tab: Tab) {
                 BrowserUi.menu.value = false
                 Router.push("qr_code", mapOf("url" to page.url, "tabId" to tab.id.toString()))
             }, show = hasPage),
+            MenuEntry("camera", L("扫一扫"), {
+                BrowserUi.menu.value = false
+                Router.push("qr_scan")
+            }, keepOpen = true),
             MenuEntry("info", L("页面元信息"), {
                 val id = tab.id
                 AppScope.launch {

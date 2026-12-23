@@ -1,0 +1,242 @@
+package com.qingfeng.browser.features.qr
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import android.view.TextureView
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.qingfeng.browser.browser.QrClassifier
+import com.qingfeng.browser.browser.QrPayload
+import com.qingfeng.browser.browser.QrTools
+import com.qingfeng.browser.core.L
+import com.qingfeng.browser.core.Router
+import com.qingfeng.browser.core.Toasts
+import com.qingfeng.browser.ui.BtnStyle
+import com.qingfeng.browser.ui.QButton
+import com.qingfeng.browser.ui.QIconButton
+import com.qingfeng.browser.ui.QText
+import kotlinx.coroutines.launch
+
+/** 摄像头扫一扫：实时预览 + ZXing 解 YUV 帧，支持二维码、条码和微信/支付宝等链接分类。 */
+@Composable
+fun QrScanScreen() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var granted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+    var result by remember { mutableStateOf<QrPayload?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var torch by remember { mutableStateOf(false) }
+    var epoch by remember { mutableStateOf(0) }
+    var textureReady by remember { mutableStateOf(false) }
+    var textureView by remember { mutableStateOf<TextureView?>(null) }
+    var controller by remember { mutableStateOf<QrCameraController?>(null) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+
+    fun stopCamera() {
+        controller?.release()
+        controller = null
+        torch = false
+    }
+
+    BackHandler {
+        stopCamera()
+        Router.pop()
+    }
+
+    LaunchedEffect(Unit) {
+        if (!granted) permission.launch(Manifest.permission.CAMERA)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { stopCamera() }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> stopCamera()
+                Lifecycle.Event.ON_START -> if (granted && result == null) epoch++
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            stopCamera()
+        }
+    }
+
+    LaunchedEffect(granted, textureReady, epoch, result) {
+        if (granted && textureReady && result == null && controller == null) {
+            val tv = textureView ?: return@LaunchedEffect
+            val c = QrCameraController(
+                ctx, tv,
+                { raw ->
+                    result = QrClassifier.classify(raw)
+                    controller?.release()
+                    controller = null
+                },
+                { msg ->
+                    error = msg
+                    controller?.release()
+                    controller = null
+                },
+            )
+            controller = c
+            c.start()
+            c.applyTransform()
+        }
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val text = QrTools.decodeUri { ctx.contentResolver.openInputStream(uri) }
+            if (text == null) QrTools.toastNoQr() else {
+                stopCamera()
+                result = QrClassifier.classify(text)
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(ComposeColor.Black)) {
+        if (granted) {
+            AndroidView(
+                factory = { viewCtx ->
+                    TextureView(viewCtx).also { tv ->
+                        textureView = tv
+                        tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                            override fun onSurfaceTextureAvailable(surface: android.graphics.SurfaceTexture, width: Int, height: Int) {
+                                textureReady = true
+                                controller?.applyTransform()
+                            }
+
+                            override fun onSurfaceTextureSizeChanged(surface: android.graphics.SurfaceTexture, width: Int, height: Int) {
+                                controller?.applyTransform()
+                            }
+
+                            override fun onSurfaceTextureDestroyed(surface: android.graphics.SurfaceTexture): Boolean {
+                                textureReady = false
+                                stopCamera()
+                                return true
+                            }
+
+                            override fun onSurfaceTextureUpdated(surface: android.graphics.SurfaceTexture) { }
+                        }
+                    }
+                },
+                // 16:9 传感器画面旋转后是 9:16，固定比例显示可避免人脸/二维码被拉伸。
+                modifier = Modifier.fillMaxWidth().aspectRatio(9f / 16f).align(Alignment.Center),
+            )
+        }
+
+        // 取景框
+        Box(
+            Modifier.align(Alignment.Center).size(240.dp)
+                .border(2.dp, ComposeColor.White.copy(alpha = 0.9f), RoundedCornerShape(18.dp)),
+        )
+
+        // 顶部
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            QIconButton("close", {
+                stopCamera()
+                Router.pop()
+            }, tint = ComposeColor.White)
+            QText(L("扫一扫"), color = ComposeColor.White, fontSize = 17.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
+            QIconButton("image", { picker.launch("image/*") }, tint = ComposeColor.White)
+        }
+
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            error?.let {
+                QText(it, color = ComposeColor(0xFFFF8A80), fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
+            }
+            if (!granted) {
+                QText(
+                    L("需要相机权限才能实时扫码。也可以直接上传本地图片识别。"),
+                    color = ComposeColor.White, fontSize = 14.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QButton(L("允许相机"), { permission.launch(Manifest.permission.CAMERA) }, style = BtnStyle.Primary)
+                    QButton(L("去系统设置"), {
+                        try {
+                            ctx.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        } catch (_: Exception) { }
+                    }, style = BtnStyle.Outline)
+                }
+            } else {
+                QText(L("把二维码/条码放入框内，识别后不会自动打开链接"), color = ComposeColor.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    QIconButton("lightning", {
+                        val next = !torch
+                        val ok = controller?.setTorch(next) == true
+                        if (ok) torch = next else Toasts.show(L("当前摄像头没有闪光灯"))
+                    }, tint = if (torch) ComposeColor(0xFFFFD54F) else ComposeColor.White)
+                    QIconButton("image", { picker.launch("image/*") }, tint = ComposeColor.White)
+                    if (error != null) {
+                        QButton(L("重试"), {
+                            error = null
+                            stopCamera()
+                            epoch++
+                        }, style = BtnStyle.Primary)
+                    }
+                }
+            }
+        }
+    }
+
+    result?.let { payload ->
+        QrResultDialog(payload, onDismiss = { result = null }, onOpenUrl = { Router.pop() })
+    }
+}
+
