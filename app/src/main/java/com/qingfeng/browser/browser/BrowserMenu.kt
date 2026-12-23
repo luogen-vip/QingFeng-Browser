@@ -130,16 +130,32 @@ fun BrowserMenuSheet(tab: Tab) {
                 if (wv == null) {
                     Toasts.show(L("当前页面还没有加载完成"))
                 } else {
+                    // 网络层已经抓到的地址先立即展示，避免脚本注入慢/被站点拦截时
+                    // 用户点了半天没有任何反馈。
+                    VideoSniffer.merge(emptyList(), tab.page).takeIf { it.isNotEmpty() }?.let { videoSniff = it }
                     wv.evaluateJavascript(VideoSniffer.SCAN_JS) { raw ->
                         val list = VideoSniffer.merge(VideoSniffer.parse(raw), tab.page)
                         if (list.isEmpty()) {
-                            Toasts.show(L("没有嗅探到视频/音频地址；有些站点用 blob 流或 DRM 加密，只能长按视频复制"))
+                            // 页面脚本没拿到时，用“页面资源”的同一套 DOM 扫描兜底：
+                            // 这条链路已经能在真机识别到图片/视频/音频，不能让它和视频嗅探各说各话。
+                            AppScope.launch {
+                                val res = PageResources.load(tab.id)
+                                val extra = ArrayList<MediaItem>()
+                                res?.videos?.forEach { extra += MediaItem(it.url, tab.page.url, "video", it.name, it.cover) }
+                                res?.audios?.forEach { extra += MediaItem(it.url, tab.page.url, "audio", it.name, it.cover) }
+                                val merged = VideoSniffer.merge(emptyList(), tab.page) + extra
+                                if (merged.isNotEmpty()) {
+                                    videoSniff = merged.distinctBy { it.url }
+                                } else if (videoSniff.isEmpty()) {
+                                    Toasts.show(L("没有嗅探到视频/音频地址；有些站点用 blob 流或 DRM 加密，只能长按视频复制"))
+                                }
+                            }
                         } else {
                             videoSniff = list
                         }
                     }
                 }
-            }, show = hasPage),
+            }, show = hasPage, keepOpen = true),
             MenuEntry("image", L("网页截图"), { captureMenu = true }, show = hasPage, keepOpen = true),
             MenuEntry("grid", L("二维码"), {
                 BrowserUi.menu.value = false
@@ -425,7 +441,20 @@ fun BrowserMenuSheet(tab: Tab) {
     if (videoSniff.isNotEmpty()) {
         val items = ArrayList<MenuEntry>()
         videoSniff.take(10).forEachIndexed { i, item ->
-            val label = "媒体 ${i + 1} · ${VideoSniffer.label(item.url)}"
+            val label = "媒体 ${i + 1} · " + (item.name.ifBlank { VideoSniffer.label(item.url) })
+            if (item.url.startsWith("http://", true) || item.url.startsWith("https://", true)) {
+                items += MenuEntry("play", L("播放/预览：%s").format(label), {
+                    videoSniff = emptyList()
+                    BrowserUi.menu.value = false
+                    Router.push("media_viewer", mapOf(
+                        "url" to item.url,
+                        "name" to (item.name.ifBlank { VideoSniffer.label(item.url) }),
+                        "video" to if (item.kind == "audio") "0" else "1",
+                        "referer" to item.referer.ifBlank { page.url },
+                        "cover" to item.cover,
+                    ))
+                })
+            }
             items += MenuEntry("copy", L("复制地址：%s").format(label), {
                 copyToClipboard(App.ctx, item.url)
                 videoSniff = emptyList()

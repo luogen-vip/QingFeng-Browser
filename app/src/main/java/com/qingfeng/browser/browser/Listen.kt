@@ -63,15 +63,16 @@ object Listen {
       function resolve(u){try{return new URL(u,location.href).href}catch(e){return u||''}}
       function all(){
         try{
-          var a=Array.prototype.slice.call(document.querySelectorAll('video'));
+          var a=Array.prototype.slice.call(document.querySelectorAll('video,audio'));
           return a.filter(function(v){
             try{
               var src=v.currentSrc||v.src||v.getAttribute('src')||v.__qfSrc||(v.querySelector('source')&&v.querySelector('source').src)||'';
               if(!src) return false;
               if(v.__qfDead) return false;
               if(v.error) return false;
-              var r=v.getBoundingClientRect();
-              if(r.width<36||r.height<20) return false;
+              // 不再要求当前视口内有尺寸：视频列表里很多卡片是懒加载/在滚动容器中，
+              // 只按可见矩形过滤会永远只得到正在播放的那一个。
+              if(src.length<6) return false;
               return true;
             }catch(e){return false;}
           });
@@ -112,6 +113,18 @@ object Listen {
       }
       function info(){
         var v=ensure();
+        // 用户在网页里点了另一个视频时，让收听列表跟随真正在播放的那个，
+        // 而不是一直显示旧视频的标题/封面。
+        try{
+          var active=-1;
+          if(v&&!v.paused&&!v.__qfDead) active=cur;
+          else{
+            for(var i=0;i<list.length;i++){
+              try{var x=list[i];if(x&&!x.paused&&x.currentTime>0.1&&!x.__qfDead){active=i;break}}catch(e){}
+            }
+          }
+          if(active>=0&&active!==cur){cur=active;v=list[cur];wantPlay=true;}
+        }catch(e){}
         return {ok:!!v,index:cur,count:list.length,current:v?(v.currentTime||0):0,
           duration:v?(isFinite(v.duration)?v.duration:0):0,paused:v?v.paused:true,
           rate:v?v.playbackRate:1,title:v?titleOf(v):(document.title||''),host:location.hostname||'',
@@ -150,7 +163,14 @@ object Listen {
       window.__qfListenStart=function(startAt){
         list=all();
         if(!list.length) return JSON.stringify({ok:false,count:0});
-        cur=Math.max(0,Math.min(list.length-1,Number(startAt)||0));
+        var at=Number(startAt);
+        if(startAt===undefined||at<0){
+          at=0;
+          try{
+            for(var i=0;i<list.length;i++){if(!list[i].paused&&list[i].currentTime>0.1){at=i;break}}
+          }catch(e){}
+        }
+        cur=Math.max(0,Math.min(list.length-1,at));
         rate=Number(window.__qfListenRate)||Number(list[cur].playbackRate)||1;
         window.__qfListenRate=rate;
         wantPlay=true;
@@ -158,6 +178,23 @@ object Listen {
         return JSON.stringify(info());
       };
       window.__qfListenState=function(){return JSON.stringify(info());};
+      window.__qfListenReload=function(){
+        var old=list[cur];
+        var oldSrc=old?(old.currentSrc||old.src||old.__qfSrc||''):'';
+        list=all();
+        if(!list.length) return JSON.stringify({ok:false,count:0});
+        var at=0;
+        if(oldSrc){
+          for(var i=0;i<list.length;i++){
+            var su=list[i].currentSrc||list[i].src||list[i].__qfSrc||'';
+            if(su===oldSrc){at=i;break}
+          }
+        }
+        cur=Math.max(0,Math.min(list.length-1,at));
+        var v=list[cur];wake(v);
+        if(wantPlay)play(v);else try{v.pause()}catch(e){}
+        return JSON.stringify(info());
+      };
       window.__qfListenCaption=function(){
         var v=list[cur];if(!v)return '';
         try{
@@ -225,7 +262,7 @@ object Listen {
             wv.settings.mediaPlaybackRequiresUserGesture = false
         } catch (_: Exception) { }
         wv.evaluateJavascript(SCRIPT) {
-            wv.evaluateJavascript("window.__qfListenStart&&window.__qfListenStart(0)") { r ->
+            wv.evaluateJavascript("window.__qfListenStart&&window.__qfListenStart(-1)") { r ->
                 val o = obj(r)
                 if (o?.optBoolean("ok") == true) {
                     webView = wv
@@ -326,6 +363,21 @@ object Listen {
     fun setMuted(on: Boolean) {
         muted.value = on
         eval("window.__qfListenCmd&&window.__qfListenCmd('mute',${if (on) 1 else 0})")
+    }
+
+    /** “重新读取”必须真的重建视频列表，而不是只读一遍旧状态。 */
+    fun reload() {
+        if (!active.value) return
+        loading.value = true
+        try {
+            webView?.evaluateJavascript("window.__qfListenReload&&window.__qfListenReload()") { r ->
+                loading.value = false
+                obj(r)?.let { apply(it, force = true) }
+                refresh()
+            }
+        } catch (_: Exception) {
+            loading.value = false
+        }
     }
 
     fun refresh() {

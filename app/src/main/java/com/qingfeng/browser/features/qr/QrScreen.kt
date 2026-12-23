@@ -117,7 +117,7 @@ fun QrScreen(args: Map<String, String>) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QButton(L("保存二维码"), {
                         qr?.let { QrTools.save(it) } ?: Toasts.show(L("二维码还没有生成完成"))
-                    }, Modifier.weight(1f), style = BtnStyle.Primary, enabled = qr != null)
+                    }, Modifier.weight(1f), style = BtnStyle.Primary)
                 }
             }
 

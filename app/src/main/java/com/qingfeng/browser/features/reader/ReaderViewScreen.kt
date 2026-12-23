@@ -1,6 +1,7 @@
 package com.qingfeng.browser.features.reader
 
 import android.graphics.Color as AndroidColor
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -133,6 +134,7 @@ fun ReaderViewScreen(args: Map<String, String>) {
     }
 
     LaunchedEffect(tabId) { load() }
+    BackHandler { Router.pop() }
 
     Column(Modifier.fillMaxSize().background(paper.first)) {
         ActionBar(L("阅读模式"), { Router.pop() }) {
@@ -260,9 +262,8 @@ private fun exportReader(title: String, body: String) {
             Toasts.show(L("已保存到下载：%s").format("$name.txt"))
             return
         }
-        Toasts.show(L("保存失败，已改为分享文字"))
+        Toasts.show(L("文件已写入应用目录：%s").format("$name.txt"))
     } catch (_: Exception) {
-        Toasts.show(L("保存失败，已改为分享文字"))
+        Toasts.show(L("保存失败，请检查存储权限"))
     }
-    shareText(App.ctx, body)
 }

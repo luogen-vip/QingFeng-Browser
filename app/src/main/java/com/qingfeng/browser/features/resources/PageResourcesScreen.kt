@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qingfeng.browser.browser.PageResources
 import com.qingfeng.browser.browser.Tabs
+import com.qingfeng.browser.browser.SiteIcon
 import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.Files
 import com.qingfeng.browser.core.Http
@@ -49,6 +51,7 @@ import com.qingfeng.browser.ui.QButton
 import com.qingfeng.browser.ui.QDialog
 import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QText
+import com.qingfeng.browser.ui.QTextField
 import com.qingfeng.browser.ui.Segmented
 import com.qingfeng.browser.ui.SettingGroup
 import com.qingfeng.browser.ui.tap
@@ -65,6 +68,7 @@ fun PageResourcesScreen(args: Map<String, String>) {
     var loading by remember { mutableStateOf(true) }
     var tab by remember { mutableStateOf(0) }
     var pendingBatch by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     BackHandler { Router.pop() }
 
@@ -167,6 +171,22 @@ fun PageResourcesScreen(args: Map<String, String>) {
                             color = c.sub, fontSize = 11.sp, maxLines = 1,
                         )
                     }
+                    QTextField(
+                        query,
+                        { query = it },
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        placeholder = L("搜索名称、地址或说明"),
+                        leadingIcon = "search",
+                    )
+                    val needle = query.trim().lowercase()
+                    fun hit(item: PageResources.Item): Boolean {
+                        if (needle.isBlank()) return true
+                        return (item.name + " " + item.text + " " + item.url).lowercase().contains(needle)
+                    }
+                    val images = d.images.filter(::hit)
+                    val links = d.links.filter(::hit)
+                    val videos = d.videos.filter(::hit)
+                    val audios = d.audios.filter(::hit)
                     Segmented(
                         listOf(
                             L("图片 %d").format(d.images.size),
@@ -182,10 +202,10 @@ fun PageResourcesScreen(args: Map<String, String>) {
                     Spacer(Modifier.height(8.dp))
                     Box(Modifier.weight(1f)) {
                         when (tab) {
-                            0 -> ImageList(d)
-                            1 -> LinkList(d)
-                            2 -> MediaList(d, d.videos, "video")
-                            3 -> MediaList(d, d.audios, "volume")
+                            0 -> ImageList(d, images)
+                            1 -> LinkList(d, links)
+                            2 -> MediaList(d, videos, "video", true)
+                            3 -> MediaList(d, audios, "volume", false)
                             else -> TextPanel(d)
                         }
                     }
@@ -227,14 +247,14 @@ fun PageResourcesScreen(args: Map<String, String>) {
 }
 
 @Composable
-private fun ImageList(d: PageResources.Data) {
+private fun ImageList(d: PageResources.Data, list: List<PageResources.Item>) {
     val c = colors()
-    if (d.images.isEmpty()) {
-        EmptyView(L("这个页面没有提取到图片"), icon = "image")
+    if (list.isEmpty()) {
+        EmptyView(L("没有匹配的图片；可以清空搜索或重新读取"), icon = "image")
         return
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        items(d.images, key = { it.url }) { item ->
+        items(list, key = { it.url }) { item ->
             SettingGroup {
                 Row(
                     Modifier.fillMaxWidth().tap {
@@ -243,12 +263,13 @@ private fun ImageList(d: PageResources.Data) {
                     }.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon("image", tint = c.primary, size = 22.dp)
+                    ResourceThumb(item.cover.ifBlank { item.url }, d.url, 52.dp)
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        QText(item.text.ifBlank { PageResources.shortUrl(item.url) }, maxLines = 2, fontSize = 14.sp)
+                        QText(item.name.ifBlank { item.text.ifBlank { PageResources.shortUrl(item.url) } }, maxLines = 2, fontSize = 14.sp)
                         QText(
-                            listOf(item.extra, PageResources.shortUrl(item.url)).filter { it.isNotBlank() }.joinToString(" · "),
+                            listOf(item.extra, item.text.takeIf { it.isNotBlank() && it != item.name } ?: "", PageResources.shortUrl(item.url))
+                                .filter { it.isNotBlank() }.joinToString(" · "),
                             color = c.sub, fontSize = 11.sp, maxLines = 1,
                         )
                     }
@@ -264,23 +285,25 @@ private fun ImageList(d: PageResources.Data) {
 }
 
 @Composable
-private fun LinkList(d: PageResources.Data) {
+private fun LinkList(d: PageResources.Data, list: List<PageResources.Item>) {
     val c = colors()
-    if (d.links.isEmpty()) {
-        EmptyView(L("这个页面没有提取到链接"), icon = "link")
+    if (list.isEmpty()) {
+        EmptyView(L("没有匹配的链接；可以清空搜索或重新读取"), icon = "link")
         return
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        items(d.links, key = { it.url }) { item ->
+        items(list, key = { it.url }) { item ->
             SettingGroup {
                 Row(
-                    Modifier.fillMaxWidth().tap { Tabs.openUrl(item.url, newTab = true) }.padding(12.dp),
+                    Modifier.fillMaxWidth().tap {
+                        Router.push("resource_link", mapOf("url" to item.url, "title" to item.name))
+                    }.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon("link", tint = c.primary, size = 22.dp)
+                    SiteIcon(item.url, 30.dp, radius = 8.dp)
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        QText(item.text.ifBlank { PageResources.shortUrl(item.url) }, maxLines = 2, fontSize = 14.sp)
+                        QText(item.name.ifBlank { item.text.ifBlank { PageResources.shortUrl(item.url) } }, maxLines = 2, fontSize = 14.sp)
                         QText(item.url, color = c.sub, fontSize = 11.sp, maxLines = 1)
                     }
                     QIconButton("copy", {
@@ -295,25 +318,40 @@ private fun LinkList(d: PageResources.Data) {
 }
 
 @Composable
-private fun MediaList(d: PageResources.Data, itemsList: List<PageResources.Item>, icon: String) {
+private fun MediaList(d: PageResources.Data, itemsList: List<PageResources.Item>, icon: String, video: Boolean) {
     val c = colors()
     if (itemsList.isEmpty()) {
-        EmptyView(L("这个页面没有提取到媒体资源"), icon = icon)
+        EmptyView(L("没有匹配的媒体资源；可以清空搜索或重新读取"), icon = icon)
         return
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         items(itemsList, key = { it.url }) { item ->
             SettingGroup {
                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon, tint = c.primary, size = 22.dp)
+                    if (item.cover.isNotBlank()) {
+                        ResourceThumb(item.cover, d.url, 52.dp, fallbackIcon = icon)
+                    } else {
+                        Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+                            Icon(icon, tint = c.primary, size = 26.dp)
+                        }
+                    }
                     Spacer(Modifier.width(10.dp))
                     Column(
                         Modifier.weight(1f).tap {
-                            if (PageResources.downloadable(item.url)) Tabs.openUrl(item.url, newTab = true)
-                            else Toasts.show(L("blob/data 地址只能在原页面内播放"))
+                            if (PageResources.downloadable(item.url)) {
+                                Router.push("media_viewer", mapOf(
+                                    "url" to item.url,
+                                    "name" to item.name.ifBlank { PageResources.mediaLabel(item) },
+                                    "video" to if (video) "1" else "0",
+                                    "referer" to d.url,
+                                    "cover" to item.cover,
+                                ))
+                            } else {
+                                Toasts.show(L("blob/data 地址只能在原页面内播放"))
+                            }
                         },
                     ) {
-                        QText(PageResources.mediaLabel(item), maxLines = 2, fontSize = 14.sp)
+                        QText(item.name.ifBlank { PageResources.mediaLabel(item) }, maxLines = 2, fontSize = 14.sp)
                         QText(item.url, color = c.sub, fontSize = 11.sp, maxLines = 1)
                     }
                     QIconButton("copy", {

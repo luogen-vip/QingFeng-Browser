@@ -7,6 +7,8 @@ data class MediaItem(
     val url: String,
     val referer: String = "",
     val kind: String = "",
+    val name: String = "",
+    val cover: String = "",
 )
 
 /**

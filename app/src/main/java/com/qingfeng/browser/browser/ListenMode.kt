@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -120,21 +122,22 @@ fun ListenModeOverlay() {
     val bg = Brush.verticalGradient(listOf(Color(0xFF0E1118), Color(0xFF1B2230), Color(0xFF0E1118)))
     Column(
         Modifier.fillMaxSize().background(bg).statusBarsPadding().navigationBarsPadding()
-            .padding(horizontal = 24.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp),
     ) {
         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
             QIconButton("chevron_down", { Listen.minimize() }, tint = Color.White)
             QText(L("收听模式"), color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f), align = TextAlign.Center)
             QIconButton("more", { moreMenu = true }, tint = Color.White)
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
         Box(
-            Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp),
+            Modifier.fillMaxWidth().padding(vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
-            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                // 方形封面，边长取可用宽高较小值；下方播放控制刚好落在拇指舒适区。
-                val side = minOf(maxWidth, maxHeight)
+            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                // 封面不再被下方控制按钮挤成一小块；最大 260dp，窄屏按可用宽度缩放。
+                val side = minOf(maxWidth, 260.dp)
                 Box(
                     Modifier.size(side).clip(RoundedCornerShape(24.dp))
                         .background(Brush.linearGradient(listOf(Color(0xFF2B3550), Color(0xFF151A24))))
@@ -260,7 +263,7 @@ fun ListenModeOverlay() {
                 MenuEntry("share", L("分享"), onClick = { shareText(App.ctx, Listen.pageUrl.value.ifBlank { "https://$host" }); moreMenu = false }),
                 MenuEntry("copy", L("复制链接"), onClick = { copyToClipboard(App.ctx, Listen.pageUrl.value.ifBlank { "https://$host" }); moreMenu = false }),
                 MenuEntry("video", L("回到视频"), onClick = { moreMenu = false; Listen.stop() }),
-                MenuEntry("refresh", L("重新读取"), onClick = { moreMenu = false; Listen.refresh() }),
+                MenuEntry("refresh", L("重新读取"), onClick = { moreMenu = false; Listen.reload() }),
             ),
             onDismiss = { moreMenu = false },
             title = L("更多操作"),

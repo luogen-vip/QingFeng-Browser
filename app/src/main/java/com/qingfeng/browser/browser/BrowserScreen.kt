@@ -51,6 +51,7 @@ import androidx.activity.compose.BackHandler
 import com.qingfeng.browser.MainActivity
 import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.L
+import com.qingfeng.browser.core.Router
 import com.qingfeng.browser.core.SettingsStore
 import com.qingfeng.browser.ui.Icon
 import com.qingfeng.browser.ui.Loading
@@ -88,6 +89,7 @@ fun BrowserScreen() {
     val normalTabs by Tabs.normal.collectAsState()
     val incognitoTabs by Tabs.incognito.collectAsState()
     val currentId by Tabs.currentId.collectAsState()
+    val routerStack by Router.stack.collectAsState()
     Tabs.fullscreen.collectAsState()
     if (normalTabs.isEmpty() && incognitoTabs.isEmpty()) return
     val tab = Tabs.byId(currentId) ?: return
@@ -132,7 +134,9 @@ fun BrowserScreen() {
         onDispose { }
     }
 
-    BackHandler {
+    // 只要有二级页覆盖，返回键就交给 Router/子页面处理。
+    // 否则浏览器会把“网页资源页里点视频后”的返回直接当成浏览器后退，甚至回到首页。
+    BackHandler(enabled = routerStack.isEmpty()) {
         // 收听播放页只收起，不停止音频；返回键继续按网页历史/首页逻辑处理。
         if (Listen.active.value && Listen.panelVisible.value) { Listen.minimize(); return@BackHandler }
         val fs = Tabs.fullscreen.value

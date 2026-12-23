@@ -199,6 +199,10 @@ object Reader {
     }catch(e){}
   }
   document.addEventListener('selectionchange',function(){setTimeout(update,60)},true);
+  // WebView 长按有时不会马上触发 selectionchange；contextmenu/touchend 后再补一次，
+  // 让“朗读选中”条紧跟系统复制菜单出现，而不是还要再进功能菜单点一次。
+  document.addEventListener('contextmenu',function(){setTimeout(update,120)},true);
+  document.addEventListener('touchend',function(){setTimeout(update,180)},true);
   document.addEventListener('scroll',function(){ if(bar&&bar.style.display!=='none') update(); },true);
 })()
 """.trimIndent()
@@ -266,9 +270,22 @@ object Reader {
         }
     }
 
+    /** 网页选中文本里经常带字面量 \n、\r 或 HTML 空格，要当成空白而不是逐字读出来。 */
+    private fun normalizeSpeech(raw: String): String {
+        var s = raw
+            .replace("\\r\\n", " ")
+            .replace("\\n", " ")
+            .replace("\\r", " ")
+            .replace("\\t", " ")
+            .replace("&nbsp;", " ")
+            .replace("\u00a0", " ")
+        s = s.replace(Regex("\\\\[nrt]"), " ")
+        return s.replace(Regex("\\s+"), " ").trim().take(20000)
+    }
+
     /** 网页划词条调用：直接把选中文字（或整段）交给 TTS，不重新抓整页。 */
     fun speakSelection(tabId: Int, text: String) {
-        val clean = text.replace(Regex("\\s+"), " ").trim().take(20000)
+        val clean = normalizeSpeech(text)
         if (clean.isEmpty()) return
         AppScope.launch(kotlinx.coroutines.Dispatchers.Main) {
             initEngine()

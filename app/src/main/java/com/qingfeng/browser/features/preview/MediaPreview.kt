@@ -67,6 +67,7 @@ fun MediaPreview(path: String, video: Boolean) {
     var pos by remember { mutableLongStateOf(0L) }
     var dur by remember { mutableLongStateOf(0L) }
     var seeking by remember { mutableStateOf<Float?>(null) }
+    var seekSentAt by remember { mutableLongStateOf(0L) }
     var error by remember { mutableStateOf(false) }
     LaunchedEffect(player) {
         val l = object : Player.Listener {
@@ -79,6 +80,15 @@ fun MediaPreview(path: String, video: Boolean) {
                 pos = player.currentPosition
                 dur = player.duration.takeIf { it > 0 } ?: 0L
                 playing = player.isPlaying
+                // 松手后本地保留目标位置，等播放器真正 seek 过去再交回实时位置；
+                // 否则松手瞬间 UI 会先跳回旧位置，看起来就是进度条先向左抖一下。
+                seeking?.let { target ->
+                    if (dur > 0 && kotlin.math.abs(pos.toFloat() / dur - target) < 0.02f) {
+                        seeking = null
+                    } else if (System.currentTimeMillis() - seekSentAt > 1800) {
+                        seeking = null
+                    }
+                }
             }
         } finally {
             player.removeListener(l)
@@ -109,9 +119,13 @@ fun MediaPreview(path: String, video: Boolean) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val f = seeking ?: if (dur > 0) pos.toFloat() / dur else 0f
-                QSlider(f, { seeking = it }, Modifier.weight(1f), onValueChangeFinished = {
-                    seeking?.let { if (dur > 0) player.seekTo((it * dur).toLong()) }
-                    seeking = null
+                QSlider(f, { v -> seeking = v }, Modifier.weight(1f), onValueChangeFinished = {
+                    seeking?.let {
+                        if (dur > 0) {
+                            seekSentAt = System.currentTimeMillis()
+                            player.seekTo((it * dur).toLong())
+                        }
+                    }
                 })
                 Spacer(Modifier.width(10.dp))
                 QText(

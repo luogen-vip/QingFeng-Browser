@@ -47,7 +47,9 @@ fun QrResultDialog(payload: QrPayload, onDismiss: () -> Unit, onOpenUrl: (() -> 
             QButton(L("关闭"), onDismiss, Modifier.weight(1f), style = BtnStyle.Outline)
             when {
                 payload.webUrl != null -> QButton(L("浏览器打开"), {
-                    Tabs.openUrl(payload.webUrl, newTab = true)
+                    // 优先在当前标签里打开：扫码页覆盖层清掉后立刻看到目标网页，
+                    // 不会出现“明明点了打开，画面还停在二维码”的错位。
+                    Tabs.openUrl(payload.webUrl, newTab = Tabs.current == null)
                     onDismiss()
                     onOpenUrl?.invoke()
                 }, Modifier.weight(1f), style = BtnStyle.Primary)

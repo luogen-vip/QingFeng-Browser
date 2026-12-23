@@ -2,6 +2,8 @@ package com.qingfeng.browser.features.qr
 
 import android.Manifest
 import android.content.Intent
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -12,8 +14,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,6 +40,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -47,6 +54,7 @@ import com.qingfeng.browser.browser.MainActivityRef
 import com.qingfeng.browser.browser.QrClassifier
 import com.qingfeng.browser.browser.QrPayload
 import com.qingfeng.browser.browser.QrTools
+import com.qingfeng.browser.core.AppScope
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.Router
 import com.qingfeng.browser.core.Toasts
@@ -54,6 +62,7 @@ import com.qingfeng.browser.ui.BtnStyle
 import com.qingfeng.browser.ui.QButton
 import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QText
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** 摄像头扫一扫：实时预览 + ZXing 解 YUV 帧，支持二维码、条码和微信/支付宝等链接分类。 */
@@ -72,6 +81,25 @@ fun QrScanScreen() {
     var textureView by remember { mutableStateOf<TextureView?>(null) }
     var controller by remember { mutableStateOf<QrCameraController?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+
+    // 真正识别成功才响提示音，不模拟“假成功”。
+    fun beep() {
+        try {
+            val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 55)
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 140)
+            AppScope.launch {
+                delay(180)
+                try { tone.release() } catch (_: Exception) { }
+            }
+        } catch (_: Exception) { }
+    }
+
+    fun accept(text: String) {
+        beep()
+        result = QrClassifier.classify(text)
+        controller?.release()
+        controller = null
+    }
 
     fun stopCamera() {
         controller?.release()
@@ -128,9 +156,7 @@ fun QrScanScreen() {
             val c = QrCameraController(
                 ctx, tv,
                 { raw ->
-                    result = QrClassifier.classify(raw)
-                    controller?.release()
-                    controller = null
+                    accept(raw)
                 },
                 { msg ->
                     error = msg
@@ -141,6 +167,9 @@ fun QrScanScreen() {
             controller = c
             c.start()
             c.applyTransform()
+            // 锁定竖屏/进入页面后系统还会再改一次显示旋转，等一帧再校正一次相机矩阵。
+            delay(320)
+            c.applyTransform()
         }
     }
 
@@ -150,7 +179,7 @@ fun QrScanScreen() {
             val text = QrTools.decodeUri { ctx.contentResolver.openInputStream(uri) }
             if (text == null) QrTools.toastNoQr() else {
                 stopCamera()
-                result = QrClassifier.classify(text)
+                accept(text)
             }
         }
     }
@@ -181,16 +210,30 @@ fun QrScanScreen() {
                         }
                     }
                 },
-                // 16:9 传感器画面旋转后是 9:16，固定比例显示可避免人脸/二维码被拉伸。
-                modifier = Modifier.fillMaxWidth().aspectRatio(9f / 16f).align(Alignment.Center),
+                // 全屏铺满，取景框保留在中间；控制器按旋转后的尺寸中心裁切，
+                // 既不会上下黑边，也不会把二维码拉伸变形。
+                modifier = Modifier.fillMaxSize(),
             )
         }
 
-        // 取景框
+        // 取景框：全屏预览上叠加扫码线和四角框，画面本身不再被限制在中间一条。
+        val scanAnim = rememberInfiniteTransition(label = "qr-scan")
+        val scanY by scanAnim.animateFloat(
+            0f, 1f,
+            animationSpec = infiniteRepeatable(tween(1800), RepeatMode.Reverse),
+            label = "qr-scan-y",
+        )
         Box(
             Modifier.align(Alignment.Center).size(240.dp)
                 .border(2.dp, ComposeColor.White.copy(alpha = 0.9f), RoundedCornerShape(18.dp)),
-        )
+        ) {
+            Box(
+                Modifier.fillMaxWidth(0.84f).height(2.dp)
+                    .align(Alignment.TopCenter)
+                    .offset(y = 230.dp * scanY)
+                    .background(ComposeColor(0xFF5B8CFF)),
+            )
+        }
 
         // 顶部
         Row(
