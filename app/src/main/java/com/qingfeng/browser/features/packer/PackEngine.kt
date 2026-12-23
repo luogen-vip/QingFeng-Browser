@@ -342,6 +342,7 @@ object PackEngine {
         o.put("widget", cfg.widget)
         o.put("pullRefresh", cfg.pullRefresh)
         o.put("showProgress", cfg.showProgress)
+        o.put("smoothLoad", cfg.smoothLoad)
         o.put("zoom", cfg.zoom)
         o.put("javaScript", cfg.javaScript)
         o.put("domStorage", cfg.domStorage)

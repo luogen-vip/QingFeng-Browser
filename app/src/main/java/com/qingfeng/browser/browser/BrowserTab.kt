@@ -273,6 +273,12 @@ class WebBridgeHost(private val tabId: Int, private val page: PageState) {
                 }
                 return true
             }
+            "listenVideoPlay" -> {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    Listen.onExternalVideoPlay(tab.id)
+                }
+                return true
+            }
             "videoState" -> {
                 val playing = o.optJSONObject("data")?.optBoolean("playing") == true
                 android.os.Handler(android.os.Looper.getMainLooper()).post {

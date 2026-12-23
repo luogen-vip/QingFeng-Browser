@@ -56,6 +56,8 @@ data class PackConfig(
     var customUa: String = "",
     var pullRefresh: Boolean = true,
     var showProgress: Boolean = true,
+    /** 整页加载：先显示应用图标遮罩，DOM 就绪后整体淡入，避免看到网页骨架/白屏转圈。 */
+    var smoothLoad: Boolean = false,
     var zoom: Boolean = true,
     var javaScript: Boolean = true,
     var domStorage: Boolean = true,

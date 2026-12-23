@@ -9,6 +9,8 @@ import com.qingfeng.browser.core.AppScope
 import com.qingfeng.browser.core.Http
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.Toasts
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.graphics.asImageBitmap
 import com.qingfeng.browser.features.listen.ListenService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,6 +51,10 @@ object Listen {
     /** 页面上的视频队列；DOM 只暴露一个 <video> 时用页面资源/嗅探结果补齐。 */
     val items = MutableStateFlow<List<QueueItem>>(emptyList())
     val queueIndex = MutableStateFlow(0)
+    /** 队列缩略图：url -> data:image/jpeg;base64；加载后 Compose 直接取用，列表不再只显示图标。 */
+    val thumbs = mutableStateMapOf<String, String>()
+    /** 队列缩略图已解码好的小图，Compose 直接绘制，避免打开收听模式时在主线程批量 base64 解码。 */
+    val thumbImages = mutableStateMapOf<String, androidx.compose.ui.graphics.ImageBitmap>()
 
     private var webView: WebView? = null
     private var queueMode = false
@@ -62,6 +68,7 @@ object Listen {
     private var oldGesture = true
     private val coverCache = HashMap<Int, String>()
     private var lastCaptureAt = 0L
+    private var lastCaptionAt = 0L
     /** 连续读不到当前视频的次数；页面切换/视频被销毁后自动收起，避免按钮卡死。 */
     private var missCount = 0
 
@@ -157,8 +164,21 @@ object Listen {
           v.pause();v.removeAttribute('src');v.load();
         }catch(e){}
       }
+      function pauseOthers(keep){
+        try{
+          var vs=document.querySelectorAll('video,audio');
+          for(var i=0;i<vs.length;i++){var x=vs[i];if(x!==keep){try{x.pause()}catch(e){}}}
+        }catch(e){}
+      }
       function play(v){
-        try{wantPlay=true;v.playbackRate=rate;v.muted=false;v.volume=1;var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}
+        try{
+          pauseOthers(v);
+          wantPlay=true;v.playbackRate=rate;v.muted=false;v.volume=1;
+          // 收听模式自己发起的 play 不能被“用户点了网页视频”的事件误判。
+          window.__qfListenInternalSource=v;
+          setTimeout(function(){if(window.__qfListenInternalSource===v)window.__qfListenInternalSource=null;},1000);
+          var p=v.play();if(p&&p.catch)p.catch(function(){});
+        }catch(e){}
       }
       function ensure(){
         try{
@@ -211,6 +231,11 @@ object Listen {
       window.__qfListenStartUrl=function(u,kind,title,cover){
         try{
           if(!u)return JSON.stringify({ok:false,count:0});
+          // 切到下一首之前，页面上所有原生 <video>/<audio> 都要停，否则会和隐藏播放器双重出声。
+          try{
+            var old=document.querySelectorAll('video,audio');
+            for(var oi=0;oi<old.length;oi++){try{old[oi].pause()}catch(e){}}
+          }catch(e){}
           try{
             if(window.__qfListenHidden){
               window.__qfListenHidden.pause();window.__qfListenHidden.removeAttribute('src');
@@ -280,6 +305,20 @@ object Listen {
         }catch(e){return '';}
       }
       window.__qfListenFrame=function(){var v=ensure();return v?frameOf(v):'';};
+      // 用户主动点网页里的视频时，通知原生退出收听模式；自动播放/无用户手势不触发。
+      var __qfLastGesture=0;
+      ['pointerdown','touchstart','click'].forEach(function(t){
+        document.addEventListener(t,function(){__qfLastGesture=Date.now();},true);
+      });
+      document.addEventListener('play',function(e){
+        try{
+          var t=e.target;
+          if(!t||(t.tagName!=='VIDEO'&&t.tagName!=='AUDIO'))return;
+          if(t===window.__qfListenHidden||t===window.__qfListenInternalSource)return;
+          if(Date.now()-__qfLastGesture>1600)return;
+          if(window.QF&&QF.postMessage)QF.postMessage(JSON.stringify({type:'listenVideoPlay'}));
+        }catch(x){}
+      },true);
       window.__qfListen=1;return 'ok';
     })()"""
 
@@ -289,6 +328,8 @@ object Listen {
         loading.value = true
         missCount = 0
         coverCache.clear()
+        thumbs.clear()
+        thumbImages.clear()
         lastCoverUrl = ""
         lastCaptureAt = 0L
         rateChosen = false
@@ -402,6 +443,7 @@ object Listen {
                 title.value = list[at].title
                 if (list[at].cover.isNotBlank() && cover.value == null) loadCover(list[at].cover)
             }
+            list.forEach { loadThumb(it) }
         }
     }
 
@@ -410,7 +452,12 @@ object Listen {
         val item = list.getOrNull(i) ?: return
         val wv = webView ?: return
         queueIndex.value = i
+        index.value = i
         loading.value = true
+        // 先把旧封面清掉；新封面的缓存/网络结果到了再显示，避免“先闪上一个视频封面”。
+        cover.value = thumbs[item.url] ?: coverCache[i]
+        lastCoverUrl = ""
+        if (item.cover.isNotBlank() && cover.value == null) loadCover(item.cover) else loadThumb(item)
         val kind = if (item.audio) "audio" else "video"
         wv.evaluateJavascript("window.__qfListenStartUrl&&window.__qfListenStartUrl(" +
             com.qingfeng.browser.core.jsString(item.url) + "," +
@@ -424,7 +471,7 @@ object Listen {
                 return@evaluateJavascript
             }
             title.value = item.title
-            if (item.cover.isNotBlank()) loadCover(item.cover) else { cover.value = null; frameCapturedIndex = -1 }
+            if (item.cover.isNotBlank()) loadCover(item.cover) else loadThumb(item)
             apply(o, force = true)
             count.value = list.size
             queueIndex.value = i
@@ -446,6 +493,8 @@ object Listen {
         muted.value = false
         webView = null
         coverCache.clear()
+        thumbs.clear()
+        thumbImages.clear()
         items.value = emptyList()
         queueMode = false
         queueIndex.value = 0
@@ -574,8 +623,12 @@ object Listen {
                     apply(o)
                 }
             }
-            webView?.evaluateJavascript("window.__qfListenCaption&&window.__qfListenCaption()") { c ->
-                caption.value = str(c)
+            val now = System.currentTimeMillis()
+            if (now - lastCaptionAt >= 1800) {
+                lastCaptionAt = now
+                webView?.evaluateJavascript("window.__qfListenCaption&&window.__qfListenCaption()") { c ->
+                    caption.value = str(c)
+                }
             }
         } catch (_: Exception) { }
     }
@@ -586,7 +639,11 @@ object Listen {
         val now = System.currentTimeMillis()
         val oldIndex = index.value
         val newIndex = o.optInt("index", 0)
-        if (force || newIndex != oldIndex) {
+        // 队列模式下网页隐藏播放器每首都从 0 开始，它回报的 index 恒为 0；
+        // 画面/进度必须以队列下标为准，否则切到第二首后会被旧 index 拉回去。
+        val contentIndex = if (queueMode && items.value.size > 1) queueIndex.value else newIndex
+        val switched = contentIndex != oldIndex
+        if (force || switched) {
             position.value = o.optDouble("current", 0.0).toFloat()
             seekHoldUntil = 0
         } else if (now >= seekHoldUntil) {
@@ -595,24 +652,30 @@ object Listen {
         duration.value = o.optDouble("duration", 0.0).toFloat()
         paused.value = o.optBoolean("paused", true)
         if (!rateChosen && now >= rateHoldUntil) rate.value = o.optDouble("rate", 1.0).toFloat()
-        index.value = if (queueMode && items.value.size > 1) queueIndex.value else newIndex
+        index.value = contentIndex
         count.value = if (queueMode && items.value.size > 1) items.value.size else o.optInt("count", 0)
         ListenService.refresh()
         val p = o.optString("poster", "")
-        // 同一视频的 poster 可能晚到或暂时为空；不要因此把已经加载好的封面清掉。
-        if (newIndex != oldIndex) {
+        // 只有真正换视频才重置封面；onAppResume/刷新时不能把当前封面换成第一首的缓存。
+        if (switched) {
             lastCoverUrl = ""
-            cover.value = coverCache[newIndex]
+            cover.value = if (queueMode) {
+                items.value.getOrNull(contentIndex)?.let { thumbs[it.url] ?: coverCache[contentIndex] }
+            } else coverCache[newIndex]
         }
-        if (p.isNotBlank() && (p != lastCoverUrl || cover.value == null)) {
-            loadCover(p)
-        } else if (p.isBlank() && cover.value == null) {
-            val cached = coverCache[newIndex]
+        val targetPoster = if (queueMode) items.value.getOrNull(contentIndex)?.cover.orEmpty() else p
+        if (targetPoster.isNotBlank() && (targetPoster != lastCoverUrl || cover.value == null)) {
+            loadCover(targetPoster)
+        } else if (targetPoster.isBlank() && cover.value == null) {
+            val item = if (queueMode) items.value.getOrNull(contentIndex) else null
+            if (item != null) loadThumb(item)
+            val cached = coverCache[contentIndex]
             if (cached != null) cover.value = cached else captureFrame()
         }
         // poster 有时是页面广告图/列表占位图，不是视频真实封面。
         // 视频真正播放起来后，用当前帧替换一次；跨域视频取帧失败时仍保留 poster。
-        val frameKey = if (queueMode) queueIndex.value else newIndex
+        if (switched) frameCapturedIndex = -1
+        val frameKey = contentIndex
         if (!paused.value && position.value > 0.8f && frameCapturedIndex != frameKey) {
             frameCapturedIndex = frameKey
             captureFrame()
@@ -621,45 +684,80 @@ object Listen {
 
     /** 封面优先用视频 poster/列表卡片图片；下载时带上页面 Cookie/Referer，避免 CDN 403。 */
     private fun loadCover(url: String) {
+        if (url.isBlank()) return
+        if (lastCoverUrl == url && coverJob?.isActive == true) return
+        if (lastCoverUrl != url) coverJob?.cancel()
         lastCoverUrl = url
-        coverJob?.cancel()
         if (url.startsWith("data:image")) {
             cover.value = url
+            coverCache[index.value] = url
             return
         }
         coverJob = AppScope.launch {
-            val data = withContext(Dispatchers.IO) {
-                try {
-                    val referer = pageUrl.value
-                    val builder = Request.Builder().url(url)
-                        .header("User-Agent", Http.ua())
-                        .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-                    if (referer.isNotBlank()) builder.header("Referer", referer)
-                    try {
-                        CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let { builder.header("Cookie", it) }
-                    } catch (_: Exception) { }
-                    Http.client.newCall(builder.build()).execute().use { resp ->
-                        if (!resp.isSuccessful) return@use null
-                        val bytes = resp.body?.bytes() ?: return@use null
-                        if (bytes.size > 8 * 1024 * 1024) return@use null
-                        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
-                        val w = 720
-                        val h = (bmp.height.toFloat() / bmp.width * w).toInt().coerceAtLeast(1)
-                        val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, w, h, true)
-                        val out = ByteArrayOutputStream()
-                        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
-                        "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-                    }
-                } catch (_: Exception) { null }
-            }
-            if (data != null && lastCoverUrl == url) {
-                cover.value = data
-                coverCache[index.value] = data
-            } else if (lastCoverUrl == url) {
-                // 图片 URL 可能防盗链失败，退回视频当前帧，避免只剩默认音符。
-                captureFrame()
+            val data = fetchCover(url, 720)
+            if (lastCoverUrl == url) {
+                if (data != null) {
+                    cover.value = data
+                    coverCache[index.value] = data
+                } else {
+                    // 图片 URL 可能防盗链失败，退回视频当前帧，避免只剩默认音符。
+                    captureFrame()
+                }
             }
         }
+    }
+
+    private fun loadThumb(item: QueueItem) {
+        val url = item.url
+        if (item.cover.isBlank() || thumbImages[url] != null) return
+        AppScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val data = fetchCover(item.cover, 160) ?: return@withContext null
+                val image = try {
+                    val bytes = Base64.decode(data.substringAfter("base64,"), Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                } catch (_: Exception) { null }
+                if (image == null) null else data to image
+            }
+            if (result != null) {
+                thumbs[url] = result.first
+                thumbImages[url] = result.second
+            }
+        }
+    }
+
+    private suspend fun fetchCover(url: String, maxWidth: Int = 720): String? = withContext(Dispatchers.IO) {
+        try {
+            val referer = pageUrl.value
+            val builder = Request.Builder().url(url)
+                .header("User-Agent", Http.ua())
+                .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+            if (referer.isNotBlank()) builder.header("Referer", referer)
+            try {
+                CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let { builder.header("Cookie", it) }
+            } catch (_: Exception) { }
+            Http.client.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val bytes = resp.body?.bytes() ?: return@use null
+                if (bytes.size > 8 * 1024 * 1024) return@use null
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
+                val w = maxWidth.coerceAtLeast(48)
+                val h = (bmp.height.toFloat() / bmp.width * w).toInt().coerceAtLeast(1)
+                val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, w, h, true)
+                val out = ByteArrayOutputStream()
+                scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+                if (scaled !== bmp) bmp.recycle()
+                scaled.recycle()
+                "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            }
+        } catch (_: Exception) { null }
+    }
+
+    /** 网页里用户主动点了视频播放：自动退出收听模式，避免和网页视频双重出声。 */
+    fun onExternalVideoPlay(tabId: Int) {
+        if (!active.value) return
+        if (hostTabId.value != tabId && hostTabId.value != -1) return
+        stop()
     }
 
     /** 从其他 App 回到浏览器时调用：恢复网页媒体、重扫失效 <video> 并同步按钮状态。 */

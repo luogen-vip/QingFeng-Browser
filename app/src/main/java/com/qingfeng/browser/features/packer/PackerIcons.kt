@@ -164,19 +164,136 @@ internal object PackerIcons {
         return b
     }
 
-    private fun foreground(src: Bitmap): Bitmap {
-        val size = 432
+    private fun foreground(src: Bitmap): Bitmap = renderIcon(src, 432)
+
+    /**
+     * 自适应图标的前景只负责“图形”，外轮廓由系统遮罩裁切。
+     * 如果抓到的 favicon 本身是方形/带不透明底，必须铺满整个前景，
+     * 否则会在圆形图标里再出现一个方形；透明底的 logo 才放在安全区，
+     * 用主题背景补满四周。
+     */
+    private fun renderIcon(src: Bitmap, size: Int): Bitmap {
         val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
         c.drawColor(Color.TRANSPARENT)
-        val side = 250
-        val scale = minOf(side.toFloat() / src.width, side.toFloat() / src.height)
-        val w = (src.width * scale).toInt().coerceAtLeast(1)
-        val h = (src.height * scale).toInt().coerceAtLeast(1)
-        val dst = Rect((size - w) / 2, (size - h) / 2, (size + w) / 2, (size + h) / 2)
+        val trimmed = trimTransparent(src)
+        val square = isOpaqueSquare(trimmed)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
-        c.drawBitmap(src, null, dst, p)
-        return b
+        if (square) {
+            // 全出血铺满，交给桌面圆形/方形遮罩裁切，不再多出一圈边角。
+            val scale = maxOf(size.toFloat() / trimmed.width, size.toFloat() / trimmed.height)
+            val w = (trimmed.width * scale).toInt().coerceAtLeast(1)
+            val h = (trimmed.height * scale).toInt().coerceAtLeast(1)
+            val dst = Rect((size - w) / 2, (size - h) / 2, (size + w) / 2, (size + h) / 2)
+            c.drawBitmap(trimmed, null, dst, p)
+        } else {
+            // 透明 logo 放在自适应图标安全区内，四周由 qf_ic_bg 渐变补满。
+            val side = (size * 0.64f).toInt()
+            val scale = minOf(side.toFloat() / trimmed.width, side.toFloat() / trimmed.height)
+            val w = (trimmed.width * scale).toInt().coerceAtLeast(1)
+            val h = (trimmed.height * scale).toInt().coerceAtLeast(1)
+            val dst = Rect((size - w) / 2, (size - h) / 2, (size + w) / 2, (size + h) / 2)
+            c.drawBitmap(trimmed, null, dst, p)
+        }
+        if (trimmed !== src) trimmed.recycle()
+        // 小 favicon 放大后容易糊，做一次轻量锐化；源图本身清晰时不动。
+        return if (src.width < 160 || src.height < 160) sharpen(b) else b
+    }
+
+    /** 去掉四周透明留白，避免图标因为自带 padding 在桌面里显得又小又糊。 */
+    private fun trimTransparent(src: Bitmap): Bitmap {
+        if (src.width < 2 || src.height < 2) return src
+        var minX = src.width
+        var minY = src.height
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until src.height) {
+            for (x in 0 until src.width) {
+                if (Color.alpha(src.getPixel(x, y)) > 8) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+        if (maxX <= minX || maxY <= minY) return src
+        if (minX == 0 && minY == 0 && maxX == src.width - 1 && maxY == src.height - 1) return src
+        return Bitmap.createBitmap(src, minX, minY, maxX - minX + 1, maxY - minY + 1)
+    }
+
+    /**
+     * 接近正方形且“大部分面积不透明”就视为自带方底/圆角方底，必须全出血。
+     * 只看四角不够：很多 favicon 是圆角方形，四角透明但主体是整块底色，
+     * 旧逻辑会把它当透明 logo 缩小放到安全区，桌面圆形图标里就会再套一个方形。
+     */
+    private fun isOpaqueSquare(src: Bitmap): Boolean {
+        if (src.width < 5 || src.height < 5) return false
+        val ratio = src.width.toFloat() / src.height
+        if (ratio < 0.84f || ratio > 1.19f) return false
+        var opaque = 0
+        var total = 0
+        val stepX = (src.width / 16).coerceAtLeast(1)
+        val stepY = (src.height / 16).coerceAtLeast(1)
+        var y = stepY / 2
+        while (y < src.height) {
+            var x = stepX / 2
+            while (x < src.width) {
+                if (Color.alpha(src.getPixel(x, y)) > 180) opaque++
+                total++
+                x += stepX
+            }
+            y += stepY
+        }
+        val coverage = if (total == 0) 0f else opaque.toFloat() / total
+        val corners = arrayOf(
+            intArrayOf(2, 2),
+            intArrayOf(src.width - 3, 2),
+            intArrayOf(2, src.height - 3),
+            intArrayOf(src.width - 3, src.height - 3),
+        )
+        var cornerOpaque = 0
+        for (p in corners) if (Color.alpha(src.getPixel(p[0], p[1])) > 200) cornerOpaque++
+        return cornerOpaque >= 3 || coverage >= 0.62f
+    }
+
+    /** 轻量 3x3 锐化，改善小尺寸 favicon 放大后的糊感，不改变透明边缘。 */
+    private fun sharpen(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w < 3 || h < 3) return src
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val inp = IntArray(w * h)
+        val dst = IntArray(w * h)
+        src.getPixels(inp, 0, w, 0, 0, w, h)
+        val amount = 0.42f
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val i = y * w + x
+                val c = inp[i]
+                if (x == 0 || y == 0 || x == w - 1 || y == h - 1) {
+                    dst[i] = c
+                    continue
+                }
+                val up = inp[i - w]
+                val down = inp[i + w]
+                val left = inp[i - 1]
+                val right = inp[i + 1]
+                fun channel(shift: Int): Int {
+                    val v = ((c shr shift) and 0xFF) * (1f + 4f * amount) -
+                        ((up shr shift) and 0xFF) * amount -
+                        ((down shr shift) and 0xFF) * amount -
+                        ((left shr shift) and 0xFF) * amount -
+                        ((right shr shift) and 0xFF) * amount
+                    return v.toInt().coerceIn(0, 255)
+                }
+                dst[i] = (Color.alpha(c) shl 24) or (channel(16) shl 16) or
+                    (channel(8) shl 8) or channel(0)
+            }
+        }
+        out.setPixels(dst, 0, w, 0, 0, w, h)
+        src.recycle()
+        return out
     }
 
     private fun legacy(src: Bitmap, color: String, size: Int): Bitmap {
@@ -190,9 +307,11 @@ internal object PackerIcons {
             android.graphics.Shader.TileMode.CLAMP
         )
         c.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
-        val icon = foreground(src)
-        val dst = Rect((size * 12) / 100, (size * 12) / 100, (size * 88) / 100, (size * 88) / 100)
-        c.drawBitmap(icon, null, dst, Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true })
+        val icon = renderIcon(src, size)
+        // renderIcon 已经处理了“方底全出血 / 透明 logo 安全区”，这里再套 12%~88%
+        // 会把透明 logo 缩成更小一圈，看起来像网页快捷方式而不是 App 图标。
+        c.drawBitmap(icon, 0f, 0f, null)
+        icon.recycle()
         // 圆角蒙版，生成真正像桌面图标的 PNG
         val rounded = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val rc = Canvas(rounded)
@@ -204,6 +323,7 @@ internal object PackerIcons {
         rc.clipPath(path)
         rc.drawBitmap(b, 0f, 0f, null)
         rc.restore()
+        b.recycle()
         return rounded
     }
 

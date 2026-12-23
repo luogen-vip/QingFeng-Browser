@@ -40,6 +40,7 @@ public final class QfConfig {
     public boolean widget = true;
     public boolean pullRefresh = true;
     public boolean showProgress = true;
+    public boolean smoothLoad = false;
     public boolean zoom = true;
     public boolean javaScript = true;
     public boolean domStorage = true;
@@ -83,6 +84,7 @@ public final class QfConfig {
             c.widget = o.optBoolean("widget", true);
             c.pullRefresh = o.optBoolean("pullRefresh", true);
             c.showProgress = o.optBoolean("showProgress", true);
+            c.smoothLoad = o.optBoolean("smoothLoad", false);
             c.zoom = o.optBoolean("zoom", true);
             c.javaScript = o.optBoolean("javaScript", true);
             c.domStorage = o.optBoolean("domStorage", true);

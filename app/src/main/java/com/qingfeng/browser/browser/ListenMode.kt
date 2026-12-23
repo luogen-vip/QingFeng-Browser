@@ -83,6 +83,7 @@ fun ListenModeOverlay() {
     val count by Listen.count.collectAsState()
     val queue by Listen.items.collectAsState()
     val queueIndex by Listen.queueIndex.collectAsState()
+    val thumbImages = Listen.thumbImages
     val caption by Listen.caption.collectAsState()
     var dragPos by remember { mutableStateOf<Float?>(null) }
     var pendingSeek by remember { mutableStateOf<Float?>(null) }
@@ -217,7 +218,7 @@ fun ListenModeOverlay() {
             )
             Spacer(Modifier.height(6.dp))
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                queue.take(20).forEachIndexed { i, item ->
+                queue.forEachIndexed { i, item ->
                     val active = i == queueIndex
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -227,10 +228,15 @@ fun ListenModeOverlay() {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
-                            Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2B3550)),
+                            Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2B3550)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(if (item.audio) "volume" else "video", tint = Color(0xFF9DB2FF), size = 18.dp)
+                            val thumb = thumbImages[item.url]
+                            if (thumb != null) {
+                                Image(thumb, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                            } else {
+                                Icon(if (item.audio) "volume" else "video", tint = Color(0xFF9DB2FF), size = 18.dp)
+                            }
                         }
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {

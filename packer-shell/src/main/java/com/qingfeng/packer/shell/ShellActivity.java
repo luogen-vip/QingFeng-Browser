@@ -97,6 +97,8 @@ public class ShellActivity extends Activity {
     private Runnable pendingPermGrant;
     private Runnable pendingPermDenied;
     private boolean splashDone = false;
+    private SharedPreferences shellPrefs;
+    private int shellBg = 0xFFFFFFFF;
     /** 网址模式自动刷新：记录上次回到前台的时间，避免每次切回来都重载。 */
     private long lastResumeAt = 0L;
     private volatile boolean hotChecking = false;
@@ -109,6 +111,7 @@ public class ShellActivity extends Activity {
         FrameLayout container;
         SwipeRefreshLayout refresh;
         WebView web;
+        View veil;
         String url;
         boolean loaded;
         boolean started;
@@ -117,6 +120,11 @@ public class ShellActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         cfg = QfConfig.load(getApplicationContext());
+        shellPrefs = getSharedPreferences("qf_shell", MODE_PRIVATE);
+        // 上一次离线内容为空已经自动降级到在线页面，之后启动直接走在线，
+        // 不再每次都先加载空离线页再弹一次同样的提示。
+        if (shellPrefs.getBoolean("offline_online_forced", false)) cfg.offline = false;
+        shellBg = cfg.darkMode ? 0xFF0F1115 : 0xFFFFFFFF;
         super.onCreate(savedInstanceState);
         try {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
@@ -151,15 +159,18 @@ public class ShellActivity extends Activity {
 
     private void applyWindow() {
         Window w = getWindow();
-        // 状态栏/导航栏一律透明，颜色由网页的 theme-color 或中性底色填充；
-        // 不再用主题蓝当状态栏底色，避免顶部出现一条蓝色。
-        w.setStatusBarColor(Color.TRANSPARENT);
-        w.setNavigationBarColor(Color.TRANSPARENT);
+        // 非沉浸式：状态栏必须是壳自己的背景色，而不是透明后露出黑色窗口底。
+        // 这样顶部能正常看到时间/信号，视觉上和 App 背景连成一体；
+        // 只有用户主动开启“沉浸式全屏”时才隐藏系统栏。
+        int barColor = cfg.fullScreen ? Color.TRANSPARENT : shellBg;
+        w.setStatusBarColor(barColor);
+        w.setNavigationBarColor(cfg.fullScreen ? Color.TRANSPARENT : shellBg);
         if (Build.VERSION.SDK_INT >= 29) {
             w.setStatusBarContrastEnforced(false);
             w.setNavigationBarContrastEnforced(false);
         }
-        WindowCompat.setDecorFitsSystemWindows(w, false);
+        // 非全屏交给系统处理安全区，避免自己再 padding 导致状态栏区域重复/黑边。
+        WindowCompat.setDecorFitsSystemWindows(w, !cfg.fullScreen);
         WindowInsetsControllerCompat c = WindowCompat.getInsetsController(w, w.getDecorView());
         c.setAppearanceLightStatusBars(!cfg.darkMode);
         c.setAppearanceLightNavigationBars(!cfg.darkMode);
@@ -169,6 +180,7 @@ public class ShellActivity extends Activity {
             c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
             w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         } else {
+            w.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             c.show(WindowInsetsCompat.Type.systemBars());
         }
         try {
@@ -185,7 +197,7 @@ public class ShellActivity extends Activity {
     private void buildUi() {
         root = new FrameLayout(this);
         // 主题色只用于图标/按钮，不再铺满整屏；这样网页白屏或加载慢时不会出现一整块蓝色。
-        root.setBackgroundColor(cfg.darkMode ? 0xFF0F1115 : 0xFFFFFFFF);
+        root.setBackgroundColor(shellBg);
         setContentView(root);
 
         FrameLayout content = new FrameLayout(this);
@@ -228,6 +240,12 @@ public class ShellActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             p.container.addView(p.refresh, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            if (cfg.smoothLoad) {
+                p.veil = buildLoadVeil();
+                p.container.addView(p.veil, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                p.web.setAlpha(0f);
+            }
             p.container.setVisibility(i == 0 ? View.VISIBLE : View.GONE);
             final int index = i;
             p.refresh.setOnRefreshListener(() -> {
@@ -277,19 +295,46 @@ public class ShellActivity extends Activity {
         select(0, true);
     }
 
-    /** 非全屏时让内容避开状态栏/导航栏；全屏时铺满整屏。 */
+    /** 整页加载遮罩：只显示应用图标和背景，页面就绪后整体淡入，不暴露网页骨架。 */
+    private View buildLoadVeil() {
+        FrameLayout veil = new FrameLayout(this);
+        veil.setBackgroundColor(shellBg);
+        veil.setClickable(true);
+        ImageView icon = new ImageView(this);
+        try {
+            icon.setImageResource(R.mipmap.ic_launcher);
+        } catch (Throwable ignored) {
+        }
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(92), dp(92));
+        ilp.gravity = Gravity.CENTER;
+        veil.addView(icon, ilp);
+        return veil;
+    }
+
+    private void showPageLoading(Page p) {
+        if (!cfg.smoothLoad || p == null || p.veil == null) return;
+        p.veil.animate().cancel();
+        p.veil.setAlpha(1f);
+        p.veil.setVisibility(View.VISIBLE);
+        p.web.setAlpha(0f);
+    }
+
+    private void finishPageLoading(Page p) {
+        if (!cfg.smoothLoad || p == null || p.veil == null) return;
+        p.veil.animate().cancel();
+        p.web.animate().cancel();
+        p.web.setAlpha(1f);
+        p.veil.animate().alpha(0f).setDuration(180).withEndAction(() -> {
+            if (p.veil != null) p.veil.setVisibility(View.GONE);
+        }).start();
+    }
+
+    /** 非全屏由系统 decorFits 处理安全区；全屏时内容直接铺满整屏。 */
     private void applyContentInsets() {
         if (root == null || contentView == null) return;
-        if (cfg.fullScreen) {
-            root.setPadding(0, 0, 0, 0);
-            return;
-        }
-        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
-            androidx.core.graphics.Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(0, bars.top, 0, bars.bottom);
-            return insets;
-        });
-        ViewCompat.requestApplyInsets(root);
+        ViewCompat.setOnApplyWindowInsetsListener(root, null);
+        root.setPadding(0, 0, 0, 0);
     }
 
     private void rebuildNav() {
@@ -593,7 +638,10 @@ public class ShellActivity extends Activity {
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             Page p = pageOf(view);
-            if (p != null) p.started = true;
+            if (p != null) {
+                p.started = true;
+                showPageLoading(p);
+            }
             erroredPages.remove(view);
             if (progress != null && cfg.showProgress) {
                 progress.setVisibility(View.VISIBLE);
@@ -605,6 +653,12 @@ public class ShellActivity extends Activity {
         @Override
         public void onPageFinished(WebView view, String url) {
             if (progress != null) progress.setVisibility(View.GONE);
+            Page finishedPage = pageOf(view);
+            // 离线空页先不要揭开遮罩：等下面 1.3 秒的空内容检测决定是在线降级还是显示离线页，
+            // 否则会先闪一下空白离线页再跳在线，和“整页加载”的观感冲突。
+            boolean offlineProbe = cfg.offline && view == pages.get(current).web
+                    && url != null && url.startsWith("file:");
+            if (!offlineProbe) finishPageLoading(finishedPage);
             inject(view);
             if (view == pages.get(current).web) dismissSplash();
             if (pages.get(current).refresh.isRefreshing()) pages.get(current).refresh.setRefreshing(false);
@@ -623,10 +677,22 @@ public class ShellActivity extends Activity {
                             if (!"true".equals(value)) {
                                 if (!TextUtils.isEmpty(cfg.startUrl) && !cfg.startUrl.startsWith("file:")) {
                                     cfg.offline = false;
-                                    Toast.makeText(ShellActivity.this,
-                                            "离线页面没有可显示内容，已改为加载在线页面", Toast.LENGTH_SHORT).show();
+                                    // 只提示第一次；同时持久化“以后直接在线”，进程被杀/重新启动也不会再走空离线页。
+                                    if (!shellPrefs.getBoolean("offline_fallback_toast", false)) {
+                                        Toast.makeText(ShellActivity.this,
+                                                "离线页面没有可显示内容，已改为加载在线页面", Toast.LENGTH_SHORT).show();
+                                    }
+                                    shellPrefs.edit()
+                                            .putBoolean("offline_fallback_toast", true)
+                                            .putBoolean("offline_online_forced", true)
+                                            .commit();
+                                    // 遮罩保持到在线页面 onPageFinished，避免中间露出空白离线页。
                                     view.loadUrl(cfg.startUrl);
+                                } else {
+                                    finishPageLoading(pageOf(view));
                                 }
+                            } else {
+                                finishPageLoading(pageOf(view));
                             }
                         });
                     } catch (Throwable ignored) {
@@ -797,6 +863,7 @@ public class ShellActivity extends Activity {
         if (progress != null) progress.setVisibility(View.GONE);
         Page p = pageOf(view);
         if (p != null && p.refresh != null) p.refresh.setRefreshing(false);
+        finishPageLoading(p);
         dismissSplash();
     }
 

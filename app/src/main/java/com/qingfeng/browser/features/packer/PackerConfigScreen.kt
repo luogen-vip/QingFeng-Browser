@@ -27,12 +27,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +43,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -68,7 +71,10 @@ import com.qingfeng.browser.ui.SwitchRow
 import com.qingfeng.browser.ui.glassSurface
 import com.qingfeng.browser.ui.tap
 import com.qingfeng.browser.ui.theme.colors
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -117,6 +123,26 @@ fun PackerConfigScreen(args: Map<String, String>) {
     fun save() {
         record.config = cfg
         PackStore.update(record)
+    }
+
+    // 编辑中的配置边输边存：输入框每改一次延迟 300ms 写盘，避免切后台/进程被杀后丢内容。
+    LaunchedEffect(cfg) {
+        delay(300)
+        save()
+    }
+    // 退到后台时再兜底保存一次，不能依赖用户点“打包”才保存。
+    val latestCfg = rememberUpdatedState(cfg)
+    val latestRecord = rememberUpdatedState(record)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                latestRecord.value.config = latestCfg.value
+                PackStore.update(latestRecord.value)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     fun doBuild() {
@@ -593,6 +619,10 @@ fun PackerConfigScreen(args: Map<String, String>) {
                     SwitchRow(L("下拉刷新"), cfg.pullRefresh, { cfg = cfg.copy(pullRefresh = it) }, summary = L("网页到顶部后下拉触发刷新。"))
                     SwitchRow(L("回到前台自动刷新"), cfg.autoRefresh, { cfg = cfg.copy(autoRefresh = it) }, summary = L("网址模式：离开超过 30 秒再回来时重新加载，拿到网页最新内容。"))
                     SwitchRow(L("顶部细进度条"), cfg.showProgress, { cfg = cfg.copy(showProgress = it) })
+                    SwitchRow(
+                        L("整页加载"), cfg.smoothLoad, { cfg = cfg.copy(smoothLoad = it) },
+                        summary = L("先显示应用图标和背景，页面就绪后整体淡入，避免看到网页骨架或白屏转圈。"),
+                    )
                     SwitchRow(L("允许双指缩放"), cfg.zoom, { cfg = cfg.copy(zoom = it) })
                     SwitchRow(L("启用 JavaScript"), cfg.javaScript, { cfg = cfg.copy(javaScript = it) })
                     SwitchRow(L("DOM 存储"), cfg.domStorage, { cfg = cfg.copy(domStorage = it) }, summary = L("关闭后部分网站无法登录或保存状态。"))
