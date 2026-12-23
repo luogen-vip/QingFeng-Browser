@@ -115,7 +115,9 @@ fun BrowserMenuSheet(tab: Tab) {
                 BrowserUi.menu.value = false
                 Router.push("app_packer", mapOf("url" to page.url, "title" to page.title))
             }, show = hasPage),
-            MenuEntry("copy", L("复制链接"), { copyToClipboard(App.ctx, page.url) }, show = hasPage),
+            MenuEntry("copy", L("复制链接"), { PageTools.copyLink(page.url, page.title) }, show = hasPage),
+            MenuEntry("unlock", L("解除复制限制"), { PageTools.unlockCopy(tab) }, show = hasPage),
+            MenuEntry("arrow_down", L("自动滚动"), { PageTools.toggleAutoScroll(tab) }, show = hasPage, keepOpen = true),
             MenuEntry("open_in_new", L("新标签打开"), { Tabs.newTab(page.url) }, show = hasPage),
             MenuEntry("home", L("添加到桌面"), {
                 com.qingfeng.browser.features.shortcuts.SiteShortcut.pin(App.ctx, page.title, page.url)

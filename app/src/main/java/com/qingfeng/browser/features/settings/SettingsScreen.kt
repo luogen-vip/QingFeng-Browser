@@ -85,6 +85,7 @@ fun SettingsScreen() {
     var downloaderPicker by remember { mutableStateOf(false) }
     var countryPicker by remember { mutableStateOf(false) }
     var regionPicker by remember { mutableStateOf(false) }
+    var oneHandDialog by remember { mutableStateOf(false) }
 
     val bgPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -262,6 +263,12 @@ fun SettingsScreen() {
                 Divider()
                 SegRow(L("地址栏位置"), listOf(L("顶部"), L("底部")), if (s.addressBarPosition == "bottom") 1 else 0,
                     { i -> upd { it.copy(addressBarPosition = if (i == 1) "bottom" else "top") } })
+                SettingRow(
+                    L("单手模式"),
+                    summary = when (s.oneHandMode) { "left" -> L("左手：界面靠左"); "right" -> L("右手：界面靠右"); else -> L("关闭") },
+                    onClick = { oneHandDialog = true },
+                    leading = { Icon("chevron_left", tint = c.primary, size = 22.dp) },
+                )
                 Divider()
                 SegRow(L("首页模式"), listOf(L("空白页"), L("快捷网站")), if (s.homepageMode == "blank") 0 else 1,
                     { i -> upd { it.copy(homepageMode = if (i == 0) "blank" else "grid") } })
@@ -386,6 +393,12 @@ fun SettingsScreen() {
                 Divider()
                 SwitchRow(L("退出应用时清空历史记录"), s.clearHistoryOnExit, { v -> upd { it.copy(clearHistoryOnExit = v) } })
                 Divider()
+                SwitchRow(L("退出时清空 Cookie"), s.clearCookiesOnExit, { v -> upd { it.copy(clearCookiesOnExit = v) } }, summary = L("会退出所有网站的登录状态"))
+                Divider()
+                SwitchRow(L("退出时清空缓存"), s.clearCacheOnExit, { v -> upd { it.copy(clearCacheOnExit = v) } }, summary = L("缓存的图片、网页和临时文件"))
+                Divider()
+                SwitchRow(L("退出时删除已下载文件"), s.clearDownloadsOnExit, { v -> upd { it.copy(clearDownloadsOnExit = v) } }, summary = L("危险：同时删除下载记录和本地文件"))
+                Divider()
                 val blocked by AdBlocker.blockedTotal.collectAsState()
                 SwitchRow(L("广告拦截"), s.blockAds, { v -> upd { it.copy(blockAds = v) } }, summary = String.format(L("已拦截 %d 条广告"), blocked))
                 SettingRow(L("广告拦截规则"), onClick = { Router.push("ad_rules") }, leading = { Icon("adblock", tint = c.primary, size = 22.dp) })
@@ -395,6 +408,10 @@ fun SettingsScreen() {
                 SwitchRow(L("页面内识别电话与邮箱"), s.telMailLinkify, { v -> upd { it.copy(telMailLinkify = v) } })
                 Divider()
                 SwitchRow(L("打开外部应用前询问"), s.openExternalConfirm, { v -> upd { it.copy(openExternalConfirm = v) } })
+                Divider()
+                SwitchRow(L("跳转陌生网站前提示"), s.domainWarn, { v -> upd { it.copy(domainWarn = v) } }, summary = L("防止从当前网站误点进入钓鱼网站"))
+                Divider()
+                SwitchRow(L("边缘滑动前进/后退"), s.swipeNav, { v -> upd { it.copy(swipeNav = v) } }, summary = L("左右屏幕边缘滑动；可关闭避免看小说/表格误触"))
             }
 
             // ---- 下载 ----
@@ -461,6 +478,26 @@ fun SettingsScreen() {
         }
     }
 
+    if (oneHandDialog) {
+        ListMenu(
+            items = listOf(
+                MenuEntry(if (s.oneHandMode == "off") "check" else "close", L("关闭"), {
+                    oneHandDialog = false
+                    upd { it.copy(oneHandMode = "off") }
+                }),
+                MenuEntry(if (s.oneHandMode == "left") "check" else "chevron_left", L("左手模式（界面靠左）"), {
+                    oneHandDialog = false
+                    upd { it.copy(oneHandMode = "left") }
+                }),
+                MenuEntry(if (s.oneHandMode == "right") "check" else "arrow_right", L("右手模式（界面靠右）"), {
+                    oneHandDialog = false
+                    upd { it.copy(oneHandMode = "right") }
+                }),
+            ),
+            onDismiss = { oneHandDialog = false },
+            title = L("单手模式"),
+        )
+    }
     if (repoEdit) {
         InputDialog(
             title = L("开源仓库地址"), initial = s.updateRepo,

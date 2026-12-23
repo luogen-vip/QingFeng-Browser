@@ -70,6 +70,24 @@ object UiEvents {
 
     class ChooserReq(val tabId: Int, val cb: ValueCallback<Array<Uri>>, val multiple: Boolean, val acceptTypes: String)
 
+    /** 网页里直接打开 .user.js 时，识别到元数据后询问是否安装。 */
+    class CopyLinkReq(val url: String, val title: String)
+
+    class DomainWarnReq(
+        val tabId: Int,
+        val from: String,
+        val to: String,
+        val onContinue: () -> Unit,
+    )
+
+    class ScriptInstallReq(
+        val tabId: Int,
+        val source: String,
+        val name: String,
+        val description: String,
+        val matches: List<String>,
+    )
+
     /** 恶意网址 / 证书错误 拦截页 */
     class WarningReq(val tabId: Int, val kind: String, val url: String, val detail: String, val onProceed: (() -> Unit)?)
 
@@ -91,6 +109,9 @@ object UiEvents {
     val clipboard = MutableStateFlow<ClipboardReq?>(null)
     val chooser = MutableStateFlow<ChooserReq?>(null)
     val warning = MutableStateFlow<WarningReq?>(null)
+    val scriptInstall = MutableStateFlow<ScriptInstallReq?>(null)
+    val domainWarn = MutableStateFlow<DomainWarnReq?>(null)
+    val copyLink = MutableStateFlow<CopyLinkReq?>(null)
 
     fun anyOpen(): Boolean =
         jsDialog.value != null || permission.value != null || external.value != null ||
@@ -110,6 +131,9 @@ object UiEvents {
         clipboard.value?.let { it.result(null, false) }
         clipboard.value = null
         warning.value = null
+        scriptInstall.value = null
+        domainWarn.value = null
+        copyLink.value = null
         chooser.value?.let { it.cb.onReceiveValue(null) }
         chooser.value = null
         Tabs.pendingDownload.value = null

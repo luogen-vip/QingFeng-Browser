@@ -7,6 +7,17 @@ import android.content.res.Configuration
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import android.view.TextureView
+import android.view.SurfaceView
+import android.view.PixelCopy
+import android.os.Looper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import android.os.Handler
+import android.graphics.Canvas
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.util.Rational
 import android.view.Gravity
@@ -65,6 +76,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.qingfeng.browser.browser.BrowserScreen
+import com.qingfeng.browser.browser.PageCapture
 import com.qingfeng.browser.browser.MainActivityRef
 import com.qingfeng.browser.browser.Tabs
 import com.qingfeng.browser.browser.VideoControls
@@ -336,12 +348,25 @@ class MainActivity : ComponentActivity() {
         try { com.qingfeng.browser.features.WebToolsModule.flush() } catch (_: Exception) { }
         val s = App.settings.value
         if (s.clearHistoryOnExit) com.qingfeng.browser.features.history.History.clearAll()
-        if (s.exitPolicy == "close") {
-            Tabs.exitApp()
-        } else {
-            Tabs.saveState()
+        val kinds = buildSet {
+            if (s.clearCacheOnExit) add(com.qingfeng.browser.features.permissions.ClearKinds.CACHE)
+            if (s.clearCookiesOnExit) add(com.qingfeng.browser.features.permissions.ClearKinds.COOKIES)
+            if (s.clearDownloadsOnExit) add(com.qingfeng.browser.features.permissions.ClearKinds.DOWNLOADS)
         }
-        finish()
+        if (s.exitPolicy == "close") Tabs.exitApp() else Tabs.saveState()
+        if (kinds.isEmpty()) {
+            finish()
+            return
+        }
+        // 退出清理必须等真实删除完成再结束 Activity：直接 finish 可能让进程先被杀掉。
+        AppScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    com.qingfeng.browser.features.permissions.ClearData.clear(kinds, null, true)
+                }
+            } catch (_: Exception) { }
+            withContext(Dispatchers.Main) { finish() }
+        }
     }
 
     // ---------- 视频全屏与画中画 ----------
@@ -569,6 +594,11 @@ private fun FullscreenVideo(tabId: Int) {
     val muted = mutedTarget ?: snapshot.muted
     val volume = volumeTarget ?: snapshot.volume.toFloat()
     val rate = rateTarget ?: snapshot.rate
+    val activity = MainActivityRef.get()
+    var gestureStartX by remember { mutableStateOf(0f) }
+    var gestureAccum by remember { mutableStateOf(0f) }
+    var gestureBrightness by remember { mutableStateOf(-1f) }
+    var gestureVolume by remember { mutableStateOf(0f) }
 
     LaunchedEffect(web) {
         while (true) {
@@ -642,6 +672,47 @@ private fun FullscreenVideo(tabId: Int) {
     fun send(js: String) {
         web?.evaluateJavascript(js, null)
     }
+
+    // 视频全屏截图：SurfaceView 用 PixelCopy，TextureView 直接取 bitmap，
+    // 其他普通 View 用 Canvas 兜底。能截到视频当前帧，而不是网页的静态快照。
+    fun captureVideoFrame() {
+        val w = view.width
+        val h = view.height
+        if (w <= 0 || h <= 0) {
+            Toasts.show(L("视频还没准备好，请稍后再试"))
+            return
+        }
+        when (val v = view) {
+            is SurfaceView -> {
+                val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                if (Build.VERSION.SDK_INT >= 24) {
+                    PixelCopy.request(v, bitmap, { result ->
+                        if (result == PixelCopy.SUCCESS) {
+                            PageCapture.publish(bitmap)
+                        } else {
+                            bitmap.recycle()
+                            Toasts.show(L("视频截图失败，画面可能受版权保护"))
+                        }
+                    }, Handler(Looper.getMainLooper()))
+                } else {
+                    val c = Canvas(bitmap)
+                    v.draw(c)
+                    PageCapture.publish(bitmap)
+                }
+            }
+            is TextureView -> {
+                val bitmap = v.bitmap
+                if (bitmap != null) PageCapture.publish(bitmap)
+                else Toasts.show(L("视频截图失败，画面还没有渲染完成"))
+            }
+            else -> {
+                val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val c = Canvas(bitmap)
+                v.draw(c)
+                PageCapture.publish(bitmap)
+            }
+        }
+    }
     fun downloadVideo() {
         web?.evaluateJavascript(VideoControls.url()) { raw ->
             val text = runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull().orEmpty()
@@ -672,7 +743,44 @@ private fun FullscreenVideo(tabId: Int) {
 
         // 这层必须放在控件下面。之前它盖在返回/画中画按钮上，点击只会切换控件显隐，
         // 看起来就是“返回键和画中画按钮完全没反应”。
-        Box(Modifier.fillMaxSize().tap { controls = !controls })
+        Box(
+            Modifier.fillMaxSize()
+                .tap { controls = !controls }
+                .pointerInput(view) {
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            gestureStartX = offset.x
+                            gestureAccum = 0f
+                            gestureBrightness = activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0f } ?: 0.5f
+                            gestureVolume = volumeTarget ?: snapshot.volume.toFloat()
+                        },
+                        onVerticalDrag = { change, dy ->
+                            gestureAccum += dy
+                            val height = size.height.coerceAtLeast(1)
+                            if (gestureStartX < size.width / 2f) {
+                                // 左半边：屏幕亮度，基于窗口属性，不永久改系统亮度设置。
+                                val v = (gestureBrightness - gestureAccum / height * 1.8f).coerceIn(0.02f, 1f)
+                                activity?.window?.let { win ->
+                                    val attrs = win.attributes
+                                    attrs.screenBrightness = v
+                                    win.attributes = attrs
+                                }
+                            } else {
+                                // 右半边：视频音量，沿用现有 volumeTarget 的防回跳逻辑。
+                                val v = (gestureVolume - gestureAccum / height * 1.8f).coerceIn(0f, 1f)
+                                volumeTarget = v
+                                volumeSentAt = System.currentTimeMillis()
+                            }
+                            change.consume()
+                        },
+                        onDragEnd = {
+                            if (gestureStartX >= size.width / 2f) {
+                                Toasts.show(L("音量 %d%%").format(((volumeTarget ?: gestureVolume) * 100).toInt()))
+                            }
+                        },
+                    )
+                },
+        )
 
         AnimatedVisibility(visible = controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopStart)) {
             Row(
@@ -681,6 +789,7 @@ private fun FullscreenVideo(tabId: Int) {
             ) {
                 QIconButton("back", { MainActivityRef.get()?.exitFullscreen(tabId) }, tint = Color.White)
                 QText(tab.page.title, color = Color.White, fontSize = 15.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                QIconButton("camera", { captureVideoFrame() }, tint = Color.White)
                 QIconButton("download", { downloadVideo() }, tint = Color.White)
                 QIconButton("pip", {
                     try {

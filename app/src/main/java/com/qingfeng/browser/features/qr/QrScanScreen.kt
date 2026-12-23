@@ -9,6 +9,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import android.view.TextureView
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -97,6 +99,7 @@ fun QrScanScreen() {
     fun accept(text: String) {
         beep()
         result = QrClassifier.classify(text)
+        torch = false
         controller?.release()
         controller = null
     }
@@ -188,7 +191,10 @@ fun QrScanScreen() {
         if (granted) {
             AndroidView(
                 factory = { viewCtx ->
-                    TextureView(viewCtx).also { tv ->
+                    // 外面必须再包一层 MATCH_PARENT 的 FrameLayout。直接返回 TextureView 时，
+                    // AndroidView 在某些 Compose 版本里会按默认尺寸测量，结果就是上下黑边。
+                    FrameLayout(viewCtx).also { fl ->
+                        val tv = TextureView(viewCtx)
                         textureView = tv
                         tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                             override fun onSurfaceTextureAvailable(surface: android.graphics.SurfaceTexture, width: Int, height: Int) {
@@ -208,6 +214,9 @@ fun QrScanScreen() {
 
                             override fun onSurfaceTextureUpdated(surface: android.graphics.SurfaceTexture) { }
                         }
+                        fl.addView(tv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                        // 布局真正变化后再校正一次矩阵，避免刚进入页面按旧尺寸裁切。
+                        tv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> controller?.applyTransform() }
                     }
                 },
                 // 全屏铺满，取景框保留在中间；控制器按旋转后的尺寸中心裁切，
@@ -279,7 +288,13 @@ fun QrScanScreen() {
                     QIconButton("lightning", {
                         val next = !torch
                         val ok = controller?.setTorch(next) == true
-                        if (ok) torch = next else Toasts.show(L("当前摄像头没有闪光灯"))
+                        if (ok) {
+                            torch = next
+                        } else {
+                            // 不要把黄色按钮当成灯已亮：相机被占用/无闪光灯时明确提示。
+                            torch = false
+                            Toasts.show(L("手电筒没有成功打开，请返回重进扫一扫"))
+                        }
                     }, tint = if (torch) ComposeColor(0xFFFFD54F) else ComposeColor.White)
                     QIconButton("image", { picker.launch("image/*") }, tint = ComposeColor.White)
                     if (error != null) {

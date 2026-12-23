@@ -92,6 +92,9 @@ fun EventHosts(tab: Tab) {
     val js by UiEvents.jsDialog.collectAsState()
     val perm by UiEvents.permission.collectAsState()
     val ext by UiEvents.external.collectAsState()
+    val scriptInstall by UiEvents.scriptInstall.collectAsState()
+    val domainWarn by UiEvents.domainWarn.collectAsState()
+    val copyLink by UiEvents.copyLink.collectAsState()
     val ctxMenu by UiEvents.contextMenu.collectAsState()
     val videoMenu by UiEvents.videoMenu.collectAsState()
     val clipboardReq by UiEvents.clipboard.collectAsState()
@@ -168,6 +171,73 @@ fun EventHosts(tab: Tab) {
             }
             Spacer(Modifier.height(8.dp))
             QText(L("选择“允许”或“拒绝”会为该网站记住此设置，可随时在 网页信息 → 网站权限 中修改。"), fontSize = 12.sp, color = c.sub)
+        }
+    }
+
+    copyLink?.let { req ->
+        QDialog(
+            onDismiss = { UiEvents.copyLink.value = null },
+            title = L("链接已复制"),
+            buttons = {
+                QButton(L("关闭"), { UiEvents.copyLink.value = null }, Modifier.weight(1f), style = BtnStyle.Outline)
+                QButton(L("快速分享"), {
+                    com.qingfeng.browser.core.shareText(App.ctx, req.url, req.title)
+                    UiEvents.copyLink.value = null
+                }, Modifier.weight(1f), style = BtnStyle.Primary)
+            },
+        ) {
+            QText(req.title, fontSize = 14.sp, maxLines = 2)
+            Spacer(Modifier.height(6.dp))
+            QText(req.url, fontSize = 11.sp, color = c.sub, maxLines = 3)
+        }
+    }
+
+    domainWarn?.let { req ->
+        QDialog(
+            onDismiss = { UiEvents.domainWarn.value = null },
+            title = L("即将离开当前网站"),
+            buttons = {
+                QButton(L("返回"), { UiEvents.domainWarn.value = null }, Modifier.weight(1f), style = BtnStyle.Outline)
+                QButton(L("继续访问"), {
+                    UiEvents.domainWarn.value = null
+                    req.onContinue()
+                }, Modifier.weight(1f), style = BtnStyle.Primary)
+            },
+        ) {
+            QText(fmt(L("从 %s 跳转到陌生域名"), hostOf(req.from)), fontSize = 13.sp, color = c.sub)
+            Spacer(Modifier.height(6.dp))
+            QText(hostOf(req.to), fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            QText(req.to, fontSize = 11.sp, color = c.sub, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+    }
+
+    scriptInstall?.let { req ->
+        QDialog(
+            onDismiss = { UiEvents.scriptInstall.value = null },
+            title = L("安装用户脚本？"),
+            buttons = {
+                QButton(L("取消"), { UiEvents.scriptInstall.value = null }, Modifier.weight(1f), style = BtnStyle.Outline)
+                QButton(L("安装"), {
+                    val result = com.qingfeng.browser.features.userscripts.Userscripts.add(req.source)
+                    UiEvents.scriptInstall.value = null
+                    if (result.isSuccess) {
+                        com.qingfeng.browser.core.Toasts.show(L("脚本已安装，可在功能菜单 → 用户脚本里启用/关闭"))
+                    } else {
+                        com.qingfeng.browser.core.Toasts.show(result.exceptionOrNull()?.message ?: L("脚本安装失败"))
+                    }
+                }, Modifier.weight(1f), style = BtnStyle.Primary)
+            },
+        ) {
+            QText(req.name, fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            if (req.description.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                QText(req.description, fontSize = 13.sp, color = c.sub)
+            }
+            Spacer(Modifier.height(8.dp))
+            QText(L("匹配站点：") + req.matches.take(4).joinToString("、").ifBlank { L("未声明") }, fontSize = 12.sp, color = c.sub)
+            Spacer(Modifier.height(6.dp))
+            QText(L("脚本只会在匹配的网页里运行；安装后可在脚本管理里随时关闭或卸载。"), fontSize = 12.sp, color = c.sub)
         }
     }
 

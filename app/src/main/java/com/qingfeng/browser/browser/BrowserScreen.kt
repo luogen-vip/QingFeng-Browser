@@ -10,6 +10,11 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -170,7 +175,12 @@ fun BrowserScreen() {
 
     val top = settings.addressBarPosition == "top"
     Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.bg, c.bg2)))) {
-        Column(Modifier.fillMaxSize()) {
+        val handShift = when (settings.oneHandMode) {
+            "left" -> Modifier.padding(end = 36.dp)
+            "right" -> Modifier.padding(start = 36.dp)
+            else -> Modifier
+        }
+        Column(Modifier.fillMaxSize().then(handShift)) {
             // 地址栏位置在布局层面真正生效：底部模式把工具栏放到网页区域之后。
             if (top) ToolbarSlot(tab, hidden && !tab.showHome && tab.split == null, top = true)
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -225,6 +235,32 @@ fun BrowserScreen() {
         }
         UpdatePromptHost()
     }
+}
+
+/** 屏幕边缘滑动导航：左边缘向右滑后退，右边缘向左滑前进。 */
+@Composable
+private fun BoxScope.SwipeNavEdge(tab: Tab, left: Boolean) {
+    var dx by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0f) }
+    Box(
+        Modifier
+            .align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
+            .fillMaxHeight()
+            .width(16.dp)
+            .pointerInput(tab.id, left) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dx = 0f },
+                    onHorizontalDrag = { change: PointerInputChange, amount: Float ->
+                        dx += amount
+                        change.consume()
+                    },
+                    onDragEnd = {
+                        val wv = tab.page.webView ?: return@detectHorizontalDragGestures
+                        if (left && dx > 64f && wv.canGoBack()) wv.goBack()
+                        else if (!left && dx < -64f && wv.canGoForward()) wv.goForward()
+                    },
+                )
+            },
+    )
 }
 
 /** 内置错误页覆盖层：不写入 WebView 历史，前进/后退不会被错误页污染。 */
@@ -464,6 +500,10 @@ private fun WebArea(tab: Tab, pullEnabled: Boolean, pull: Float, refreshing: Boo
                 },
                 update = { layout -> layout.pullEnabled = pullEnabled; Tabs.attachCurrent(layout) },
             )
+        }
+        if (App.settings.value.swipeNav && !tab.showHome) {
+            SwipeNavEdge(tab, true)
+            SwipeNavEdge(tab, false)
         }
         if (pull > 2f || refreshing) {
             Box(Modifier.padding(top = 12.dp).align(Alignment.TopCenter)) {

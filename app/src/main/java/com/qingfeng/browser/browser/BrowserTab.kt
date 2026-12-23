@@ -39,6 +39,7 @@ import com.qingfeng.browser.core.Files
 import com.qingfeng.browser.core.Http
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.PageScripts
+import com.qingfeng.browser.core.Router
 import com.qingfeng.browser.core.SettingsStore
 import com.qingfeng.browser.core.WebMessages
 import com.qingfeng.browser.core.evalJs
@@ -56,6 +57,7 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
 /** 网页安全状态 */
@@ -143,6 +145,57 @@ class WebBridgeHost(private val tabId: Int, private val page: PageState) {
                 cm.setPrimaryClip(android.content.ClipData.newPlainText("QingFeng", clean))
                 com.qingfeng.browser.core.Toasts.show(com.qingfeng.browser.core.L("已复制选中文字"))
             }
+        }
+    }
+
+    /** 划词条：复制纯文本，去掉零宽字符和网页排版产生的多余空白。 */
+    @android.webkit.JavascriptInterface
+    fun copyPlainText(text: String) {
+        val clean = text.replace("\u200b", "").replace("\u200c", "").replace("\u200d", "")
+            .replace(Regex("\\s+"), " ").trim().take(20000)
+        if (clean.isBlank()) return
+        com.qingfeng.browser.core.AppScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+            runCatching {
+                val cm = com.qingfeng.browser.core.App.ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("QingFeng", clean))
+                com.qingfeng.browser.core.Toasts.show(com.qingfeng.browser.core.L("已复制纯文本"))
+            }
+        }
+    }
+
+    /** 划词条：用当前默认搜索引擎新开一个标签页搜索选中文字。 */
+    @android.webkit.JavascriptInterface
+    fun searchText(text: String) {
+        val query = text.trim().take(2000)
+        if (query.isBlank()) return
+        com.qingfeng.browser.core.AppScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+            runCatching {
+                val template = com.qingfeng.browser.core.App.settings.value.engine().url
+                val url = template.replace("{q}", URLEncoder.encode(query, "UTF-8"))
+                val tab = Tabs.byId(tabId)
+                Tabs.newTab(url = url, incognito = tab?.incognito == true)
+                com.qingfeng.browser.core.Toasts.show(com.qingfeng.browser.core.L("已用默认搜索引擎搜索"))
+            }
+        }
+    }
+
+    /** 划词条：把选中文字生成二维码，便于跨设备传文本。 */
+    @android.webkit.JavascriptInterface
+    fun showQrCode(text: String) {
+        val value = text.trim().take(4000)
+        if (value.isBlank()) return
+        com.qingfeng.browser.core.AppScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+            Router.push("qr_code", mapOf("url" to value))
+        }
+    }
+
+    /** 划词条：调用系统分享。 */
+    @android.webkit.JavascriptInterface
+    fun shareSelection(text: String) {
+        val value = text.trim().take(20000)
+        if (value.isBlank()) return
+        com.qingfeng.browser.core.AppScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+            runCatching { com.qingfeng.browser.core.shareText(com.qingfeng.browser.core.App.ctx, value, page.title) }
         }
     }
 
@@ -598,6 +651,16 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
                     return true
                 }
             }
+            // 从当前站点跳到陌生站点时提示；只在用户主动点击时拦，页面自动跳转/重定向不打断。
+            if ((scheme == "http" || scheme == "https") && hasGesture && App.settings.value.domainWarn) {
+                val from = page.url
+                if (from.startsWith("http", true) && sameSite(from, url).not()) {
+                    UiEvents.domainWarn.value = UiEvents.DomainWarnReq(
+                        tab.id, from, url,
+                    ) { page.webView?.loadUrl(url) }
+                    return true
+                }
+            }
             return false
         }
         if (scheme == "tel" || scheme == "mailto" || scheme == "sms" || scheme == "geo") {
@@ -636,6 +699,16 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
             com.qingfeng.browser.core.Toasts.show(L("没有可打开此链接的应用"))
         }
         return true
+    }
+
+    /** 粗粒度同站判断：忽略 www 和子域，跨注册域才提示，避免正常站内跳转频繁弹窗。 */
+    private fun sameSite(a: String, b: String): Boolean {
+        val ha = hostOf(a).lowercase().removePrefix("www.")
+        val hb = hostOf(b).lowercase().removePrefix("www.")
+        if (ha.isBlank() || hb.isBlank()) return true
+        val pa = ha.split('.').takeLast(2).joinToString(".")
+        val pb = hb.split('.').takeLast(2).joinToString(".")
+        return pa == pb
     }
 
     private fun showWarning(kind: String, url: String, detail: String = "") {
@@ -752,6 +825,22 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
             if (view === page.webView && (!page.loading || view.progress >= 100)) page.loading = false
         }
         view.evalJs(Engine.endScripts(page))
+        // 在浏览器里直接打开 *.user.js 时，正文就是脚本源码。识别到标准元数据后
+        // 弹出安装确认，不再要求用户先下载到本地再手动导入。
+        if (!tab.incognito && (url.contains(".user.js", true) || url.contains("userscript", true) || url.contains("greasyfork.org", true))) {
+            view.evaluateJavascript("(function(){try{return document.body?document.body.innerText:''}catch(e){return ''}})()") { raw ->
+                val source = runCatching {
+                    (org.json.JSONTokener(raw).nextValue() as? String).orEmpty()
+                }.getOrDefault("")
+                if (source.contains("==UserScript==") && source.contains("@name")) {
+                    com.qingfeng.browser.features.userscripts.Userscripts.parse(source)?.let { meta ->
+                        UiEvents.scriptInstall.value = UiEvents.ScriptInstallReq(
+                            tab.id, source, meta.name, meta.description, meta.matches,
+                        )
+                    }
+                }
+            }
+        }
         page.canBack = view.canGoBack()
         page.canForward = view.canGoForward()
         if (page.errorLoading) {

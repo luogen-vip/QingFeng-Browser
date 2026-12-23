@@ -172,7 +172,7 @@ object Reader {
     if(bar)return bar;
     bar=document.createElement('div');
     bar.id='qf-reader-bar';
-    bar.style.cssText='position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:2147483647;display:none;align-items:center;gap:6px;padding:6px;border-radius:16px;background:rgba(20,24,34,.94);box-shadow:0 8px 28px rgba(0,0,0,.35);font:13px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;';
+    bar.style.cssText='position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:2147483647;display:none;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;max-width:calc(100vw - 20px);padding:6px;border-radius:16px;background:rgba(20,24,34,.94);box-shadow:0 8px 28px rgba(0,0,0,.35);font:13px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;';
     function add(txt,fn){
       var b=document.createElement('button');
       b.textContent=txt;
@@ -183,7 +183,10 @@ object Reader {
     }
     add('朗读选中',function(){ if(lastText) QFNative.speakSelection(lastText); hide(); });
     add('整段',function(){ if(lastBlock||lastText) QFNative.speakSelection(lastBlock||lastText); hide(); });
-    add('复制',function(){ if(lastText) QFNative.copyText(lastText); hide(); });
+    add('搜索',function(){ if(lastText) QFNative.searchText(lastText); hide(); });
+    add('二维码',function(){ if(lastText) QFNative.showQrCode(lastText); hide(); });
+    add('分享',function(){ if(lastText) QFNative.shareSelection(lastText); hide(); });
+    add('复制',function(){ if(lastText) QFNative.copyPlainText(lastText); hide(); });
     (document.body||document.documentElement).appendChild(bar);
     return bar;
   }

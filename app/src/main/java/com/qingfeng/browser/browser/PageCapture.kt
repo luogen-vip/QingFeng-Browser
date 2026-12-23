@@ -78,6 +78,32 @@ object PageCapture {
         }
     }
 
+    /** 视频全屏层截取到的一帧，直接写相册并打开应用内预览。 */
+    fun publish(bitmap: Bitmap) {
+        AppScope.launch(Dispatchers.Main) {
+            try {
+                val name = "青枫视频截图_${System.currentTimeMillis()}.png"
+                val previewFile = withContext(Dispatchers.IO) { savePreview(bitmap, name) }
+                val uri = withContext(Dispatchers.IO) { saveToGallery(bitmap, name) }
+                if (!bitmap.isRecycled) bitmap.recycle()
+                when {
+                    previewFile != null -> {
+                        Toasts.show(L("视频画面已截取，可直接查看或分享"))
+                        Router.push("preview", mapOf(
+                            "path" to previewFile.absolutePath,
+                            "name" to name,
+                            "mime" to "image/png",
+                        ))
+                    }
+                    uri != null -> Toasts.show(L("视频画面已保存到相册"))
+                    else -> Toasts.show(L("截图保存失败，请检查相册权限"))
+                }
+            } catch (e: Exception) {
+                Toasts.show(L("视频截图失败：%s").format(e.message ?: ""))
+            }
+        }
+    }
+
     private suspend fun fullShot(wv: WebView, width: Int, viewH: Int): Bitmap? {
         // 先试 WebView 自己保存的整页 Picture：它在软件层下能拿到整篇文档，
         // 比逐屏 draw 更不容易出现“下面是空白”的拼接问题。

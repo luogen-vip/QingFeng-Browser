@@ -18,8 +18,10 @@ import android.util.Size
 import android.view.Surface
 import android.view.TextureView
 import android.view.WindowManager
+import android.util.Range
 import com.qingfeng.browser.browser.QrTools
 import com.qingfeng.browser.core.L
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -35,6 +37,7 @@ class QrCameraController(
     private val manager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
     private val mainHandler = Handler(Looper.getMainLooper())
     private val decoding = AtomicBoolean(false)
+    private val decoder = Executors.newSingleThreadExecutor { r -> Thread(r, "qf-qr-decode").apply { isDaemon = true } }
     private val delivered = AtomicBoolean(false)
     @Volatile private var lastDecodeAt = 0L
     private var thread: HandlerThread? = null
@@ -52,7 +55,6 @@ class QrCameraController(
     private var analysisSize = Size(1280, 720)
     private var hasFlash = false
     private var afMode = CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-    private var frameBytes: ByteArray? = null
     private var torch = false
     private var started = false
     private var released = false
@@ -87,7 +89,9 @@ class QrCameraController(
                 else -> CaptureRequest.CONTROL_AF_MODE_OFF
             }
             val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-            previewSize = chooseSize(map?.getOutputSizes(SurfaceTexture::class.java), 1920, 1080)
+            // 扫码只需要清楚看到二维码，1080p 预览在低端/低光设备上容易掉帧，
+            // 降到 720p 让预览跟随手机移动更及时；分析帧也控制在 720p。
+            previewSize = chooseSize(map?.getOutputSizes(SurfaceTexture::class.java), 1280, 720)
             analysisSize = chooseSize(map?.getOutputSizes(ImageFormat.YUV_420_888), 1280, 720)
             m.openCamera(id, deviceCallback, handler)
         } catch (e: Exception) {
@@ -97,9 +101,20 @@ class QrCameraController(
 
     fun setTorch(on: Boolean): Boolean {
         if (!hasFlash) return false
+        val id = cameraId ?: return false
+        // 关键：不能只改 UI 状态。部分机型在 capture session 正在预览时
+        // 直接 setTorchMode 会抛 CAMERA_IN_USE，必须如实告诉界面失败，
+        // 不能把黄色按钮当成“灯已经亮了”。
+        val managerOk = try {
+            manager?.setTorchMode(id, on)
+            true
+        } catch (_: Exception) {
+            false
+        }
         torch = on
+        // 同时把请求里的 FLASH_MODE 改掉，兼容只认 capture request 的机型。
         handler?.post { updateRepeating() }
-        return true
+        return managerOk || request != null
     }
 
     fun applyTransform() {
@@ -120,25 +135,31 @@ class QrCameraController(
             (sensorOrientation - displayDegrees + 360) % 360
         }
         val matrix = Matrix()
-        val cx = textureView.width / 2f
-        val cy = textureView.height / 2f
-        // 旋转后传感器的 16:9 画面会变成 9:16，必须按旋转后的尺寸做中心裁切放大；
-        // 只旋转不缩放时，部分机型会把画面拉伸/压缩，竖着的二维码看起来就是横的。
+        val vw = textureView.width.toFloat()
+        val vh = textureView.height.toFloat()
+        val cx = vw / 2f
+        val cy = vh / 2f
+        // 传感器输出先按实际比例旋转，再以“填满整个 TextureView”为目标做中心裁切。
+        // 不能只旋转不缩放：那会在竖屏留下上下黑边，镜头位置也会和系统相机不一致。
         val rotated = relative % 180 != 0
         val contentW = if (rotated) previewSize.height.toFloat() else previewSize.width.toFloat()
         val contentH = if (rotated) previewSize.width.toFloat() else previewSize.height.toFloat()
-        if (contentW > 0f && contentH > 0f) {
-            val scale = maxOf(textureView.width.toFloat() / contentW, textureView.height.toFloat() / contentH)
-            if (scale > 0f) matrix.postScale(scale, scale, cx, cy)
+        if (contentW > 0f && contentH > 0f && vw > 0f && vh > 0f) {
+            val scale = maxOf(vw / contentW, vh / contentH)
+            matrix.setScale(scale, scale, cx, cy)
         }
         if (relative != 0) matrix.postRotate(relative.toFloat(), cx, cy)
         if (lensFacing == CameraCharacteristics.LENS_FACING_FRONT) matrix.postScale(-1f, 1f, cx, cy)
         textureView.setTransform(matrix)
+        textureView.invalidate()
     }
 
     fun release() {
         if (released) return
         released = true
+        // 先无条件尝试关灯，再关相机会话。只依赖 camera.close() 时，
+        // 有些机型的闪光灯会残留到下一次扫描。
+        try { cameraId?.let { manager?.setTorchMode(it, false) } } catch (_: Exception) { }
         try { session?.stopRepeating() } catch (_: Exception) { }
         try { session?.close() } catch (_: Exception) { }
         try { camera?.close() } catch (_: Exception) { }
@@ -153,6 +174,7 @@ class QrCameraController(
         try { thread?.quitSafely() } catch (_: Exception) { }
         thread = null
         handler = null
+        try { decoder.shutdownNow() } catch (_: Exception) { }
     }
 
     private val deviceCallback = object : CameraDevice.StateCallback() {
@@ -193,6 +215,12 @@ class QrCameraController(
                             addTarget(r.surface)
                             set(CaptureRequest.CONTROL_AF_MODE, afMode)
                             set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                            try {
+                                val ranges = charsFor(cameraId)?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                                val preferred = ranges?.filter { it.upper >= 30 && it.lower <= 30 }?.minByOrNull { it.upper - it.lower }
+                                if (preferred != null) set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, preferred)
+                                else set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(15, 30))
+                            } catch (_: Exception) { }
                         }
                     } catch (_: Exception) { null }
                     mainHandler.post { applyTransform() }
@@ -222,31 +250,45 @@ class QrCameraController(
         val image = try { ir.acquireLatestImage() } catch (_: Exception) { null } ?: return
         if (delivered.get()) { image.close(); return }
         val now = SystemClock.elapsedRealtime()
-        if (now - lastDecodeAt < 260L) { image.close(); return }
+        if (now - lastDecodeAt < 180L) { image.close(); return }
         if (!decoding.compareAndSet(false, true)) { image.close(); return }
         lastDecodeAt = now
+        val plane = image.planes[0]
+        val w = image.width
+        val h = image.height
+        // 绝对不能在相机回调线程里跑 ZXing：解码一慢，预览帧就被阻塞，
+        // 表现就是手机动了画面像幻灯片。这里只复制 Y 平面，解码丢到独立线程。
+        val data = yuvPlane(plane.buffer, plane.rowStride, plane.pixelStride, w, h)
+        image.close()
+        if (data == null) { decoding.set(false); return }
         try {
-            val plane = image.planes[0]
-            val w = image.width
-            val h = image.height
-            val data = yuvPlane(plane.buffer, plane.rowStride, plane.pixelStride, w, h)
-            if (data != null) {
-                val text = QrTools.decodeYuv(data, w, h, allowPure = false)
-                if (text != null && delivered.compareAndSet(false, true)) {
-                    try { session?.stopRepeating() } catch (_: Exception) { }
-                    mainHandler.post { if (!released) onText(text) }
+            decoder.execute {
+                try {
+                    if (!delivered.get() && !released) {
+                        val text = QrTools.decodeYuv(data, w, h, allowPure = false)
+                        if (text != null && delivered.compareAndSet(false, true)) {
+                            try { session?.stopRepeating() } catch (_: Exception) { }
+                            mainHandler.post { if (!released) onText(text) }
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    decoding.set(false)
                 }
             }
         } catch (_: Exception) {
-        } finally {
-            image.close()
             decoding.set(false)
         }
     }
 
+    private fun charsFor(id: String?): CameraCharacteristics? = try {
+        id?.let { manager?.getCameraCharacteristics(it) }
+    } catch (_: Exception) { null }
+
     private fun yuvPlane(buffer: java.nio.ByteBuffer, rowStride: Int, pixelStride: Int, w: Int, h: Int): ByteArray? {
         if (w <= 0 || h <= 0 || rowStride <= 0) return null
-        val out = frameBytes?.takeIf { it.size == w * h } ?: ByteArray(w * h).also { frameBytes = it }
+        // 解码是异步的，不能复用同一块 ByteArray；否则下一帧会覆盖上一帧的数据。
+        val out = ByteArray(w * h)
         return try {
             if (pixelStride == 1 && rowStride == w) {
                 buffer.rewind()

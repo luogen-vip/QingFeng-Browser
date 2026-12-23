@@ -106,6 +106,8 @@ data class Settings(
     val languageBeforePack: String = "zh",
     val themeMode: String = "system",            // light | dark | system
     val addressBarPosition: String = "bottom",   // top | bottom
+    /** 单手模式：off | left | right，整体内容向一侧收窄 */
+    val oneHandMode: String = "off",
     val exitPolicy: String = "keep",             // keep 退出保留标签 | close 退出关闭所有标签
     val startupPolicy: String = "restore",       // restore 恢复上次页面 | home 打开新标签页
     val newLinkBehavior: String = "current",     // current | foreground | background
@@ -154,6 +156,10 @@ data class Settings(
     val blockAds: Boolean = true,
     val blockMalware: Boolean = true,
     val openExternalConfirm: Boolean = true,     // 打开外部 App / 自动下载前询问
+    /** 从当前网站跳到不同站点时提示，防止钓鱼/误触 */
+    val domainWarn: Boolean = true,
+    /** 从屏幕左右边缘滑动前进/后退；默认开启，可关闭防误触 */
+    val swipeNav: Boolean = true,
     val videoFloating: Boolean = true,
     val autoFillPasswords: Boolean = true,
     val autoFillForms: Boolean = true,
@@ -174,6 +180,9 @@ data class Settings(
     // ---- 隐私 ----
     val thirdPartyCookies: Boolean = false,
     val clearHistoryOnExit: Boolean = false,
+    val clearCacheOnExit: Boolean = false,
+    val clearCookiesOnExit: Boolean = false,
+    val clearDownloadsOnExit: Boolean = false,
     /** 无痕标签里下载的文件，退出无痕时自动删除；关闭则保留为普通下载 */
     val incognitoDownloadAutoDelete: Boolean = true,
     // ---- 下载 ----

@@ -4,6 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
+import com.qingfeng.browser.ui.QDialog
+import com.qingfeng.browser.ui.QButton
+import com.qingfeng.browser.ui.BtnStyle
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -68,6 +76,7 @@ fun TabOverview(onDismiss: () -> Unit) {
     val c = colors()
     var grid by remember { mutableStateOf(com.qingfeng.browser.core.App.settings.value.tabOverviewGrid) }
     var confirmCloseAll by remember { mutableStateOf(false) }
+    var previewTab by remember { mutableStateOf<Tab?>(null) }
     val tabs = if (mode) incognito else normal
 
     Column(
@@ -105,7 +114,7 @@ fun TabOverview(onDismiss: () -> Unit) {
             if (tabs.isEmpty()) {
                 com.qingfeng.browser.ui.EmptyView(L("暂无标签页"), icon = "tabs")
             } else if (grid) {
-                TabGrid(tabs, currentId, onDismiss)
+                TabGrid(tabs, currentId, onDismiss, onPreview = { previewTab = it })
             } else {
                 val pager = rememberPagerState(pageCount = { tabs.size })
                 LaunchedEffect(currentId, tabs.size) {
@@ -124,7 +133,12 @@ fun TabOverview(onDismiss: () -> Unit) {
                                 if (active) Modifier.border(1.5.dp, c.primary.copy(alpha = 0.55f), RoundedCornerShape(24.dp))
                                 else Modifier,
                             )
-                            .tap { Tabs.selectTab(t.id); onDismiss() }
+                            .pointerInput(t.id) {
+                                detectTapGestures(
+                                    onTap = { Tabs.selectTab(t.id); onDismiss() },
+                                    onLongPress = { previewTab = t },
+                                )
+                            }
                             .padding(18.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -169,6 +183,38 @@ fun TabOverview(onDismiss: () -> Unit) {
         Spacer(Modifier.navigationBarsPadding().height(8.dp))
     }
 
+    previewTab?.let { p ->
+        val shot = remember(p.id) { p.page.webView?.let { PageCapture.snapshot(it) } }
+        QDialog(
+            onDismiss = { previewTab = null },
+            title = L("标签预览"),
+            buttons = {
+                QButton(L("关闭"), { previewTab = null }, Modifier.weight(1f), style = BtnStyle.Outline)
+                QButton(L("切换到此标签"), {
+                    Tabs.selectTab(p.id)
+                    previewTab = null
+                    onDismiss()
+                }, Modifier.weight(1f), style = BtnStyle.Primary)
+            },
+        ) {
+            if (shot != null) {
+                Image(
+                    shot.asImageBitmap(), null,
+                    modifier = Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(14.dp)),
+                    contentScale = ContentScale.Fit,
+                )
+            } else {
+                Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
+                    if (p.showHome) com.qingfeng.browser.ui.AppIcon(size = 56.dp)
+                    else QText(p.title.ifBlank { p.url }, fontSize = 14.sp, color = colors().sub)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            QText(p.title.ifBlank { p.url }, fontSize = 13.sp, maxLines = 2)
+            QText(p.url, fontSize = 11.sp, color = colors().sub, maxLines = 1)
+        }
+    }
+
     if (confirmCloseAll) {
         ConfirmDialog(
             title = if (mode) L("关闭全部无痕标签？") else L("关闭全部标签？"),
@@ -182,7 +228,7 @@ fun TabOverview(onDismiss: () -> Unit) {
 
 /** 宫格视图，长按拖拽排序 */
 @Composable
-private fun TabGrid(tabs: List<Tab>, currentId: Int, onDismiss: () -> Unit) {
+private fun TabGrid(tabs: List<Tab>, currentId: Int, onDismiss: () -> Unit, onPreview: (Tab) -> Unit) {
     val c = colors()
     val state = rememberLazyGridState()
     var draggingId by remember { mutableStateOf<Int?>(null) }
@@ -250,7 +296,13 @@ private fun TabGrid(tabs: List<Tab>, currentId: Int, onDismiss: () -> Unit) {
                                     moved = true
                                 }
                             },
-                            onDragEnd = { draggingId = null; dragOffset = Offset.Zero; AppScopeDelay { moved = false } },
+                            onDragEnd = {
+                                val wasMoved = moved
+                                draggingId = null
+                                dragOffset = Offset.Zero
+                                if (!wasMoved) onPreview(t)
+                                AppScopeDelay { moved = false }
+                            },
                             onDragCancel = { draggingId = null; dragOffset = Offset.Zero; moved = false },
                         )
                     }
