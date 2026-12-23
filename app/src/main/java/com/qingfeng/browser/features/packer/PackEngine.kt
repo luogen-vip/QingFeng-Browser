@@ -3,8 +3,10 @@ package com.qingfeng.browser.features.packer
 import android.content.Context
 import android.graphics.Bitmap
 import android.content.pm.PackageManager
+import com.qingfeng.browser.browser.Tabs
 import com.qingfeng.browser.core.ImageDecode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -47,13 +49,26 @@ object PackEngine {
             val iconSource = sequenceOf(cfg.iconPath, PackStore.iconFile(record.id).absolutePath)
                 .firstOrNull { it.isNotBlank() && File(it).exists() }
                 .orEmpty()
-            val icon = PackerIcons.load(
+            val loadedIcon = PackerIcons.load(
                 cfg.url,
                 cfg.appName,
                 iconSource,
                 cfg.themeColor,
                 cfg.iconAuto,
-            ) ?: PackerIcons.letter(cfg.appName.ifBlank { "Q" }, cfg.themeColor)
+            )
+            // 真正抓到的图标要落盘并写回配置：工作台/编辑页下次打开必须显示同一枚图标，
+            // 不能打包时抓到了 favicon，列表里却还是字母占位图。
+            if (cfg.iconPath.isBlank() && loadedIcon != null) {
+                runCatching {
+                    val f = PackStore.iconFile(record.id)
+                    f.parentFile?.mkdirs()
+                    java.io.FileOutputStream(f).use { out ->
+                        loadedIcon.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                    if (f.exists() && f.length() > 0) cfg.iconPath = f.absolutePath
+                }
+            }
+            val icon = loadedIcon ?: PackerIcons.letter(cfg.appName.ifBlank { "Q" }, cfg.themeColor)
             val iconFiles = PackerIcons.replacements(template, icon, cfg.themeColor)
 
             onProgress(PackProgress("生成清单", 22, "写入包名、版本、权限与组件"))
@@ -82,24 +97,49 @@ object PackEngine {
                 }
                 offlineOk = true
             } else if (cfg.offline) {
-                onProgress(PackProgress("抓取离线资源", 28, "抓取首页、样式、脚本与图片"))
-                // 带上浏览器当前的 Cookie：登录页/需要会话的页面直接匿名请求经常只能拿到空壳，
-                // 这就是“勾了离线资源后打包出来一片白”的主要原因之一。
+                onProgress(PackProgress("抓取离线资源", 28, "读取已渲染页面，抓取样式、脚本、字体与图片"))
+                // 关键：优先抓 WebView 里“已经渲染完成”的 DOM。很多站点首屏由 JS 注入、
+                // 图片懒加载，直接请求原始 HTML 只能拿到空壳，正是离线包白屏的主因。
+                val sourceTab = cfg.sourceTabId.takeIf { it >= 0 } ?: Tabs.currentId.value
+                val liveHtml = if (sourceTab >= 0) {
+                    try {
+                        withContext(Dispatchers.Main.immediate) {
+                            val tab = Tabs.byId(sourceTab)
+                            fun same(a: String, b: String) =
+                                a.substringBefore('#').trimEnd('/') == b.substringBefore('#').trimEnd('/')
+                            if (tab != null && same(tab.page.url, cfg.url)) {
+                                // 先滚到底触发懒加载，再回到顶部取完整 DOM。
+                                Tabs.evalJs(sourceTab,
+                                    "(function(){try{document.querySelectorAll('img[loading=lazy]').forEach(function(i){i.loading='eager'});" +
+                                        "window.scrollTo(0,document.body.scrollHeight);return 1}catch(e){return 0}})()")
+                                delay(900)
+                                Tabs.evalJs(sourceTab, "(function(){try{window.scrollTo(0,0);return 1}catch(e){return 0}})()")
+                                Tabs.evalJs(sourceTab, "document.documentElement.outerHTML")
+                            } else null
+                        }
+                    } catch (_: Exception) {
+                        null
+                    }
+                } else null
                 val cookie = runCatching {
                     android.webkit.CookieManager.getInstance().getCookie(cfg.url)
                 }.getOrNull()
-                val snap = OfflineSnapshot.capture(cfg.url, cookie = cookie, referer = cfg.url) { p ->
+                val snap = OfflineSnapshot.capture(
+                    cfg.url,
+                    htmlOverride = liveHtml?.takeIf { it.length > 300 },
+                    cookie = cookie,
+                    referer = cfg.url,
+                ) { p ->
                     onProgress(PackProgress("抓取离线资源", 28 + (p * 16 / 100), "已抓取 ${p.coerceAtMost(99)}%"))
                 }
                 val index = snap.files["index.html"]
-                // 只有首页、没有样式/脚本/图片，且抓取过程中有大量失败时，本地快照大概率是残缺的：
-                // 与其生成一个打开就白屏的 APK，不如自动回退到网址模式，保证应用能正常打开。
-                offlineOk = index != null && index.size > 400 &&
-                    !(snap.files.size <= 1 && snap.skipped > 2)
+                // 只要首页正文抓到了，就按真实离线包写入。不再因为“看起来文件少”提前降级；
+                // 只有首页确实拿不到时才回退网址模式，这是唯一无法离线打开的情况。
+                offlineOk = index != null && index.size > 0
                 if (offlineOk) {
                     offlineFiles = snap.files
                 } else {
-                    onProgress(PackProgress("离线抓取不完整", 44, "已自动回退为网址模式，应用启动仍会加载在线页面"))
+                    onProgress(PackProgress("离线首页抓取失败", 44, "首页无法离线保存，已保留网址模式保证能打开"))
                 }
             }
 

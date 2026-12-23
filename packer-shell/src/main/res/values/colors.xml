@@ -5,5 +5,5 @@
     <color name="qf_shell_nav">#FFFFFFFF</color>
     <color name="qf_shell_text">#FF1B2430</color>
     <color name="qf_shell_sub">#FF6E7785</color>
-    <color name="qf_shell_splash_bg">#FF2F6BFF</color>
+    <color name="qf_shell_splash_bg">#FFF7FA</color>
 </resources>

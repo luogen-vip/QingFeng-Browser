@@ -120,7 +120,8 @@ class QrCameraController(
     fun applyTransform() {
         if (textureView.width == 0 || textureView.height == 0) return
         val rotation = try {
-            @Suppress("DEPRECATION")
+            // TextureView 自己所在显示器的旋转最准；defaultDisplay 在分屏/副屏上可能不是当前屏幕。
+            textureView.display?.rotation ?: @Suppress("DEPRECATION")
             (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.rotation
         } catch (_: Exception) { Surface.ROTATION_0 }
         val displayDegrees = when (rotation) {
@@ -129,10 +130,16 @@ class QrCameraController(
             Surface.ROTATION_270 -> 270
             else -> 0
         }
-        val relative = if (lensFacing == CameraCharacteristics.LENS_FACING_FRONT) {
+        var relative = if (lensFacing == CameraCharacteristics.LENS_FACING_FRONT) {
             (sensorOrientation + displayDegrees) % 360
         } else {
             (sensorOrientation - displayDegrees + 360) % 360
+        }
+        // 扫码页强制竖屏时，个别机型在锁定方向后的头几帧仍报告横屏 display.rotation，
+        // 会把竖着拍的画面直接铺成“横着/斜着”。只要 TextureView 是竖的，
+        // 就保证传感器内容也转成竖向，和系统相机所见一致。
+        if (textureView.height >= textureView.width && relative % 180 == 0) {
+            relative = (relative + 90) % 360
         }
         val matrix = Matrix()
         val vw = textureView.width.toFloat()
@@ -144,11 +151,13 @@ class QrCameraController(
         val rotated = relative % 180 != 0
         val contentW = if (rotated) previewSize.height.toFloat() else previewSize.width.toFloat()
         val contentH = if (rotated) previewSize.width.toFloat() else previewSize.height.toFloat()
+        // 先旋转到“人眼看到的方向”，再以中心为锚点等比放大填满整屏。
+        // 顺序反过来在部分机型上会出现预览被拉斜/横向铺开的观感。
+        if (relative != 0) matrix.setRotate(relative.toFloat(), cx, cy)
         if (contentW > 0f && contentH > 0f && vw > 0f && vh > 0f) {
             val scale = maxOf(vw / contentW, vh / contentH)
-            matrix.setScale(scale, scale, cx, cy)
+            matrix.postScale(scale, scale, cx, cy)
         }
-        if (relative != 0) matrix.postRotate(relative.toFloat(), cx, cy)
         if (lensFacing == CameraCharacteristics.LENS_FACING_FRONT) matrix.postScale(-1f, 1f, cx, cy)
         textureView.setTransform(matrix)
         textureView.invalidate()

@@ -470,16 +470,18 @@ fun PackerConfigScreen(args: Map<String, String>) {
             SettingGroup(title = L("图标与启动图")) {
                 Column(Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        val fallbackIcon = remember(cfg.appName, cfg.themeColor) {
+                            PackerIcons.avatar(cfg.appName.ifBlank { "Q" }, cfg.themeColor)
+                        }
                         Box(
-                            Modifier.size(64.dp).clip(RoundedCornerShape(16.dp))
-                                .background(Brush.linearGradient(listOf(parseColor(cfg.themeColor), c.primaryAlt))),
+                            Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)),
                             contentAlignment = Alignment.Center,
                         ) {
                             val bmp = iconBitmap
                             if (bmp != null) {
                                 Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize())
                             } else {
-                                com.qingfeng.browser.ui.Icon("apk", tint = Color.White, size = 30.dp)
+                                Image(fallbackIcon.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                             }
                         }
                         Spacer(Modifier.width(12.dp))
@@ -514,24 +516,27 @@ fun PackerConfigScreen(args: Map<String, String>) {
                         }
                     }
                     Divider(Modifier.padding(vertical = 10.dp))
-                    SwitchRow(L("显示启动页"), cfg.splash, { cfg = cfg.copy(splash = it) }, summary = L("冷启动时显示应用图标和名称，减少白屏。"))
+                    SwitchRow(L("显示启动页"), cfg.splash, { cfg = cfg.copy(splash = it) }, summary = L("冷启动时只显示应用图标，避免白屏和过时的大色块。"))
                     if (cfg.splash) {
                         Spacer(Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            val splashFallback = remember(cfg.appName, cfg.themeColor) {
+                                PackerIcons.avatar(cfg.appName.ifBlank { "Q" }, cfg.themeColor)
+                            }
                             Box(
                                 Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))
-                                    .background(parseColor(cfg.splashColor)),
+                                    .background(if (cfg.darkMode) Color(0xFF0F1115) else Color(0xFFF7FAFF)),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 val bmp = splashBitmap
                                 if (bmp != null) Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize())
-                                else com.qingfeng.browser.ui.Icon("image", tint = Color.White, size = 28.dp)
+                                else Image(splashFallback.asImageBitmap(), null, Modifier.size(40.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 QText(if (cfg.splashPath.isBlank()) L("启动图（可选）") else L("已选择启动图"), fontSize = 14.sp)
                                 Spacer(Modifier.height(3.dp))
-                                QText(L("不选时使用应用图标；建议竖图 1080x1920。"), color = c.sub, fontSize = 11.sp)
+                                QText(L("不选时只显示应用图标；选择图片后按图片全屏展示。建议竖图 1080x1920。"), color = c.sub, fontSize = 11.sp)
                             }
                             QButton(L("选择"), { splashPicker.launch(arrayOf("image/*")) }, style = BtnStyle.Outline, height = 34.dp, fontSize = 12.sp)
                         }

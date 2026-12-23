@@ -80,6 +80,7 @@ fun PackerWorkbenchScreen(args: Map<String, String>) {
 
     val incoming = args["url"].orEmpty()
     val incomingTitle = args["title"].orEmpty()
+    val incomingTab = args["tab"]?.toIntOrNull() ?: -1
     var consumed by rememberSaveable(incoming) { mutableStateOf(false) }
     var titleHint by remember { mutableStateOf("") }
     LaunchedEffect(incoming) {
@@ -93,7 +94,7 @@ fun PackerWorkbenchScreen(args: Map<String, String>) {
     fun start(url: String, title: String = "") {
         val fixed = url.trim().let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
         if (!fixed.startsWith("http")) { Toasts.show(L("请输入正确的网址")); return }
-        val cfg = PackEngine.defaultConfig(fixed, title)
+        val cfg = PackEngine.defaultConfig(fixed, title).copy(sourceTabId = incomingTab)
         val r = PackStore.create(cfg)
         manual = ""
         Router.push("app_packer_config", mapOf("id" to r.id))
@@ -292,6 +293,9 @@ private fun PackRecordIcon(r: PackRecord, size: androidx.compose.ui.unit.Dp) {
     val bmp = remember(path) {
         if (path.isBlank()) null else ImageDecode.decode(File(path))
     }
+    val fallback = remember(r.config.appName, r.config.themeColor) {
+        PackerIcons.avatar(r.config.appName.ifBlank { "Q" }, r.config.themeColor)
+    }
     Box(
         Modifier.size(size).clip(RoundedCornerShape(size / 4)).background(colors().field),
         contentAlignment = Alignment.Center,
@@ -299,7 +303,7 @@ private fun PackRecordIcon(r: PackRecord, size: androidx.compose.ui.unit.Dp) {
         if (bmp != null) {
             Image(bmp.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.size(size))
         } else {
-            com.qingfeng.browser.ui.Icon("apk", tint = colors().sub, size = size * 0.5f)
+            Image(fallback.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.size(size))
         }
     }
 }

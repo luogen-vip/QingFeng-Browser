@@ -328,7 +328,12 @@ private fun DownloadRow(
     when (t.status) {
         DownloadTask.STATUS_RUNNING -> {
             val sizePart = if (t.totalBytes > 0) "${fmtSize(t.receivedBytes)} / ${fmtSize(t.totalBytes)}" else fmtSize(t.receivedBytes)
-            val sp = if (speed > 0) "${fmtSize(speed)}/s" else L("连接中")
+            val sp = when {
+                speed > 0 -> "${fmtSize(speed)}/s"
+                // 已经有数据时不显示“连接中”，那会让正常的服务端限速看起来像反复重连。
+                t.receivedBytes > 0 -> L("等待数据")
+                else -> L("连接中")
+            }
             val eta = if (speed > 0 && t.totalBytes > 0) "  ·  " + L("剩余 %s").format(fmtEta((t.totalBytes - t.receivedBytes) / speed)) else ""
             line2 = "$sizePart  ·  $sp$eta"
         }

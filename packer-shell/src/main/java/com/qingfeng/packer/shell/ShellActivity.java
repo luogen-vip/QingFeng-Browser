@@ -64,6 +64,10 @@ import android.widget.Toast;
 
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import org.json.JSONObject;
@@ -82,6 +86,7 @@ public class ShellActivity extends Activity {
 
     private QfConfig cfg;
     private FrameLayout root;
+    private FrameLayout contentView;
     private LinearLayout bottomBar;
     private ProgressBar progress;
     private View splash;
@@ -98,6 +103,7 @@ public class ShellActivity extends Activity {
     private boolean hotChecked = false;
     private final List<QfBridge> bridges = new ArrayList<>();
     private final Set<WebView> erroredPages = Collections.newSetFromMap(new WeakHashMap<>());
+    private final Set<WebView> offlineFallbackDone = Collections.newSetFromMap(new WeakHashMap<>());
 
     private static final class Page {
         FrameLayout container;
@@ -145,35 +151,45 @@ public class ShellActivity extends Activity {
 
     private void applyWindow() {
         Window w = getWindow();
-        w.setStatusBarColor(cfg.fullScreen ? Color.TRANSPARENT : cfg.themeColor);
-        w.setNavigationBarColor(cfg.fullScreen ? Color.TRANSPARENT : cfg.navColor);
-        int flags = 0;
-        if (isLight(cfg.themeColor)) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        if (isLight(cfg.navColor) && Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-        w.getDecorView().setSystemUiVisibility(flags);
+        // 状态栏/导航栏一律透明，颜色由网页的 theme-color 或中性底色填充；
+        // 不再用主题蓝当状态栏底色，避免顶部出现一条蓝色。
+        w.setStatusBarColor(Color.TRANSPARENT);
+        w.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) {
+            w.setStatusBarContrastEnforced(false);
+            w.setNavigationBarContrastEnforced(false);
+        }
+        WindowCompat.setDecorFitsSystemWindows(w, false);
+        WindowInsetsControllerCompat c = WindowCompat.getInsetsController(w, w.getDecorView());
+        c.setAppearanceLightStatusBars(!cfg.darkMode);
+        c.setAppearanceLightNavigationBars(!cfg.darkMode);
         if (cfg.fullScreen) {
-            if (Build.VERSION.SDK_INT >= 30) {
-                w.setDecorFitsSystemWindows(false);
-                WindowInsetsController c = w.getInsetsController();
-                if (c != null) {
-                    c.hide(WindowInsets.Type.statusBars());
-                    c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                }
-            } else {
-                w.getDecorView().setSystemUiVisibility(flags
-                        | View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+            // 真正的沉浸式全屏：状态栏和导航栏一起隐藏，而不是只隐藏状态栏。
+            c.hide(WindowInsetsCompat.Type.systemBars());
+            c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        } else {
+            c.show(WindowInsetsCompat.Type.systemBars());
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                WindowManager.LayoutParams lp = w.getAttributes();
+                lp.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                w.setAttributes(lp);
             }
+        } catch (Throwable ignored) {
         }
     }
 
     private void buildUi() {
         root = new FrameLayout(this);
-        root.setBackgroundColor(cfg.themeColor);
+        // 主题色只用于图标/按钮，不再铺满整屏；这样网页白屏或加载慢时不会出现一整块蓝色。
+        root.setBackgroundColor(cfg.darkMode ? 0xFF0F1115 : 0xFFFFFFFF);
         setContentView(root);
 
         FrameLayout content = new FrameLayout(this);
+        contentView = content;
         root.addView(content, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -255,7 +271,25 @@ public class ShellActivity extends Activity {
             root.addView(splash, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
+        applyContentInsets();
+        // Activity 还未 attach 时部分机型会忽略 hide()，布局完成后再应用一次系统栏状态。
+        getWindow().getDecorView().post(this::applyWindow);
         select(0, true);
+    }
+
+    /** 非全屏时让内容避开状态栏/导航栏；全屏时铺满整屏。 */
+    private void applyContentInsets() {
+        if (root == null || contentView == null) return;
+        if (cfg.fullScreen) {
+            root.setPadding(0, 0, 0, 0);
+            return;
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            androidx.core.graphics.Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(0, bars.top, 0, bars.bottom);
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(root);
     }
 
     private void rebuildNav() {
@@ -469,6 +503,13 @@ public class ShellActivity extends Activity {
         s.setSupportMultipleWindows(false);
         s.setLoadsImagesAutomatically(true);
         s.setMediaPlaybackRequiresUserGesture(false);
+        // 打包后的应用不能靠用户自己调缩放：默认按设备宽度重排，宽表格在内部滚动，
+        // 图片/视频永远不超过屏幕宽度，避免整页横向溢出或右边被截断。
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
+        if (Build.VERSION.SDK_INT >= 19) {
+            s.setLayoutAlgorithm(WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING);
+        }
         s.setBuiltInZoomControls(cfg.zoom);
         s.setDisplayZoomControls(false);
         // 关闭“允许双指缩放”时，必须同时关闭 supportZoom，否则双指仍能放大。
@@ -568,6 +609,30 @@ public class ShellActivity extends Activity {
             if (view == pages.get(current).web) dismissSplash();
             if (pages.get(current).refresh.isRefreshing()) pages.get(current).refresh.setRefreshing(false);
             readThemeColor(view);
+            if (cfg.offline && view == pages.get(current).web && view.getUrl() != null
+                    && view.getUrl().startsWith("file:") && offlineFallbackDone.add(view)) {
+                // 离线页确实加载成功但内容为空时，才做最后一次在线兜底；
+                // 正常情况下绝不因为“抓取文件少”提前降级。
+                new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                    try {
+                        view.evaluateJavascript("(function(){try{var b=document.body;"
+                                + "if(!b)return false;"
+                                + "var t=(b.innerText||'').trim();"
+                                + "return t.length>3||b.querySelectorAll('img,video,canvas,svg').length>0;"
+                                + "}catch(e){return false}})()", value -> {
+                            if (!"true".equals(value)) {
+                                if (!TextUtils.isEmpty(cfg.startUrl) && !cfg.startUrl.startsWith("file:")) {
+                                    cfg.offline = false;
+                                    Toast.makeText(ShellActivity.this,
+                                            "离线页面没有可显示内容，已改为加载在线页面", Toast.LENGTH_SHORT).show();
+                                    view.loadUrl(cfg.startUrl);
+                                }
+                            }
+                        });
+                    } catch (Throwable ignored) {
+                    }
+                }, 1300);
+            }
         }
 
         @Override
@@ -769,6 +834,25 @@ public class ShellActivity extends Activity {
                     + "try{if(!navigator.plugins||navigator.plugins.length===0)Object.defineProperty(navigator,'plugins',{get:function(){return [1,2,3,4,5]}});}catch(e){}"
                     + "try{if(!navigator.mimeTypes||navigator.mimeTypes.length===0)Object.defineProperty(navigator,'mimeTypes',{get:function(){return [1,2]}});}catch(e){}"
                     + "}catch(e){}})()", null);
+            // 自动适配屏幕：重写 viewport，宽图/视频不溢出，宽表格在卡片内横向滚动。
+            w.evaluateJavascript("(function(){try{"
+                    + "var m=document.querySelector('meta[name=\"viewport\"]');"
+                    + "if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m);}"
+                    // 保留页面自己的 viewport-fit/缩放设置，只把布局宽度改成设备宽度，避免强制缩放导致字变小。
+                    + "var vc=m.content||'';"
+                    + "if(/width\\s*=/.test(vc)){vc=vc.replace(/width\\s*=\\s*[^,;]+/,'width=device-width');}else{vc='width=device-width,initial-scale=1'+(vc?','+vc:'');}"
+                    + "m.content=vc;"
+                    + "var old=document.getElementById('qf-fit');if(old)old.remove();"
+                    + "var st=document.createElement('style');st.id='qf-fit';"
+                    + "st.textContent='html,body{max-width:100vw!important;overflow-x:hidden!important;}"
+                    + "img,canvas,svg,iframe,object,embed{max-width:100%!important;height:auto!important;}"
+                    + "video{max-width:100%!important;}"
+                    + "table{display:block!important;max-width:100%!important;overflow-x:auto!important;}"
+                    + "pre{white-space:pre-wrap!important;word-break:break-word!important;}"
+                    + "body *{box-sizing:border-box;}';"
+                    + "(document.head||document.documentElement).appendChild(st);"
+                    + "document.documentElement.style.overflowX='hidden';"
+                    + "}catch(e){}})()", null);
             if (!TextUtils.isEmpty(cfg.injectCss)) {
                 String css = cfg.injectCss.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
                 w.evaluateJavascript("(function(){var s=document.createElement('style');s.textContent='"
@@ -796,12 +880,11 @@ public class ShellActivity extends Activity {
                     try {
                         int c = Color.parseColor(s);
                         if (!cfg.fullScreen) {
-                            getWindow().setStatusBarColor(c);
-                            int flags = isLight(c) ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0;
-                            if (isLight(cfg.navColor) && Build.VERSION.SDK_INT >= 26) {
-                                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-                            }
-                            getWindow().getDecorView().setSystemUiVisibility(flags);
+                            // 状态栏底色保持透明，由壳的白/深色底承担；图标明暗只跟壳的深浅模式走，
+                            // 不能再按网页主题色切换，否则深色壳上可能出现看不见的深色图标。
+                            WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(
+                                    getWindow(), getWindow().getDecorView());
+                            wic.setAppearanceLightStatusBars(!cfg.darkMode);
                         }
                     } catch (Throwable ignored) {
                     }
@@ -891,7 +974,11 @@ public class ShellActivity extends Activity {
 
     private View buildSplash() {
         FrameLayout s = new FrameLayout(this);
-        s.setBackgroundColor(cfg.splashBg);
+        // 现代应用冷启动只展示图标：默认浅色近白/深色近黑，不再默认整屏铺主题蓝。
+        // 用户在配置里主动选了启动色时才使用该颜色，不能把默认蓝色强加给所有应用。
+        int splashBg = cfg.splashBg;
+        if (cfg.darkMode && splashBg == 0xFFF7FAFF) splashBg = 0xFF0F1115;
+        s.setBackgroundColor(splashBg);
 
         boolean hasImage = false;
         try (InputStream in = getAssets().open("qf/splash.png")) {
@@ -907,64 +994,17 @@ public class ShellActivity extends Activity {
         } catch (Throwable ignored) {
         }
 
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setGravity(Gravity.CENTER);
-
-        if (hasImage) {
-            // 启动图铺满后，再加底部渐暗层和名称，保证浅色图片上也看得清。
-            View scrim = new View(this);
-            GradientDrawable gd = new GradientDrawable(
-                    GradientDrawable.Orientation.BOTTOM_TOP,
-                    new int[]{0xB3000000, 0x00000000});
-            scrim.setBackground(gd);
-            FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(180));
-            slp.gravity = Gravity.BOTTOM;
-            s.addView(scrim, slp);
-        } else {
+        if (!hasImage) {
             ImageView icon = new ImageView(this);
             try {
                 icon.setImageResource(R.mipmap.ic_launcher);
-                icon.setBackgroundColor(Color.TRANSPARENT);
-                icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
             } catch (Throwable ignored) {
             }
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(84), dp(84));
-            ilp.gravity = Gravity.CENTER_HORIZONTAL;
-            col.addView(icon, ilp);
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(104), dp(104));
+            ilp.gravity = Gravity.CENTER;
+            s.addView(icon, ilp);
         }
-
-        TextView name = new TextView(this);
-        name.setText(cfg.appName);
-        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        name.setTextColor(Color.WHITE);
-        name.setShadowLayer(dp(8), 0, dp(2), 0x66000000);
-        name.setTypeface(null, Typeface.BOLD);
-        name.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nlp.topMargin = hasImage ? 0 : dp(20);
-        nlp.gravity = Gravity.CENTER_HORIZONTAL;
-        col.addView(name, nlp);
-
-        TextView tip = new TextView(this);
-        tip.setText("青枫网页应用");
-        tip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        tip.setTextColor(0xCCFFFFFF);
-        tip.setShadowLayer(dp(6), 0, dp(1), 0x66000000);
-        tip.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.topMargin = dp(8);
-        tlp.gravity = Gravity.CENTER_HORIZONTAL;
-        col.addView(tip, tlp);
-
-        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.gravity = hasImage ? (Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL) : Gravity.CENTER;
-        if (hasImage) clp.bottomMargin = dp(56);
-        s.addView(col, clp);
         s.setOnClickListener(v -> dismissSplash());
         return s;
     }

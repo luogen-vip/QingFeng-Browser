@@ -19,6 +19,8 @@ data class PackNav(
 @Serializable
 data class PackConfig(
     var url: String = "",
+    /** 从网页菜单进入打包时记录源标签，用来抓取“已经渲染完成”的 DOM，而不是只抓服务器原始 HTML。 */
+    var sourceTabId: Int = -1,
     /** url=在线地址；html=粘贴/导入 HTML；zip=本地网页压缩包 */
     var sourceMode: String = "url",
     var localHtml: String = "",
@@ -37,7 +39,7 @@ data class PackConfig(
     var iconAuto: Boolean = true,
     var splashPath: String = "",
     var themeColor: String = "#2F6BFF",
-    var splashColor: String = "#2F6BFF",
+    var splashColor: String = "#F7FAFF",
     var navColor: String = "#FFFFFF",
     var splash: Boolean = true,
     var autoShortcut: Boolean = false,

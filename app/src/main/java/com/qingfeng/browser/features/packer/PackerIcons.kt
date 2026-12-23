@@ -60,6 +60,32 @@ internal object PackerIcons {
         return b
     }
 
+    /** 编辑器/记录列表里显示的首字母图标，必须和安装后桌面图标一致（带主题底色）。 */
+    fun avatar(title: String, color: String): Bitmap {
+        val letter = letter(title, color)
+        val size = 192
+        val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val base = parseColor(color, 0xFF2F6BFF.toInt())
+        c.drawColor(base)
+        val p = Paint()
+        p.shader = android.graphics.LinearGradient(
+            0f, 0f, 0f, size.toFloat(), adjust(base, 10), adjust(base, -14),
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        val path = android.graphics.Path()
+        val r = size * 0.22f
+        path.addRoundRect(RectF(0f, 0f, size.toFloat(), size.toFloat()), r, r, android.graphics.Path.Direction.CW)
+        c.save()
+        c.clipPath(path)
+        c.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
+        c.restore()
+        val dst = Rect((size * 12) / 100, (size * 12) / 100, (size * 88) / 100, (size * 88) / 100)
+        c.drawBitmap(letter, null, dst, Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true })
+        letter.recycle()
+        return b
+    }
+
     fun replacements(template: File, icon: Bitmap, color: String): Map<String, ByteArray> {
         val bg = background(color)
         val fg = foreground(icon)

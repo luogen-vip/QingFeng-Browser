@@ -113,7 +113,7 @@ fun BrowserMenuSheet(tab: Tab) {
             MenuEntry("share", L("分享网页"), { shareText(App.ctx, page.url) }, show = hasPage),
             MenuEntry("apk", L("网页打包"), {
                 BrowserUi.menu.value = false
-                Router.push("app_packer", mapOf("url" to page.url, "title" to page.title))
+                Router.push("app_packer", mapOf("url" to page.url, "title" to page.title, "tab" to tab.id.toString()))
             }, show = hasPage),
             MenuEntry("copy", L("复制链接"), { PageTools.copyLink(page.url, page.title) }, show = hasPage),
             MenuEntry("unlock", L("解除复制限制"), { PageTools.unlockCopy(tab) }, show = hasPage),

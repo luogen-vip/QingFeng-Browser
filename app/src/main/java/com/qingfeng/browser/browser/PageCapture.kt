@@ -10,6 +10,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.view.PixelCopy
 import android.webkit.WebView
 import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.AppScope
@@ -21,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import java.io.File
 import java.io.FileOutputStream
@@ -126,8 +128,8 @@ object PageCapture {
         canvas.drawColor(android.graphics.Color.WHITE)
         val oldY = wv.scrollY
         val oldLayer = wv.layerType
+        var softwareLayer = false
         return try {
-            withContext(Dispatchers.Main) { wv.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null) }
             var y = 0
             while (y < content) {
                 // window.scrollTo 对内层滚动容器无效，补一次“找最大可滚动元素”的兜底。
@@ -147,28 +149,59 @@ object PageCapture {
                 // 图片/懒加载/内层滚动需要时间重绘；120ms 太短会拿到上半屏的旧像素。
                 delay(if (y == 0) 260 else 420)
                 val h = minOf(viewH, content - y)
-                val tile = Bitmap.createBitmap(width, h, Bitmap.Config.ARGB_8888)
-                withContext(Dispatchers.Main) { wv.draw(Canvas(tile)) }
+                var tile: Bitmap? = null
+                // API 26+ 直接抓窗口里 WebView 的真实像素。它抓的是“屏幕上已经画出来的内容”，
+                // 不会像 View.draw 那样在硬件加速 WebView 上只能拿到上半屏或整片空白。
+                if (Build.VERSION.SDK_INT >= 26) tile = captureVisible(wv)
+                // 滚动后首帧偶尔还会拿上一屏（尤其低端机/大页面）。发现明显的空屏时
+                // 不直接把白块拼进长图，而是等页面真正重绘后再抓两次。
+                if (tile != null && y > 0 && nearlyBlank(tile)) {
+                    for (attempt in 0 until 2) {
+                        tile?.recycle()
+                        tile = null
+                        withContext(Dispatchers.Main) {
+                            wv.invalidate()
+                            wv.postInvalidateOnAnimation()
+                        }
+                        delay(620)
+                        val retry = captureVisible(wv)
+                        tile = retry
+                        if (retry != null && !nearlyBlank(retry)) break
+                    }
+                }
+                if (tile == null) {
+                    if (!softwareLayer) {
+                        softwareLayer = true
+                        withContext(Dispatchers.Main) {
+                            try { wv.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null) } catch (_: Exception) { }
+                        }
+                    }
+                    val b = Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.ARGB_8888)
+                    withContext(Dispatchers.Main) { wv.draw(Canvas(b)) }
+                    tile = b
+                }
+                val src = tile ?: continue
                 // 个别内核 scroll 后 draw 仍绘制滚动前的内容，下半屏会变成整片白。
-                // 抽样判断“几乎纯白”后，再按滚动偏移平移画布重试一次，取非白像素更多的那张。
-                if (y > 0 && nearlyBlank(tile)) {
-                    val alt = Bitmap.createBitmap(width, h, Bitmap.Config.ARGB_8888)
+                // 抽样判断“几乎纯白”后，再按滚动偏移平移画布重试一次。
+                if (y > 0 && nearlyBlank(src)) {
+                    val alt = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
                     withContext(Dispatchers.Main) {
                         val cc = Canvas(alt)
                         cc.translate(0f, -y.toFloat())
                         wv.draw(cc)
                     }
                     if (!nearlyBlank(alt)) {
-                        canvas.drawBitmap(alt, 0f, y.toFloat(), null)
+                        src.recycle()
+                        tile = alt
+                    } else {
                         alt.recycle()
-                        tile.recycle()
-                        y += h
-                        continue
                     }
-                    alt.recycle()
                 }
-                canvas.drawBitmap(tile, 0f, y.toFloat(), null)
-                tile.recycle()
+                val finalTile = tile ?: continue
+                val crop = android.graphics.Rect(0, 0, minOf(width, finalTile.width), minOf(h, finalTile.height))
+                val dst = android.graphics.Rect(0, y, crop.right, y + crop.height())
+                canvas.drawBitmap(finalTile, crop, dst, null)
+                finalTile.recycle()
                 y += h
             }
             out
@@ -179,6 +212,42 @@ object PageCapture {
             withContext(Dispatchers.Main) {
                 try { wv.scrollTo(0, oldY) } catch (_: Exception) { }
                 try { wv.setLayerType(oldLayer, null) } catch (_: Exception) { }
+            }
+        }
+    }
+
+    /** 用 PixelCopy 抓 WebView 在窗口中真实可见的像素；失败返回 null 由调用方走软件绘制兜底。 */
+    private suspend fun captureVisible(wv: WebView): Bitmap? = withContext(Dispatchers.Main) {
+        val activity = com.qingfeng.browser.browser.MainActivityRef.get() ?: return@withContext null
+        if (wv.width <= 0 || wv.height <= 0) return@withContext null
+        val loc = IntArray(2)
+        wv.getLocationInWindow(loc)
+        val rect = android.graphics.Rect(
+            loc[0].coerceAtLeast(0),
+            loc[1].coerceAtLeast(0),
+            (loc[0] + wv.width).coerceAtMost(activity.window.decorView.width),
+            (loc[1] + wv.height).coerceAtMost(activity.window.decorView.height),
+        )
+        if (rect.width() <= 0 || rect.height() <= 0) return@withContext null
+        val bitmap = Bitmap.createBitmap(rect.width(), rect.height(), Bitmap.Config.ARGB_8888)
+        suspendCancellableCoroutine { cont ->
+            try {
+                PixelCopy.request(
+                    activity.window,
+                    rect,
+                    bitmap,
+                    { result ->
+                        if (result == PixelCopy.SUCCESS) cont.resume(bitmap)
+                        else {
+                            bitmap.recycle()
+                            cont.resume(null)
+                        }
+                    },
+                    Handler(Looper.getMainLooper()),
+                )
+            } catch (_: Exception) {
+                bitmap.recycle()
+                cont.resume(null)
             }
         }
     }

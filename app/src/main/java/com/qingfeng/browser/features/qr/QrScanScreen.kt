@@ -8,7 +8,9 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import android.os.Build
 import android.view.TextureView
+import android.view.WindowManager
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
@@ -30,6 +32,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -50,6 +54,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.qingfeng.browser.browser.MainActivityRef
@@ -122,17 +129,46 @@ fun QrScanScreen() {
     DisposableEffect(Unit) {
         onDispose { stopCamera() }
     }
-    // 扫码页固定竖屏：系统旋转/浏览器强制横屏会让 Camera2 预览按错误方向铺满，
-    // 竖着的二维码看起来是横的，取景框和实际画面也对不上。
+    // 扫码页固定竖屏 + 真正全屏：隐藏状态栏/导航栏，摄像头画面铺满整块屏幕。
+    // 同时保留原来的系统栏状态，退出扫码后恢复，不能把浏览器整体弄成全屏。
     DisposableEffect(Unit) {
         val activity = MainActivityRef.get()
         val old = activity?.requestedOrientation
+        val window = activity?.window
+        val decor = window?.decorView
+        val oldFlags = decor?.systemUiVisibility ?: 0
+        val oldStatus = window?.statusBarColor
+        val oldNav = window?.navigationBarColor
         try {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            if (window != null && decor != null) {
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                WindowCompat.getInsetsController(window, decor).apply {
+                    hide(WindowInsetsCompat.Type.systemBars())
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                if (Build.VERSION.SDK_INT >= 28) {
+                    val lp = window.attributes
+                    lp.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    window.attributes = lp
+                }
+            }
         } catch (_: Exception) { }
         onDispose {
             try {
                 activity?.requestedOrientation = old ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                if (window != null && decor != null) {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    if (oldStatus != null) window.statusBarColor = oldStatus
+                    if (oldNav != null) window.navigationBarColor = oldNav
+                    decor.systemUiVisibility = oldFlags
+                    // 主界面本来就是 edge-to-edge（MainActivity 已设 false），这里不能改回 true。
+                    WindowCompat.getInsetsController(window, decor).show(WindowInsetsCompat.Type.systemBars())
+                }
             } catch (_: Exception) { }
         }
     }
@@ -171,8 +207,10 @@ fun QrScanScreen() {
             c.start()
             c.applyTransform()
             // 锁定竖屏/进入页面后系统还会再改一次显示旋转，等一帧再校正一次相机矩阵。
-            delay(320)
-            c.applyTransform()
+            repeat(5) {
+                delay(180)
+                c.applyTransform()
+            }
         }
     }
 
@@ -246,7 +284,7 @@ fun QrScanScreen() {
 
         // 顶部
         Row(
-            Modifier.fillMaxWidth().padding(16.dp),
+            Modifier.fillMaxWidth().statusBarsPadding().padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             QIconButton("close", {
@@ -258,7 +296,7 @@ fun QrScanScreen() {
         }
 
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(18.dp),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             error?.let {

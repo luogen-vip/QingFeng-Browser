@@ -33,7 +33,7 @@ public final class QfConfig {
     public int versionCode = 1;
     public String startUrl = "";
     public int themeColor = 0xFF2F6BFF;
-    public int splashBg = 0xFF2F6BFF;
+    public int splashBg = 0xFFF7FAFF;
     public int navColor = 0xFFFFFFFF;
     public boolean splash = true;
     public boolean autoShortcut = false;
@@ -76,7 +76,7 @@ public final class QfConfig {
             c.versionCode = o.optInt("versionCode", 1);
             c.startUrl = str(o, "startUrl", c.startUrl).trim();
             c.themeColor = color(o.optString("themeColor", "#2F6BFF"), c.themeColor);
-            c.splashBg = color(o.optString("splashBg", "#2F6BFF"), c.splashBg);
+            c.splashBg = color(o.optString("splashBg", "#F7FAFF"), c.splashBg);
             c.navColor = color(o.optString("navColor", "#FFFFFF"), c.navColor);
             c.splash = o.optBoolean("splash", true);
             c.autoShortcut = o.optBoolean("autoShortcut", false);

@@ -23,13 +23,24 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** 一个进行中的下载：可被外部中断的 OkHttp Call */
 internal class ActiveDownload {
-    @Volatile
-    var call: okhttp3.Call? = null
+    /** 多线程下载会同时有多个连接；只保存最后一个会导致暂停时还有分段在跑。 */
+    private val calls = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<okhttp3.Call, Boolean>()
+    )
+
+    fun attach(call: okhttp3.Call) {
+        calls.add(call)
+    }
+
+    fun detach(call: okhttp3.Call?) {
+        if (call != null) calls.remove(call)
+    }
+
     fun cancel() {
-        try {
-            call?.cancel()
-        } catch (_: Exception) {
+        calls.forEach { c ->
+            try { c.cancel() } catch (_: Exception) { }
         }
+        calls.clear()
     }
 }
 
