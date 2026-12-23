@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.File
 import java.util.zip.ZipFile
 
@@ -114,7 +115,7 @@ object PackEngine {
                                         "window.scrollTo(0,document.body.scrollHeight);return 1}catch(e){return 0}})()")
                                 delay(900)
                                 Tabs.evalJs(sourceTab, "(function(){try{window.scrollTo(0,0);return 1}catch(e){return 0}})()")
-                                Tabs.evalJs(sourceTab, "document.documentElement.outerHTML")
+                                decodeEvalString(Tabs.evalJs(sourceTab, "document.documentElement.outerHTML"))
                             } else null
                         }
                     } catch (_: Exception) {
@@ -389,6 +390,58 @@ object PackEngine {
         val bytes = java.io.ByteArrayOutputStream()
         out.compress(Bitmap.CompressFormat.PNG, 92, bytes)
         return bytes.toByteArray()
+    }
+
+    /**
+     * WebView.evaluateJavascript 返回的是 JSON 编码后的字符串，不是原始 HTML。
+     * 直接写进 index.html 会把 `\u003Chtml`、`\"` 当成正文，打包后的 APK 就显示源码。
+     * Tabs.evalJs 保持原样（其它调用依赖 JSON 结构），这里在写入离线包前统一解码。
+     */
+    private fun decodeEvalString(raw: String?): String? {
+        if (raw == null) return null
+        val t = raw.trim()
+        if (t.isEmpty() || t == "null") return null
+        if (t.startsWith("\"")) {
+            runCatching { (JSONTokener(t).nextValue() as? String) }.getOrNull()?.let { return it }
+        }
+        // 少数 WebView 版本/桥接实现会把外层 JSON 引号去掉，但内部仍是 \u003C、\" 转义。
+        // 只要检测到 JSON 转义特征，就按 JSON 字符串规则还原，否则原样返回普通 HTML。
+        if (!t.contains("\\u003C") && !t.contains("\\u003c") && !t.contains("\\\"")) return raw
+        return runCatching { unescapeJsonString(t) }.getOrDefault(raw)
+    }
+
+    /** 手动还原 JSON 字符串里的常见转义，兼容外层引号已被去掉的返回值。 */
+    private fun unescapeJsonString(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            if (c == '\\' && i + 1 < raw.length) {
+                when (raw[i + 1]) {
+                    'u' -> {
+                        val hex = raw.substring(i + 2, (i + 6).coerceAtMost(raw.length))
+                        val code = hex.toIntOrNull(16)
+                        if (code != null && hex.length == 4) {
+                            sb.append(code.toChar())
+                            i += 6
+                            continue
+                        }
+                        sb.append(c)
+                    }
+                    '"' -> { sb.append('"'); i += 2; continue }
+                    '\\' -> { sb.append('\\'); i += 2; continue }
+                    '/' -> { sb.append('/'); i += 2; continue }
+                    'n' -> { sb.append('\n'); i += 2; continue }
+                    'r' -> { sb.append('\r'); i += 2; continue }
+                    't' -> { sb.append('\t'); i += 2; continue }
+                    'b' -> { sb.append('\b'); i += 2; continue }
+                    'f' -> { sb.append('\u000C'); i += 2; continue }
+                    else -> sb.append(c)
+                }
+            } else sb.append(c)
+            i++
+        }
+        return sb.toString()
     }
 
     private fun templateMeta(template: File): PackManifest.Meta {

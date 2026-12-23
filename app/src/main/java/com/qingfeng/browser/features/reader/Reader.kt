@@ -183,7 +183,7 @@ object Reader {
     if(bar)return bar;
     bar=document.createElement('div');
     bar.id='qf-reader-bar';
-    bar.style.cssText='position:fixed;left:50%;top:76px;transform:translateX(-50%);z-index:2147483647;display:none;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;max-width:calc(100vw - 20px);padding:6px;border-radius:16px;background:rgba(20,24,34,.94);box-shadow:0 8px 28px rgba(0,0,0,.35);font:13px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;';
+    bar.style.cssText='position:fixed;left:50%;bottom:96px;top:auto;transform:translateX(-50%);z-index:2147483647;display:none;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;max-width:calc(100vw - 20px);padding:6px;border-radius:16px;background:rgba(20,24,34,.94);box-shadow:0 8px 28px rgba(0,0,0,.35);font:13px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;';
     function add(txt,fn){
       var b=document.createElement('button');
       b.textContent=txt;
@@ -198,6 +198,14 @@ object Reader {
     add('二维码',function(){ if(lastText) QFNative.showQrCode(lastText); hide(); });
     add('分享',function(){ if(lastText) QFNative.shareSelection(lastText); hide(); });
     add('复制',function(){ if(lastText) QFNative.copyPlainText(lastText); hide(); });
+    add('全选',function(){
+      try{
+        var r=document.createRange();r.selectNodeContents(document.body||document.documentElement);
+        var s=window.getSelection();s.removeAllRanges();s.addRange(r);
+        lastText=String(s).replace(/\s+/g,' ').trim().slice(0,20000);
+        retry();
+      }catch(e){}
+    });
     (document.body||document.documentElement).appendChild(bar);
     return bar;
   }
@@ -216,8 +224,39 @@ object Reader {
   document.addEventListener('selectionchange',function(){setTimeout(update,60)},true);
   // WebView 长按有时不会马上触发 selectionchange；contextmenu/touchend 后再补几次，
   // 系统选择菜单弹出后选区才会稳定，所以不能只补一次。
-  document.addEventListener('contextmenu',retry,true);
-  document.addEventListener('touchend',retry,true);
+  document.addEventListener('contextmenu',function(e){
+    try{
+      var t=e.target;
+      // 文字区域屏蔽系统“复制/分享/全选”菜单，改用页面底部自己的工具条；
+      // 链接/图片/视频/输入框仍保留各自的系统菜单和浏览器原生长按操作。
+      if(t&&!t.closest('a,img,video,audio,button,input,textarea,select,svg'))e.preventDefault();
+    }catch(x){}
+    retry();
+  },true);
+  var pressTimer=null;
+  function cancelPress(){if(pressTimer){clearTimeout(pressTimer);pressTimer=null}}
+  document.addEventListener('touchstart',function(e){
+    if(e.touches.length!==1)return;
+    var t=e.target;
+    try{if(t&&t.closest('a,img,video,audio,button,input,textarea,select,svg'))return}catch(x){}
+    cancelPress();
+    var x=e.touches[0].clientX,y=e.touches[0].clientY;
+    pressTimer=setTimeout(function(){
+      try{
+        var r=document.caretRangeFromPoint?document.caretRangeFromPoint(x,y):null;
+        if(!r||!r.startContainer||r.startContainer.nodeType!==3)return;
+        var node=r.startContainer,text=node.textContent||'',p=r.startOffset,a=p,b=p;
+        while(a>0&&!/[\s，。！？；：、,.!?;:]/.test(text[a-1]))a--;
+        while(b<text.length&&!/[\s，。！？；：、,.!?;:]/.test(text[b]))b++;
+        if(b<=a)return;
+        var rr=document.createRange();rr.setStart(node,a);rr.setEnd(node,b);
+        var s=window.getSelection();s.removeAllRanges();s.addRange(rr);
+        retry();
+      }catch(x){}
+    },520);
+  },{passive:true});
+  document.addEventListener('touchmove',cancelPress,true);
+  document.addEventListener('touchend',cancelPress,true);
   document.addEventListener('mouseup',retry,true);
   document.addEventListener('pointerup',retry,true);
   document.addEventListener('keyup',retry,true);

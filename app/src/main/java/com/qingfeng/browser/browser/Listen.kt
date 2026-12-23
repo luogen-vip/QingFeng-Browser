@@ -45,8 +45,14 @@ object Listen {
     val pageUrl = MutableStateFlow("")
     val caption = MutableStateFlow("")
     val muted = MutableStateFlow(false)
+    data class QueueItem(val url: String, val title: String, val cover: String, val audio: Boolean)
+    /** 页面上的视频队列；DOM 只暴露一个 <video> 时用页面资源/嗅探结果补齐。 */
+    val items = MutableStateFlow<List<QueueItem>>(emptyList())
+    val queueIndex = MutableStateFlow(0)
 
     private var webView: WebView? = null
+    private var queueMode = false
+    private var frameCapturedIndex = -1
     private var coverJob: Job? = null
     private var lastCoverUrl = ""
     private var seekHoldUntil = 0L
@@ -90,8 +96,7 @@ object Listen {
             if(im&&(im.currentSrc||im.src)) return resolve(im.currentSrc||im.src);
             p0=p0.parentElement;
           }
-          var m=document.querySelector('meta[property="og:image"],meta[name="twitter:image"]');
-          if(m&&m.content) return resolve(m.content);
+          // og:image 往往是站点广告/分享图，不是视频封面；宁可不显示，也不拿它冒充。
         }catch(e){}
         return '';
       }
@@ -130,7 +135,7 @@ object Listen {
         return {ok:!!v,index:cur,count:list.length,current:v?(v.currentTime||0):0,
           duration:v?(isFinite(v.duration)?v.duration:0):0,paused:v?v.paused:true,
           rate:v?v.playbackRate:1,title:v?titleOf(v):(document.title||''),host:location.hostname||'',
-          poster:v?posterOf(v):''};
+          url:v?(v.__qfSrc||v.currentSrc||v.src||''):'',poster:v?posterOf(v):''};
       }
       function wake(v){
         try{
@@ -206,7 +211,14 @@ object Listen {
       window.__qfListenStartUrl=function(u,kind,title,cover){
         try{
           if(!u)return JSON.stringify({ok:false,count:0});
+          try{
+            if(window.__qfListenHidden){
+              window.__qfListenHidden.pause();window.__qfListenHidden.removeAttribute('src');
+              window.__qfListenHidden.load();window.__qfListenHidden.remove();
+            }
+          }catch(e){}
           var a=document.createElement(kind==='audio'?'audio':'video');
+          window.__qfListenHidden=a;
           a.src=u;a.preload='auto';a.playsInline=true;a.__qfSrc=u;
           a.setAttribute('data-title',title||'');
           a.setAttribute('data-cover',cover||'');
@@ -280,6 +292,10 @@ object Listen {
         lastCoverUrl = ""
         lastCaptureAt = 0L
         rateChosen = false
+        items.value = emptyList()
+        queueMode = false
+        queueIndex.value = 0
+        frameCapturedIndex = -1
         try {
             oldGesture = wv.settings.mediaPlaybackRequiresUserGesture
             wv.settings.mediaPlaybackRequiresUserGesture = false
@@ -296,6 +312,7 @@ object Listen {
                     panelVisible.value = true
                     loading.value = false
                     refresh()
+                    buildQueue(tab, wv, o)
                     ListenService.start(App.ctx)
                 } else {
                     // DOM 里没有 video 不等于页面没有视频：很多站点把视频放在 iframe、
@@ -338,6 +355,7 @@ object Listen {
                     panelVisible.value = true
                     loading.value = false
                     refresh()
+                    buildQueue(tab, wv, o)
                     ListenService.start(App.ctx)
                     Toasts.show(L("已用嗅探到的视频地址开始收听"))
                 } else {
@@ -346,6 +364,71 @@ object Listen {
                     Toasts.show(L("嗅探到的地址无法直接播放；视频可能受 DRM 加密或需要页面脚本"))
                 }
             }
+        }
+    }
+
+    /** 用页面资源 + 嗅探结果补齐视频队列；页面只暴露一个 <video> 时也能切歌。 */
+    private fun buildQueue(tab: Tab, wv: WebView, primary: JSONObject) {
+        AppScope.launch {
+            val out = LinkedHashMap<String, QueueItem>()
+            fun add(url: String, title: String, cover: String, audio: Boolean) {
+                val u = url.trim()
+                if (u.isBlank() || u.startsWith("blob:", true) || u.startsWith("data:", true)) return
+                if (!u.startsWith("http", true)) return
+                if (VideoSniffer.kindOf(u) == "segment") return
+                if (out.containsKey(u)) return
+                out[u] = QueueItem(u, title.ifBlank { VideoSniffer.label(u) }, cover, audio)
+            }
+            val direct = primary.optString("url")
+            add(direct, primary.optString("title"), primary.optString("poster"), false)
+            try {
+                val res = PageResources.load(tab.id)
+                res?.videos?.forEach { add(it.url, it.name.ifBlank { it.text }, it.cover, false) }
+                res?.audios?.forEach { add(it.url, it.name.ifBlank { it.text }, it.cover, true) }
+            } catch (_: Exception) { }
+            try {
+                VideoSniffer.merge(emptyList(), tab.page).forEach {
+                    add(it.url, it.name, it.cover, it.kind == "audio")
+                }
+            } catch (_: Exception) { }
+            val list = out.values.take(40)
+            if (list.size <= 1) return@launch
+            items.value = list
+            queueMode = true
+            val at = list.indexOfFirst { it.url == direct }.takeIf { it >= 0 } ?: 0
+            queueIndex.value = at
+            count.value = list.size
+            if (direct.isBlank() || list[at].url == direct) {
+                title.value = list[at].title
+                if (list[at].cover.isNotBlank() && cover.value == null) loadCover(list[at].cover)
+            }
+        }
+    }
+
+    fun selectQueue(i: Int) {
+        val list = items.value
+        val item = list.getOrNull(i) ?: return
+        val wv = webView ?: return
+        queueIndex.value = i
+        loading.value = true
+        val kind = if (item.audio) "audio" else "video"
+        wv.evaluateJavascript("window.__qfListenStartUrl&&window.__qfListenStartUrl(" +
+            com.qingfeng.browser.core.jsString(item.url) + "," +
+            com.qingfeng.browser.core.jsString(kind) + "," +
+            com.qingfeng.browser.core.jsString(item.title) + "," +
+            com.qingfeng.browser.core.jsString(item.cover) + ")") { r ->
+            loading.value = false
+            val o = obj(r)
+            if (o == null || !o.optBoolean("ok")) {
+                Toasts.show(L("这个视频地址无法直接播放，请回到原页面播放"))
+                return@evaluateJavascript
+            }
+            title.value = item.title
+            if (item.cover.isNotBlank()) loadCover(item.cover) else { cover.value = null; frameCapturedIndex = -1 }
+            apply(o, force = true)
+            count.value = list.size
+            queueIndex.value = i
+            index.value = i
         }
     }
 
@@ -363,6 +446,10 @@ object Listen {
         muted.value = false
         webView = null
         coverCache.clear()
+        items.value = emptyList()
+        queueMode = false
+        queueIndex.value = 0
+        frameCapturedIndex = -1
         ListenService.stop(App.ctx)
     }
 
@@ -399,6 +486,18 @@ object Listen {
     }
 
     fun command(cmd: String, arg: Int = 0) {
+        if (queueMode) {
+            val list = items.value
+            if (list.size > 1 && (cmd == "next" || cmd == "prev" || cmd == "select")) {
+                val next = when (cmd) {
+                    "next" -> (queueIndex.value + 1).mod(list.size)
+                    "prev" -> (queueIndex.value - 1).mod(list.size)
+                    else -> arg.coerceIn(0, list.size - 1)
+                }
+                selectQueue(next)
+                return
+            }
+        }
         try {
             webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('$cmd',$arg)") { r ->
                 val o = obj(r)
@@ -496,8 +595,8 @@ object Listen {
         duration.value = o.optDouble("duration", 0.0).toFloat()
         paused.value = o.optBoolean("paused", true)
         if (!rateChosen && now >= rateHoldUntil) rate.value = o.optDouble("rate", 1.0).toFloat()
-        index.value = newIndex
-        count.value = o.optInt("count", 0)
+        index.value = if (queueMode && items.value.size > 1) queueIndex.value else newIndex
+        count.value = if (queueMode && items.value.size > 1) items.value.size else o.optInt("count", 0)
         ListenService.refresh()
         val p = o.optString("poster", "")
         // 同一视频的 poster 可能晚到或暂时为空；不要因此把已经加载好的封面清掉。
@@ -510,6 +609,13 @@ object Listen {
         } else if (p.isBlank() && cover.value == null) {
             val cached = coverCache[newIndex]
             if (cached != null) cover.value = cached else captureFrame()
+        }
+        // poster 有时是页面广告图/列表占位图，不是视频真实封面。
+        // 视频真正播放起来后，用当前帧替换一次；跨域视频取帧失败时仍保留 poster。
+        val frameKey = if (queueMode) queueIndex.value else newIndex
+        if (!paused.value && position.value > 0.8f && frameCapturedIndex != frameKey) {
+            frameCapturedIndex = frameKey
+            captureFrame()
         }
     }
 
@@ -574,7 +680,7 @@ object Listen {
             val data = str(r)
             if (data.startsWith("data:image")) {
                 cover.value = data
-                coverCache[index.value] = data
+                coverCache[if (queueMode) queueIndex.value else index.value] = data
                 ListenService.refresh()
             }
         }

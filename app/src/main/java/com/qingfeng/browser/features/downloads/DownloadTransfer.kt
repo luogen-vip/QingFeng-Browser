@@ -176,6 +176,9 @@ private suspend fun multiDownload(id: Long, active: ActiveDownload, part: File, 
     }
     // 太小或服务端不支持 Range 时单线程更稳，避免开多连接反而被站点限速。
     if (total < 6L * 1024 * 1024 || !t.running) return false
+    // 探测到总大小后立刻写入任务，不能等到全部合并成功才 setTotal：
+    // 否则整个下载期间 UI 的分母是 0，进度条永远不动，总大小也不显示。
+    setTotal(id, total)
     val threads = ((total + 5_999_999) / 6_000_000).coerceIn(2, 6)
     val chunk = (total + threads - 1) / threads
     val received = AtomicLong(0)

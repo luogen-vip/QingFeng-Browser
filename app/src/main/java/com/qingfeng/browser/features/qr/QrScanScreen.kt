@@ -1,6 +1,7 @@
 package com.qingfeng.browser.features.qr
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -13,6 +14,7 @@ import android.view.TextureView
 import android.view.WindowManager
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -73,6 +75,24 @@ import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * 强制按父容器给的最大宽高测量。某些 Compose 版本里 AndroidView 会把 FrameLayout
+ * 按 wrap_content 测量，结果相机预览只有中间一条 16:9，上下留出大黑块。
+ */
+private class QrPreviewLayout(ctx: Context) : FrameLayout(ctx) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val h = MeasureSpec.getSize(heightMeasureSpec)
+        setMeasuredDimension(w, h)
+        for (i in 0 until childCount) {
+            getChildAt(i).measure(
+                MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY),
+            )
+        }
+    }
+}
 
 /** 摄像头扫一扫：实时预览 + ZXing 解 YUV 帧，支持二维码、条码和微信/支付宝等链接分类。 */
 @Composable
@@ -144,6 +164,20 @@ fun QrScanScreen() {
             if (window != null && decor != null) {
                 WindowCompat.setDecorFitsSystemWindows(window, false)
                 window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                // 部分国产 ROM 只认旧版 systemUiVisibility，不认 WindowInsetsController；
+                // 不设置 LAYOUT_FULLSCREEN 时状态栏会保留，预览就被挤到屏幕中段。
+                @Suppress("DEPRECATION")
+                decor.systemUiVisibility =
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                window.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                )
                 WindowCompat.getInsetsController(window, decor).apply {
                     hide(WindowInsetsCompat.Type.systemBars())
                     systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -170,6 +204,29 @@ fun QrScanScreen() {
                     WindowCompat.getInsetsController(window, decor).show(WindowInsetsCompat.Type.systemBars())
                 }
             } catch (_: Exception) { }
+        }
+    }
+
+    // 进入页面/相机初始化/方向锁定都会让系统重新显示一次状态栏。
+    // 延迟重复隐藏几次，确保真正全屏，而不是只在第一帧隐藏。
+    LaunchedEffect(Unit) {
+        repeat(10) {
+            val activity = MainActivityRef.get()
+            val window = activity?.window
+            val decor = window?.decorView
+            if (window != null && decor != null) {
+                WindowCompat.getInsetsController(window, decor)
+                    .hide(WindowInsetsCompat.Type.systemBars())
+                @Suppress("DEPRECATION")
+                decor.systemUiVisibility =
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            }
+            delay(220)
         }
     }
 
@@ -231,7 +288,7 @@ fun QrScanScreen() {
                 factory = { viewCtx ->
                     // 外面必须再包一层 MATCH_PARENT 的 FrameLayout。直接返回 TextureView 时，
                     // AndroidView 在某些 Compose 版本里会按默认尺寸测量，结果就是上下黑边。
-                    FrameLayout(viewCtx).also { fl ->
+                    QrPreviewLayout(viewCtx).also { fl ->
                         val tv = TextureView(viewCtx)
                         textureView = tv
                         tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {

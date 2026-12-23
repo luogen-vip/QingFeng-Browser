@@ -81,6 +81,8 @@ fun ListenModeOverlay() {
     val cover by Listen.cover.collectAsState()
     val index by Listen.index.collectAsState()
     val count by Listen.count.collectAsState()
+    val queue by Listen.items.collectAsState()
+    val queueIndex by Listen.queueIndex.collectAsState()
     val caption by Listen.caption.collectAsState()
     var dragPos by remember { mutableStateOf<Float?>(null) }
     var pendingSeek by remember { mutableStateOf<Float?>(null) }
@@ -206,6 +208,40 @@ fun ListenModeOverlay() {
             L("第 %d / %d 个视频").format(index + 1, count.coerceAtLeast(1)),
             color = Color(0x77FFFFFF), fontSize = 11.sp, modifier = Modifier.fillMaxWidth(), align = TextAlign.Center,
         )
+        if (queue.size > 1) {
+            Spacer(Modifier.height(10.dp))
+            QText(
+                L("本页共 %d 个视频，点击切换（切换时自动暂停上一个）").format(queue.size),
+                color = Color(0x99FFFFFF), fontSize = 11.sp,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                queue.take(20).forEachIndexed { i, item ->
+                    val active = i == queueIndex
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(if (active) Color(0x333B5BFF) else Color(0x14FFFFFF))
+                            .tap { if (!active) Listen.selectQueue(i) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2B3550)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(if (item.audio) "volume" else "video", tint = Color(0xFF9DB2FF), size = 18.dp)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            QText(item.title.ifBlank { L("视频 %d").format(i + 1) }, color = Color.White, fontSize = 13.sp, maxLines = 1)
+                            QText(if (item.audio) L("音频") else L("视频"), color = Color(0x77FFFFFF), fontSize = 10.sp)
+                        }
+                        if (active) QText(L("正在收听"), color = Color(0xFF9DB2FF), fontSize = 11.sp)
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(0.75f, 1f, 1.25f, 1.5f, 2f).forEach { r ->

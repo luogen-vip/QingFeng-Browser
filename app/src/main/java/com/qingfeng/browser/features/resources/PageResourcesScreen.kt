@@ -26,7 +26,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qingfeng.browser.browser.PageResources
@@ -66,7 +71,10 @@ fun PageResourcesScreen(args: Map<String, String>) {
     val tabId = args["tabId"]?.toIntOrNull() ?: Tabs.current?.id
     var data by remember { mutableStateOf<PageResources.Data?>(null) }
     var loading by remember { mutableStateOf(true) }
-    var tab by remember { mutableStateOf(0) }
+    // 从图片/视频预览返回时 Composable 会重新创建，remember 会丢；按 tabId 持久化分类，
+    // 保证用户从哪个分类点进去，返回还停在哪个分类。
+    val savedTab = ResourceViewState.selected[tabId ?: -1] ?: 0
+    var tab by remember(tabId) { mutableStateOf(savedTab) }
     var pendingBatch by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -85,6 +93,7 @@ fun PageResourcesScreen(args: Map<String, String>) {
         }
     }
     LaunchedEffect(tabId) { load() }
+    LaunchedEffect(tab) { ResourceViewState.selected[tabId ?: -1] = tab }
 
     fun copyAll() {
         val d = data ?: return
@@ -210,7 +219,7 @@ fun PageResourcesScreen(args: Map<String, String>) {
                             1 -> LinkList(d, links)
                             2 -> MediaList(d, videos, "video", true)
                             3 -> MediaList(d, audios, "volume", false)
-                            else -> TextPanel(d)
+                            else -> TextPanel(d, query.trim())
                         }
                     }
                     Divider()
@@ -279,6 +288,10 @@ private fun ImageList(d: PageResources.Data, list: List<PageResources.Item>) {
                             color = c.sub, fontSize = 11.sp, maxLines = 1,
                         )
                     }
+                    QIconButton("copy", {
+                        copyToClipboard(App.ctx, item.url)
+                        Toasts.show(L("已复制图片链接"))
+                    }, size = 34.dp, iconSize = 18.dp)
                     QIconButton("download", {
                         if (PageResources.downloadable(item.url)) Downloads.saveImage(item.url, Http.ua(), d.url)
                         else Toasts.show(L("这个地址不能直接下载"))
@@ -333,7 +346,23 @@ private fun MediaList(d: PageResources.Data, itemsList: List<PageResources.Item>
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         items(itemsList, key = { it.url }) { item ->
             SettingGroup {
-                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                fun play() {
+                    if (PageResources.downloadable(item.url)) {
+                        Router.push("media_viewer", mapOf(
+                            "url" to item.url,
+                            "name" to item.name.ifBlank { PageResources.mediaLabel(item) },
+                            "video" to if (video) "1" else "0",
+                            "referer" to d.url,
+                            "cover" to item.cover,
+                        ))
+                    } else {
+                        Toasts.show(L("blob/data 地址只能在原页面内播放"))
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().tap { play() }.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     if (item.cover.isNotBlank()) {
                         ResourceThumb(item.cover, d.url, 52.dp, fallbackIcon = icon)
                     } else {
@@ -342,21 +371,7 @@ private fun MediaList(d: PageResources.Data, itemsList: List<PageResources.Item>
                         }
                     }
                     Spacer(Modifier.width(10.dp))
-                    Column(
-                        Modifier.weight(1f).tap {
-                            if (PageResources.downloadable(item.url)) {
-                                Router.push("media_viewer", mapOf(
-                                    "url" to item.url,
-                                    "name" to item.name.ifBlank { PageResources.mediaLabel(item) },
-                                    "video" to if (video) "1" else "0",
-                                    "referer" to d.url,
-                                    "cover" to item.cover,
-                                ))
-                            } else {
-                                Toasts.show(L("blob/data 地址只能在原页面内播放"))
-                            }
-                        },
-                    ) {
+                    Column(Modifier.weight(1f)) {
                         QText(item.name.ifBlank { PageResources.mediaLabel(item) }, maxLines = 2, fontSize = 14.sp)
                         QText(item.url, color = c.sub, fontSize = 11.sp, maxLines = 1)
                     }
@@ -382,11 +397,40 @@ private fun MediaList(d: PageResources.Data, itemsList: List<PageResources.Item>
 }
 
 @Composable
-private fun TextPanel(d: PageResources.Data) {
+private fun TextPanel(d: PageResources.Data, needle: String) {
     val c = colors()
     if (d.text.isBlank()) {
         EmptyView(L("这个页面没有提取到文字"), icon = "file_text")
         return
+    }
+    val preview = d.text.take(60000)
+    val matchCount = if (needle.isBlank()) 0 else run {
+        var n = 0
+        var at = 0
+        while (true) {
+            val i = d.text.indexOf(needle, at, ignoreCase = true)
+            if (i < 0) break
+            n++
+            at = i + needle.length.coerceAtLeast(1)
+        }
+        n
+    }
+    val highlighted = remember(preview, needle) {
+        if (needle.isBlank()) AnnotatedString(preview) else buildAnnotatedString {
+            var at = 0
+            while (at < preview.length) {
+                val i = preview.indexOf(needle, at, ignoreCase = true)
+                if (i < 0) {
+                    append(preview.substring(at))
+                    break
+                }
+                append(preview.substring(at, i))
+                withStyle(SpanStyle(background = Color(0xFFFFD54F), color = Color(0xFF17202A))) {
+                    append(preview.substring(i, i + needle.length))
+                }
+                at = i + needle.length
+            }
+        }
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp),
@@ -397,14 +441,23 @@ private fun TextPanel(d: PageResources.Data) {
             L("%d 个字符").format(d.text.length) + if (d.text.length > 60000) L("（预览前 6 万字，复制和导出仍为全文）") else "",
             color = c.sub, fontSize = 11.sp,
         )
+        if (needle.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            QText(L("搜索“%s”匹配 %d 处").format(needle, matchCount), color = c.primary, fontSize = 12.sp)
+        }
         Spacer(Modifier.height(12.dp))
         Divider()
         Spacer(Modifier.height(12.dp))
         SelectionContainer {
-            QText(d.text.take(60000), fontSize = 14.sp)
+            QText(highlighted, fontSize = 14.sp)
         }
         Spacer(Modifier.height(24.dp))
     }
+}
+
+/** 页面资源页的生命周期状态：Router 返回时组合会被移除，分类不能只放在 remember 里。 */
+private object ResourceViewState {
+    val selected = mutableMapOf<Int, Int>()
 }
 
 private fun safeName(raw: String): String {

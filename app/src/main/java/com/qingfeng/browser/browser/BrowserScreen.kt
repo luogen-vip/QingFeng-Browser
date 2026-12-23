@@ -310,10 +310,12 @@ private fun ErrorOverlay(tab: Tab) {
             enabled = !page.errorLoading,
         )
         Spacer(Modifier.height(10.dp))
-        if (kind == "ssl") {
-            QButton(L("仍要继续访问（不安全）"), {
-                Tabs.pendingProceed.remove(page.proceedKey())?.invoke()
-            }, Modifier.fillMaxWidth(), style = BtnStyle.Danger)
+        if (kind == "ssl" || kind == "malware") {
+            QButton(
+                if (kind == "malware") L("仍要继续访问（风险自负）") else L("仍要继续访问（不安全）"),
+                { Tabs.pendingProceed.remove(page.proceedKey())?.invoke() ?: Tabs.retry(page) },
+                Modifier.fillMaxWidth(), style = BtnStyle.Danger,
+            )
             Spacer(Modifier.height(10.dp))
         }
         if (page.canBack) {
@@ -484,7 +486,10 @@ fun BrowserToolbar(tab: Tab, top: Boolean, modifier: Modifier = Modifier) {
 private fun WebArea(tab: Tab, pullEnabled: Boolean, pull: Float, refreshing: Boolean) {
     val c = colors()
     Box(Modifier.fillMaxSize()) {
-        androidx.compose.runtime.key(tab.id, tab.split != null, tab.showHome) {
+        // 不能把 split 是否打开放进 key：关闭分屏会让整个 AndroidView 容器被销毁重建，
+        // 主 WebView 在迁移过程中容易挂到已销毁的旧容器，表现为关分屏后整页白。
+        // 只按标签 id / 首页状态重建，分屏结构变化交给 Tabs.attachCurrent 在原容器里重排。
+        androidx.compose.runtime.key(tab.id, tab.showHome) {
             AndroidView(
                 modifier = Modifier.fillMaxSize().offset { IntOffset(0, pull.toInt()) },
                 factory = { ctx ->

@@ -29,7 +29,10 @@ import java.io.FileOutputStream
 
 /** 网页截图：可视区域 / 整页长截图。长截图按视口逐段 draw 后拼接，限制最大高度防止 OOM。 */
 object PageCapture {
-    private const val MAX_FULL_HEIGHT = 12000
+    // 12000px 对现在的信息流页面远远不够，用户会看到“下半有内容但还没截完”。
+    // 提高到 30000px，同时按总像素预算限制，宽度越大允许的高度越低，避免 OOM。
+    private const val MAX_FULL_HEIGHT = 30000
+    private const val MAX_FULL_PIXELS = 80_000_000L
 
     fun capture(tabId: Int, full: Boolean) {
         AppScope.launch(Dispatchers.Main) {
@@ -114,7 +117,10 @@ object PageCapture {
                 "return Math.max(d?d.scrollHeight:0,d?d.offsetHeight:0,b?b.scrollHeight:0,b?b.offsetHeight:0,window.innerHeight||0)}catch(e){return 0}})()")
         }
         val reported = jsHeight?.toDoubleOrNull()?.toInt() ?: 0
-        val content = maxOf(wv.contentHeight, reported, viewH).coerceAtMost(MAX_FULL_HEIGHT)
+        // RGB_565 每个像素 2 字节，按总像素预算算最大高度；不能用 ARGB_8888 硬扛。
+        val memoryLimit = (MAX_FULL_PIXELS / (width.coerceAtLeast(1) * 2L)).toInt()
+            .coerceIn(12000, MAX_FULL_HEIGHT)
+        val content = maxOf(wv.contentHeight, reported, viewH).coerceAtMost(memoryLimit)
         if (content <= viewH + 8) {
             val b = Bitmap.createBitmap(width, viewH, Bitmap.Config.ARGB_8888)
             withContext(Dispatchers.Main) { wv.draw(Canvas(b)) }
@@ -123,7 +129,8 @@ object PageCapture {
 
         // 逐屏滚动绘制。capturePicture 在部分 WebView/内核组合上会返回“整页高度”
         // 但只有当前视口有像素，下半部分全是空白；所以不再把它当主路径。
-        val out = Bitmap.createBitmap(width, content, Bitmap.Config.ARGB_8888)
+        // 长截图不需要透明通道，RGB_565 直接把内存减半，才能截更长的页面而不崩。
+        val out = Bitmap.createBitmap(width, content, Bitmap.Config.RGB_565)
         val canvas = Canvas(out)
         canvas.drawColor(android.graphics.Color.WHITE)
         val oldY = wv.scrollY

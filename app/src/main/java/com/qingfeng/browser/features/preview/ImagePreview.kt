@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
@@ -138,12 +139,14 @@ fun ImagePreview(
                         // 适应屏幕时，单指左右滑切换上一张/下一张；放大后才用于拖动图片。
                         if (scale <= 1.01f && kotlin.math.abs(p.x) > kotlin.math.abs(p.y)) {
                             swipeX += p.x
+                            // 手势方向必须和图片画廊的“左滑下一张、右滑上一张”一致：
+                            // 手指向右拖是上一张，向左拖是下一张，不能反着调。
                             if (swipeX > 70f) {
                                 swipeX = 0f
-                                onSwipeLeft?.invoke()
+                                onSwipeRight?.invoke()
                             } else if (swipeX < -70f) {
                                 swipeX = 0f
-                                onSwipeRight?.invoke()
+                                onSwipeLeft?.invoke()
                             }
                             return@detectTransformGestures
                         }
@@ -154,22 +157,33 @@ fun ImagePreview(
                 },
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                // 透明 PNG/SVG 图标在纯黑背景上会“隐身”；换成浅灰棋盘格，
-                // 不透明图片仍然完全按原图显示，正常图片不受影响。
-                drawRect(Color(0xFFEDF1F5))
-                val cell = 24f
+                // 棋盘格不能只用浅灰：浅灰图片/白底截图会和背景融成一片。
+                // 改用深灰 + 中灰，并在图片实际显示区域画一圈亮边框，透明图也能看清边界。
+                drawRect(Color(0xFF24272D))
+                val cell = 22f
                 var yy = 0f
                 var row = 0
                 while (yy < size.height) {
-                    if (row % 2 == 0) {
-                        drawRect(Color(0xFFDCE3EA), topLeft = Offset(0f, yy), size = androidx.compose.ui.geometry.Size(size.width, cell))
+                    var xx = if (row % 2 == 0) 0f else cell
+                    var col = if (row % 2 == 0) 0 else 1
+                    while (xx < size.width) {
+                        if (col % 2 == 0) {
+                            drawRect(Color(0xFF3A3F47), topLeft = Offset(xx, yy), size = androidx.compose.ui.geometry.Size(cell, cell))
+                        }
+                        xx += cell
+                        col++
                     }
                     yy += cell
                     row++
                 }
                 val b = whole
                 if (b != null && !b.isRecycled) {
-                    drawImage(b.asImageBitmap(), dstOffset = IntOffset(((size.width - imgW * k) / 2f + pan.x).roundToInt(), ((size.height - imgH * k) / 2f + pan.y).roundToInt()), dstSize = IntSize((imgW * k).roundToInt(), (imgH * k).roundToInt()))
+                    val left = (size.width - imgW * k) / 2f + pan.x
+                    val top = (size.height - imgH * k) / 2f + pan.y
+                    val w = (imgW * k).roundToInt()
+                    val h = (imgH * k).roundToInt()
+                    drawImage(b.asImageBitmap(), dstOffset = IntOffset(left.roundToInt(), top.roundToInt()), dstSize = IntSize(w, h))
+                    drawRect(Color(0xFFB7C0CA), topLeft = Offset(left, top), size = androidx.compose.ui.geometry.Size(w.toFloat(), h.toFloat()), style = Stroke(1.2f))
                     return@Canvas
                 }
                 val d = decoder ?: return@Canvas
@@ -196,6 +210,7 @@ fun ImagePreview(
                     val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
                     cv.nativeCanvas.drawBitmap(bmp, null, android.graphics.RectF(left.toFloat(), top.toFloat(), (left + w).toFloat(), (top + h).toFloat()), paint)
                 }
+                drawRect(Color(0xFFB7C0CA), topLeft = Offset(left.toFloat(), top.toFloat()), size = androidx.compose.ui.geometry.Size(w.toFloat(), h.toFloat()), style = Stroke(1.2f))
                 bmp.recycle()
             }
         }

@@ -674,7 +674,8 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
             // 从当前站点跳到陌生站点时提示；只在用户主动点击时拦，页面自动跳转/重定向不打断。
             if ((scheme == "http" || scheme == "https") && hasGesture && App.settings.value.domainWarn) {
                 val from = page.url
-                if (from.startsWith("http", true) && sameSite(from, url).not()) {
+                // 只对“网页里的链接跳转”提示；地址栏搜索、下载直链、搜索引擎结果页不弹。
+                if (from.startsWith("http", true) && !isSearchHost(from) && !isDownloadLink(url) && sameSite(from, url).not()) {
                     UiEvents.domainWarn.value = UiEvents.DomainWarnReq(
                         tab.id, from, url,
                     ) { page.webView?.loadUrl(url) }
@@ -722,6 +723,26 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
     }
 
     /** 粗粒度同站判断：忽略 www 和子域，跨注册域才提示，避免正常站内跳转频繁弹窗。 */
+    private fun isSearchHost(url: String): Boolean {
+        val host = hostOf(url).lowercase().removePrefix("www.")
+        val engines = listOf(
+            "baidu.com", "bing.com", "google.com", "google.com.hk", "sogou.com",
+            "so.com", "yandex.com", "yandex.ru", "naver.com", "duckduckgo.com",
+            "sm.cn", "quark.sm.cn", "douyin.com", "toutiao.com",
+        )
+        return engines.any { host == it || host.endsWith("." + it) }
+    }
+
+    private fun isDownloadLink(url: String): Boolean {
+        val path = runCatching { Uri.parse(url).path.orEmpty() }.getOrDefault("")
+        val ext = path.substringAfterLast('.', "").lowercase()
+        return ext in setOf(
+            "apk", "apks", "xapk", "apkm", "zip", "rar", "7z", "tar", "gz",
+            "exe", "msi", "dmg", "iso", "bin", "pdf", "doc", "docx", "xls",
+            "xlsx", "ppt", "pptx", "mp3", "mp4", "mkv", "avi", "flac", "wav",
+        )
+    }
+
     private fun sameSite(a: String, b: String): Boolean {
         val ha = hostOf(a).lowercase().removePrefix("www.")
         val hb = hostOf(b).lowercase().removePrefix("www.")
@@ -736,7 +757,9 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
         page.failedUrl = url
         Tabs.pendingProceed[page.proceedKey()] = {
             if (kind == "ssl") SslBypass.hosts.add(hostOf(url))
+            if (kind == "malware") com.qingfeng.browser.features.ads.MalwareGuard.allowOnce(url)
             page.errorPage = null
+            page.errorLoading = false
             page.webView!!.loadUrl(url)
         }
         page.loading = false

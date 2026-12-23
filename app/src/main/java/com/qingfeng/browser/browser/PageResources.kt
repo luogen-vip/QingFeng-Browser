@@ -78,8 +78,7 @@ object PageResources {
                   if(im&&(im.currentSrc||im.src))return abs(im.currentSrc||im.src);
                   q=q.parentElement;
                 }
-                var m=document.querySelector('meta[property="og:image"],meta[name="twitter:image"]');
-                if(m&&m.content)return abs(m.content);
+                // 不再用 og:image 兜底：它经常是页面广告/分享图，不是这条视频的真实封面。
               }catch(e){}
               return '';
             }

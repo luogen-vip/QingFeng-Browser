@@ -152,6 +152,11 @@ object Tabs {
     fun retry(page: PageState) {
         val target = page.failedUrl.ifBlank { page.url }
         if (target.isBlank() || page.webView == null) return
+        // 用户主动点“重新加载”本身就是一次明确放行：风险页不能再次被同一规则拦住，
+        // 否则表现就是点重载后一直白屏，连地址栏搜索也像失效了。
+        if (page.errorPage == "malware") {
+            com.qingfeng.browser.features.ads.MalwareGuard.allowOnce(target)
+        }
         // 不清掉 errorPage：先保留内置错误盖层，等新页面真正加载完成再撤掉，
         // 否则会露出 WebView 自带的 Chromium 错误页，表现为“点重新加载闪一下系统错误页”。
         page.errorLoading = true
