@@ -110,7 +110,7 @@ object Reader {
       if(bk&&bs>=30&&els[bk])best=els[bk];
     }
     var container=best||document.body||document.documentElement;
-    var blocks=container.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,pre,td,div');
+    var blocks=container.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,td,div');
     var out=[],seen={},total=0;
     for(var bi=0;bi<blocks.length;bi++){
       var b=blocks[bi];

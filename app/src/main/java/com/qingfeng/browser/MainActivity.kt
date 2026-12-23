@@ -301,6 +301,9 @@ class MainActivity : ComponentActivity() {
             pendingShareText = null
             handleSharedText(text)
         }
+        // 从画中画展开、息屏回来或切换应用回来时，如果仍处在全屏视频，
+        // 重新把窗口锁成横屏并恢复沉浸式，否则会变成竖屏容器里的“横屏画面”。
+        if (Tabs.fullscreen.value != -1 && !isInPictureInPictureMode) setVideoFullscreen(true)
     }
 
     private fun checkMobileData() {
@@ -375,7 +378,7 @@ class MainActivity : ComponentActivity() {
                     exitFullscreen(tabId)
                     setVideoFullscreen(false)
                 }
-            }, 320)
+            }, 500)
         }
     }
 
@@ -555,9 +558,13 @@ private fun FullscreenVideo(tabId: Int) {
     var seekTarget by remember { mutableStateOf<Float?>(null) }
     var seekSentAt by remember { mutableStateOf(0L) }
     var volumeTarget by remember { mutableStateOf<Float?>(null) }
+    var volumeSentAt by remember { mutableStateOf(0L) }
     var rateTarget by remember { mutableStateOf<Float?>(null) }
+    var rateSentAt by remember { mutableStateOf(0L) }
     var mutedTarget by remember { mutableStateOf<Boolean?>(null) }
+    var mutedSentAt by remember { mutableStateOf(0L) }
     var pausedTarget by remember { mutableStateOf<Boolean?>(null) }
+    var pausedSentAt by remember { mutableStateOf(0L) }
     val paused = pausedTarget ?: snapshot.paused
     val muted = mutedTarget ?: snapshot.muted
     val volume = volumeTarget ?: snapshot.volume.toFloat()
@@ -576,21 +583,34 @@ private fun FullscreenVideo(tabId: Int) {
                         seekTarget = null
                     }
                 }
+                val now = System.currentTimeMillis()
                 volumeTarget?.let { target ->
-                    if (s.hasVideo && kotlin.math.abs(s.volume - target) < 0.03) volumeTarget = null
-                    else if (s.hasVideo) s = s.copy(volume = target.toDouble(), muted = false)
+                    when {
+                        s.hasVideo && kotlin.math.abs(s.volume - target) < 0.03 -> volumeTarget = null
+                        s.hasVideo && now - volumeSentAt > 1500 -> volumeTarget = null
+                        s.hasVideo -> s = s.copy(volume = target.toDouble(), muted = false)
+                    }
                 }
                 rateTarget?.let { target ->
-                    if (s.hasVideo && kotlin.math.abs(s.rate - target) < 0.01f) rateTarget = null
-                    else if (s.hasVideo) s = s.copy(rate = target)
+                    when {
+                        s.hasVideo && kotlin.math.abs(s.rate - target) < 0.01f -> rateTarget = null
+                        s.hasVideo && now - rateSentAt > 1500 -> rateTarget = null
+                        s.hasVideo -> s = s.copy(rate = target)
+                    }
                 }
                 mutedTarget?.let { target ->
-                    if (s.hasVideo && s.muted == target) mutedTarget = null
-                    else if (s.hasVideo) s = s.copy(muted = target, volume = if (!target && s.volume == 0.0) 1.0 else s.volume)
+                    when {
+                        s.hasVideo && s.muted == target -> mutedTarget = null
+                        s.hasVideo && now - mutedSentAt > 1200 -> mutedTarget = null
+                        s.hasVideo -> s = s.copy(muted = target, volume = if (!target && s.volume == 0.0) 1.0 else s.volume)
+                    }
                 }
                 pausedTarget?.let { target ->
-                    if (s.hasVideo && s.paused == target) pausedTarget = null
-                    else if (s.hasVideo) s = s.copy(paused = target)
+                    when {
+                        s.hasVideo && s.paused == target -> pausedTarget = null
+                        s.hasVideo && now - pausedSentAt > 1200 -> pausedTarget = null
+                        s.hasVideo -> s = s.copy(paused = target)
+                    }
                 }
                 snapshot = s
             }
@@ -683,6 +703,7 @@ private fun FullscreenVideo(tabId: Int) {
                         .background(Color(0x66000000)).tap {
                             val next = !paused
                             pausedTarget = next
+                            pausedSentAt = System.currentTimeMillis()
                             send(VideoControls.playPause())
                         },
                     contentAlignment = Alignment.Center,
@@ -720,18 +741,26 @@ private fun FullscreenVideo(tabId: Int) {
                     QIconButton(if (muted || volume == 0f) "mute" else "volume", {
                         val next = !muted
                         mutedTarget = next
+                        mutedSentAt = System.currentTimeMillis()
                         // 取消静音时如果本地显示的音量是 0，同步把滑块抬到 1，避免“有声音按钮却没有声音”。
-                        if (!next && volume == 0f) volumeTarget = 1f
+                        if (!next && volume == 0f) {
+                            volumeTarget = 1f
+                            volumeSentAt = System.currentTimeMillis()
+                        }
                         send(VideoControls.setMuted(next))
                     }, tint = Color.White, size = 34.dp, iconSize = 18.dp)
                     QSlider(
                         volume.coerceIn(0f, 1f),
                         { v ->
                             volumeTarget = v
+                            volumeSentAt = System.currentTimeMillis()
                         },
                         Modifier.width(90.dp),
                         onValueChangeFinished = {
-                            volumeTarget?.let { send(VideoControls.setVolume(it)) }
+                            volumeTarget?.let {
+                                volumeSentAt = System.currentTimeMillis()
+                                send(VideoControls.setVolume(it))
+                            }
                         },
                     )
                     Spacer(Modifier.width(6.dp))
@@ -741,6 +770,7 @@ private fun FullscreenVideo(tabId: Int) {
                                 if (r == 1f) "1x" else "${r}x",
                                 {
                                     rateTarget = r
+                                    rateSentAt = System.currentTimeMillis()
                                     send(VideoControls.setRate(r))
                                 },
                                 style = if (rate == r) BtnStyle.Primary else BtnStyle.Text,
