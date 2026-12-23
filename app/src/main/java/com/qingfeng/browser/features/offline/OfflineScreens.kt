@@ -15,15 +15,24 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import com.qingfeng.browser.browser.Tabs
+import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.Router
 import com.qingfeng.browser.core.fmtTime
@@ -39,36 +48,45 @@ import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.SettingGroup
 import com.qingfeng.browser.ui.tap
 import com.qingfeng.browser.ui.theme.colors
+import java.io.File
 
-/** 离线缓存列表：只列已保存的正文，可断网打开。 */
+/** 离线缓存列表：阅读模式正文和整页静态快照，可断网打开。 */
 @Composable
 fun OfflinePagesScreen() {
     val c = colors()
     var items by remember { mutableStateOf(OfflineArticles.all()) }
     BackHandler { Router.pop() }
     Column(Modifier.fillMaxSize()) {
-        ActionBar(L("离线缓存"), { Router.pop() }) {
+        ActionBar(L("离线正文 / 网页缓存"), { Router.pop() }) {
             if (items.isNotEmpty()) QIconButton("trash", {
                 OfflineArticles.clear()
                 items = emptyList()
             }, tint = c.sub)
         }
         if (items.isEmpty()) {
-            EmptyView(L("还没有离线文章，在网页“更多”里选择“离线保存正文”"), icon = "storage")
+            EmptyView(L("还没有离线缓存；在网页“更多”里选择“离线保存正文”或“离线保存网页”"), icon = "storage")
         } else {
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
                 items(items, key = { it.id }) { item ->
                     SettingGroup {
                         Row(Modifier.fillMaxWidth().tap {
-                            Router.push("offline_reader", mapOf("id" to item.id.toString()))
+                            if (item.kind == "page") {
+                                Router.push("offline_page", mapOf("id" to item.id.toString()))
+                            } else {
+                                Router.push("offline_reader", mapOf("id" to item.id.toString()))
+                            }
                         }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon("file_text", tint = c.primary, size = 24.dp)
+                            Icon(if (item.kind == "page") "globe" else "file_text", tint = c.primary, size = 24.dp)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 QText(item.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2)
                                 Spacer(Modifier.height(3.dp))
                                 QText(item.url, color = c.sub, fontSize = 11.sp, maxLines = 1)
-                                QText(fmtTime(item.time) + " · " + L("%d 段").format(item.paragraphs.size), color = c.sub, fontSize = 11.sp)
+                                QText(
+                                    if (item.kind == "page") fmtTime(item.time) + " · " + L("网页快照")
+                                    else fmtTime(item.time) + " · " + L("%d 段").format(item.paragraphs.size),
+                                    color = c.sub, fontSize = 11.sp,
+                                )
                             }
                             QIconButton("trash", {
                                 OfflineArticles.remove(item.id)
@@ -117,6 +135,59 @@ fun OfflineReaderScreen(args: Map<String, String>) {
                 }
                 Spacer(Modifier.height(30.dp))
             }
+        }
+    }
+}
+
+/** 离线网页快照：读取保存到本地的 index.html 及资源，完全不联网。 */
+@Composable
+fun OfflinePageScreen(args: Map<String, String>) {
+    val ctx = LocalContext.current
+    val id = args["id"]?.toLongOrNull()
+    val item = remember(id) { id?.let { OfflineArticles.get(it) } }
+    BackHandler { Router.pop() }
+    val file = remember(item?.file) { item?.file?.takeIf { it.isNotBlank() }?.let { File(App.ctx.filesDir, it) } }
+    val web = remember(id) {
+        WebView(ctx).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = true
+            settings.allowFileAccessFromFileURLs = true
+            settings.allowUniversalAccessFromFileURLs = false
+            settings.loadsImagesAutomatically = true
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    val u = request.url.toString()
+                    if (u.startsWith("file:", true) || u.startsWith("about:", true)) return false
+                    Tabs.openUrl(u, newTab = true)
+                    Router.clear()
+                    return true
+                }
+            }
+        }
+    }
+    DisposableEffect(web) {
+        onDispose { runCatching { web.destroy() } }
+    }
+    LaunchedEffect(file) {
+        file?.takeIf { it.exists() }?.let { web.loadUrl(it.toURI().toString()) }
+    }
+    Column(Modifier.fillMaxSize()) {
+        ActionBar(item?.title ?: L("离线网页"), { Router.pop() }) {
+            item?.let { it ->
+                QIconButton("share", {
+                    shareText(App.ctx, buildString {
+                        append(it.title).append("\n\n")
+                        if (it.url.isNotBlank()) append(it.url)
+                    })
+                })
+            }
+        }
+        if (file == null || !file.exists()) {
+            EmptyView(L("这个网页快照已被删除"), icon = "globe")
+        } else {
+            AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
         }
     }
 }

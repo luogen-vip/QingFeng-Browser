@@ -67,7 +67,7 @@ fun BrowserMenuSheet(tab: Tab) {
     var historyQuick by remember { mutableStateOf(false) }
     var downloadQuick by remember { mutableStateOf(false) }
     var bookmarkQuick by remember { mutableStateOf(false) }
-    var videoSniff by remember { mutableStateOf<List<String>>(emptyList()) }
+    var videoSniff by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var captureMenu by remember { mutableStateOf(false) }
     var pageMeta by remember { mutableStateOf<PageMeta.Info?>(null) }
     var refreshUi by remember { mutableStateOf(0) }
@@ -125,15 +125,15 @@ fun BrowserMenuSheet(tab: Tab) {
             MenuEntry("bookmark", L("书签"), { BrowserUi.menu.value = false; Router.push("bookmarks") }, keepOpen = true, onLongClick = { bookmarkQuick = true }),
             MenuEntry("history", L("历史记录"), { BrowserUi.menu.value = false; Router.push("history") }, keepOpen = true, onLongClick = { historyQuick = true }),
             MenuEntry("download", L("下载管理"), { BrowserUi.menu.value = false; Router.push("downloads") }, trailing = if (activeDownloads > 0) activeDownloads.toString() else "", keepOpen = true, onLongClick = { downloadQuick = true }),
-            MenuEntry("video", L("视频嗅探"), {
+            MenuEntry("video", L("视频/音频嗅探"), {
                 val wv = tab.page.webView
                 if (wv == null) {
                     Toasts.show(L("当前页面还没有加载完成"))
                 } else {
                     wv.evaluateJavascript(VideoSniffer.SCAN_JS) { raw ->
-                        val list = VideoSniffer.parse(raw)
+                        val list = VideoSniffer.merge(VideoSniffer.parse(raw), tab.page)
                         if (list.isEmpty()) {
-                            Toasts.show(L("没有嗅探到视频地址；有些站点用 blob 流，只能长按视频复制"))
+                            Toasts.show(L("没有嗅探到视频/音频地址；有些站点用 blob 流或 DRM 加密，只能长按视频复制"))
                         } else {
                             videoSniff = list
                         }
@@ -336,6 +336,10 @@ fun BrowserMenuSheet(tab: Tab) {
                 BrowserUi.menu.value = false
                 com.qingfeng.browser.features.offline.OfflineArticles.save(tab.id)
             }, show = hasPage),
+            MenuEntry("globe", L("离线保存网页"), {
+                BrowserUi.menu.value = false
+                com.qingfeng.browser.features.offline.OfflineArticles.savePage(tab.id)
+            }, show = hasPage),
             MenuEntry("storage", L("离线缓存列表"), {
                 BrowserUi.menu.value = false
                 Router.push("offline_pages")
@@ -344,7 +348,7 @@ fun BrowserMenuSheet(tab: Tab) {
             MenuEntry("html", L("查看源码"), {
                 Router.push("source", mapOf("url" to Uri.encode(page.url).toString(), "tabId" to tab.id.toString()))
             }, show = hasPage),
-            MenuEntry("volume", L("朗读屏幕"), {
+            MenuEntry("volume", L("朗读整页"), {
                 BrowserUi.menu.value = false
                 tab.readerActive = true
                 val reader = com.qingfeng.browser.features.reader.Reader.state.value
@@ -352,7 +356,7 @@ fun BrowserMenuSheet(tab: Tab) {
                     com.qingfeng.browser.features.reader.Reader.start(tab.id)
                 }
             }, show = hasPage),
-            MenuEntry("volume", L("朗读选中文字"), {
+            MenuEntry("select", L("朗读选中"), {
                 BrowserUi.menu.value = false
                 com.qingfeng.browser.features.reader.Reader.readSelectionFromPage(tab.id)
             }, show = hasPage),
@@ -420,25 +424,25 @@ fun BrowserMenuSheet(tab: Tab) {
     }
     if (videoSniff.isNotEmpty()) {
         val items = ArrayList<MenuEntry>()
-        videoSniff.take(8).forEachIndexed { i, url ->
-            val label = "视频 ${i + 1} · ${VideoSniffer.label(url)}"
+        videoSniff.take(10).forEachIndexed { i, item ->
+            val label = "媒体 ${i + 1} · ${VideoSniffer.label(item.url)}"
             items += MenuEntry("copy", L("复制地址：%s").format(label), {
-                copyToClipboard(App.ctx, url)
+                copyToClipboard(App.ctx, item.url)
                 videoSniff = emptyList()
             })
-            if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
+            if (item.url.startsWith("http://", true) || item.url.startsWith("https://", true)) {
                 items += MenuEntry("download", L("下载：%s").format(label), {
-                    Downloads.submit(url, com.qingfeng.browser.core.Http.ua(), null, null, page.url)
+                    Downloads.submit(item.url, com.qingfeng.browser.core.Http.ua(), null, null, item.referer.ifBlank { page.url })
                     videoSniff = emptyList()
                 })
             }
             items += MenuEntry("open_in_new", L("新标签打开：%s").format(label), {
-                Tabs.openUrl(url, newTab = true)
+                Tabs.openUrl(item.url, newTab = true)
                 videoSniff = emptyList()
             })
         }
         items += MenuEntry("close", L("关闭"), { videoSniff = emptyList() })
-        ListMenu(items, onDismiss = { videoSniff = emptyList() }, title = L("嗅探到 %d 个视频").format(videoSniff.size))
+        ListMenu(items, onDismiss = { videoSniff = emptyList() }, title = L("嗅探到 %d 个视频/音频").format(videoSniff.size))
     }
     pageMeta?.let { info ->
         val rows = info.rows()

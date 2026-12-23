@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -21,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qingfeng.browser.browser.QrPayload
+import com.qingfeng.browser.browser.SiteIcon
 import com.qingfeng.browser.browser.Tabs
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.Toasts
@@ -61,6 +64,12 @@ fun QrResultDialog(payload: QrPayload, onDismiss: () -> Unit, onOpenUrl: (() -> 
         },
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // 识别出网址时显示站点真实 favicon；没有图标时 SiteIcon 会退化成首字母/地球图标。
+            // 这样扫到链接能一眼看出是哪个网站，而不是只看一串地址。
+            payload.webUrl?.let { u ->
+                SiteIcon(u, 40.dp, radius = 10.dp)
+                Spacer(Modifier.width(10.dp))
+            }
             Column(Modifier.weight(1f)) {
                 QText(L("类型：%s").format(payload.kind), fontWeight = FontWeight.Medium, fontSize = 14.sp)
                 if (payload.detail.isNotBlank()) {

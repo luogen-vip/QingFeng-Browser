@@ -2,6 +2,7 @@ package com.qingfeng.browser.features.qr
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
@@ -42,6 +43,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.qingfeng.browser.browser.MainActivityRef
 import com.qingfeng.browser.browser.QrClassifier
 import com.qingfeng.browser.browser.QrPayload
 import com.qingfeng.browser.browser.QrTools
@@ -88,6 +90,20 @@ fun QrScanScreen() {
 
     DisposableEffect(Unit) {
         onDispose { stopCamera() }
+    }
+    // 扫码页固定竖屏：系统旋转/浏览器强制横屏会让 Camera2 预览按错误方向铺满，
+    // 竖着的二维码看起来是横的，取景框和实际画面也对不上。
+    DisposableEffect(Unit) {
+        val activity = MainActivityRef.get()
+        val old = activity?.requestedOrientation
+        try {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } catch (_: Exception) { }
+        onDispose {
+            try {
+                activity?.requestedOrientation = old ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            } catch (_: Exception) { }
+        }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -236,7 +252,7 @@ fun QrScanScreen() {
     }
 
     result?.let { payload ->
-        QrResultDialog(payload, onDismiss = { result = null }, onOpenUrl = { Router.pop() })
+        QrResultDialog(payload, onDismiss = { result = null }, onOpenUrl = { Router.clear() })
     }
 }
 

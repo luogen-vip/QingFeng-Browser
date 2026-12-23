@@ -363,18 +363,31 @@ class MainActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (!isInPictureInPictureMode) {
             val tabId = Tabs.fullscreen.value
-            if (tabId != -1 && App.foreground.value.not()) {
-                // 从画中画直接关闭：退出全屏
-            }
+            if (tabId == -1) return
+            // 从画中画“展开”和“关闭窗口”都会走这里，且回调可能早于 onResume。
+            // 延后几百毫秒再判断前台状态：展开时 onResume 已把 App.foreground 置 true，
+            // 关闭时仍在后台，则退出全屏，不会留下一个后台横屏页面。
+            window.decorView.postDelayed({
+                if (Tabs.fullscreen.value != tabId) return@postDelayed
+                if (App.foreground.value) {
+                    setVideoFullscreen(true)
+                } else {
+                    exitFullscreen(tabId)
+                    setVideoFullscreen(false)
+                }
+            }, 320)
         }
     }
 
     fun exitFullscreen(tabId: Int) {
-        val p = Tabs.byId(tabId)?.page ?: return
-        p.customViewCallback?.onCustomViewHidden()
-        p.fullscreenView = null
-        p.customViewCallback = null
+        val p = Tabs.byId(tabId)?.page
+        // 先取走 callback 再触发，避免 WebView 同步回调 onHideCustomView 时重复进入这里。
+        val cb = p?.customViewCallback
+        p?.customViewCallback = null
+        p?.fullscreenView = null
         if (Tabs.fullscreen.value == tabId) Tabs.fullscreen.value = -1
+        try { cb?.onCustomViewHidden() } catch (_: Exception) { }
+        setVideoFullscreen(false)
     }
 
     /**
@@ -486,6 +499,10 @@ private fun AppRoot() {
 /** 二级页面：右侧滑入覆盖。用 AnimatedContent 保留退场页面，避免返回时闪一下浏览器首页。 */
 @Composable
 private fun SubPageHost(stack: List<Router.Page>) {
+    // 二级页统一消费系统返回键。之前只有打开该页面的按钮自己调 Router.pop()，
+    // 系统返回会落到下面的 BrowserScreen，先去执行网页后退，看起来就像“阅读模式按返回没反应”，
+    // 再点左上角返回时浏览器历史已经退到首页，于是直接回到了 App 主页。
+    BackHandler(enabled = stack.isNotEmpty()) { Router.pop() }
     // 保留每个二级页面的滚动位置：key 只跟页面本身有关，不能带 stack.size，
     // 否则从协议页返回关于页时会被当成新页面，滚动位置丢失并出现闪屏。
     val stateHolder = rememberSaveableStateHolder()
@@ -526,23 +543,62 @@ private fun videoTime(seconds: Double): String {
 
 @Composable
 private fun FullscreenVideo(tabId: Int) {
+    // 全屏层自己兜底消费返回键；系统返回、遥控器返回和画中画回来后的返回都先退出全屏。
+    BackHandler { MainActivityRef.get()?.exitFullscreen(tabId) }
     val tab = Tabs.byId(tabId) ?: return
     val view = tab.page.fullscreenView ?: return
     val web = tab.page.webView
     var controls by remember { mutableStateOf(true) }
     var snapshot by remember { mutableStateOf(VideoState()) }
-    var seeking by remember { mutableStateOf<Float?>(null) }
+    // 拖动/点击时先用本地状态给即时反馈，等页面里的视频真正跟上再交回轮询值。
+    // 之前完全等 650ms 轮询，音量条、进度条和倍速都会晚半秒才动，看起来像卡死。
+    var seekTarget by remember { mutableStateOf<Float?>(null) }
+    var seekSentAt by remember { mutableStateOf(0L) }
+    var volumeTarget by remember { mutableStateOf<Float?>(null) }
+    var rateTarget by remember { mutableStateOf<Float?>(null) }
+    var mutedTarget by remember { mutableStateOf<Boolean?>(null) }
+    var pausedTarget by remember { mutableStateOf<Boolean?>(null) }
+    val paused = pausedTarget ?: snapshot.paused
+    val muted = mutedTarget ?: snapshot.muted
+    val volume = volumeTarget ?: snapshot.volume.toFloat()
+    val rate = rateTarget ?: snapshot.rate
 
     LaunchedEffect(web) {
         while (true) {
             web?.evaluateJavascript(VideoControls.query()) { raw ->
-                snapshot = VideoControls.parse(raw)
+                var s = VideoControls.parse(raw)
+                seekTarget?.let { target ->
+                    if (s.hasVideo && kotlin.math.abs(s.progress - target) < 0.03f) {
+                        seekTarget = null
+                    } else if (s.hasVideo && s.duration > 0) {
+                        s = s.copy(time = target * s.duration)
+                    } else if (System.currentTimeMillis() - seekSentAt > 1800) {
+                        seekTarget = null
+                    }
+                }
+                volumeTarget?.let { target ->
+                    if (s.hasVideo && kotlin.math.abs(s.volume - target) < 0.03) volumeTarget = null
+                    else if (s.hasVideo) s = s.copy(volume = target.toDouble(), muted = false)
+                }
+                rateTarget?.let { target ->
+                    if (s.hasVideo && kotlin.math.abs(s.rate - target) < 0.01f) rateTarget = null
+                    else if (s.hasVideo) s = s.copy(rate = target)
+                }
+                mutedTarget?.let { target ->
+                    if (s.hasVideo && s.muted == target) mutedTarget = null
+                    else if (s.hasVideo) s = s.copy(muted = target, volume = if (!target && s.volume == 0.0) 1.0 else s.volume)
+                }
+                pausedTarget?.let { target ->
+                    if (s.hasVideo && s.paused == target) pausedTarget = null
+                    else if (s.hasVideo) s = s.copy(paused = target)
+                }
+                snapshot = s
             }
-            kotlinx.coroutines.delay(650)
+            kotlinx.coroutines.delay(450)
         }
     }
-    LaunchedEffect(controls, snapshot.paused) {
-        if (controls && !snapshot.paused) {
+    LaunchedEffect(controls, paused) {
+        if (controls && !paused) {
             kotlinx.coroutines.delay(4000)
             controls = false
         }
@@ -551,6 +607,16 @@ private fun FullscreenVideo(tabId: Int) {
         val activity = MainActivityRef.get()
         activity?.setVideoFullscreen(true)
         onDispose { activity?.setVideoFullscreen(false) }
+    }
+    // 全屏时关闭网页自带控制条，只保留青枫这一层；退出全屏再恢复，避免两个暂停键/两条进度条。
+    DisposableEffect(web) {
+        web?.evaluateJavascript(VideoControls.setControls(false), null)
+        onDispose { web?.evaluateJavascript(VideoControls.setControls(true), null) }
+    }
+    LaunchedEffect(volumeTarget) {
+        val v = volumeTarget ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(45)
+        web?.evaluateJavascript(VideoControls.setVolume(v), null)
     }
 
     fun send(js: String) {
@@ -614,11 +680,15 @@ private fun FullscreenVideo(tabId: Int) {
             Box(Modifier.align(Alignment.Center), contentAlignment = Alignment.Center) {
                 Box(
                     Modifier.size(58.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(Color(0x66000000)).tap { send(VideoControls.playPause()) },
+                        .background(Color(0x66000000)).tap {
+                            val next = !paused
+                            pausedTarget = next
+                            send(VideoControls.playPause())
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     com.qingfeng.browser.ui.Icon(
-                        if (snapshot.paused) "play" else "pause",
+                        if (paused) "play" else "pause",
                         tint = Color.White,
                         size = 28.dp,
                     )
@@ -631,35 +701,49 @@ private fun FullscreenVideo(tabId: Int) {
                 Modifier.fillMaxWidth().background(Color(0x99000000)).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    QText(videoTime(snapshot.time), color = Color.White, fontSize = 12.sp, modifier = Modifier.width(46.dp))
-                    val progress = seeking ?: snapshot.progress
+                    val shownTime = seekTarget?.let { it * snapshot.duration } ?: snapshot.time
+                    QText(videoTime(shownTime), color = Color.White, fontSize = 12.sp, modifier = Modifier.width(46.dp))
                     QSlider(
-                        progress,
-                        { v -> seeking = v },
+                        seekTarget ?: snapshot.progress,
+                        { v -> seekTarget = v },
                         Modifier.weight(1f),
                         onValueChangeFinished = {
-                            seeking?.let { send(VideoControls.seek(it)) }
-                            seeking = null
+                            seekTarget?.let {
+                                seekSentAt = System.currentTimeMillis()
+                                send(VideoControls.seek(it))
+                            }
                         },
                     )
                     QText(videoTime(snapshot.duration), color = Color.White, fontSize = 12.sp, modifier = Modifier.width(46.dp))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    QIconButton(if (snapshot.muted || snapshot.volume == 0.0) "mute" else "volume", {
-                        send(VideoControls.setMuted(!snapshot.muted))
+                    QIconButton(if (muted || volume == 0f) "mute" else "volume", {
+                        val next = !muted
+                        mutedTarget = next
+                        // 取消静音时如果本地显示的音量是 0，同步把滑块抬到 1，避免“有声音按钮却没有声音”。
+                        if (!next && volume == 0f) volumeTarget = 1f
+                        send(VideoControls.setMuted(next))
                     }, tint = Color.White, size = 34.dp, iconSize = 18.dp)
                     QSlider(
-                        snapshot.volume.toFloat().coerceIn(0f, 1f),
-                        { v -> send(VideoControls.setVolume(v)) },
+                        volume.coerceIn(0f, 1f),
+                        { v ->
+                            volumeTarget = v
+                        },
                         Modifier.width(90.dp),
+                        onValueChangeFinished = {
+                            volumeTarget?.let { send(VideoControls.setVolume(it)) }
+                        },
                     )
                     Spacer(Modifier.width(6.dp))
                     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                         listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { r ->
                             QButton(
                                 if (r == 1f) "1x" else "${r}x",
-                                { send(VideoControls.setRate(r)) },
-                                style = if (snapshot.rate == r) BtnStyle.Primary else BtnStyle.Text,
+                                {
+                                    rateTarget = r
+                                    send(VideoControls.setRate(r))
+                                },
+                                style = if (rate == r) BtnStyle.Primary else BtnStyle.Text,
                                 height = 30.dp,
                                 fontSize = 11.sp,
                             )

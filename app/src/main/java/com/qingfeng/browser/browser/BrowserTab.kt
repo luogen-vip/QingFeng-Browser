@@ -91,6 +91,8 @@ class PageState(val tabId: Int, val incognito: Boolean) {
     var reloadKey: String = ""
     val requests = java.util.concurrent.ConcurrentLinkedDeque<NetEntry>()
     val console = java.util.concurrent.ConcurrentLinkedDeque<String>()
+    /** 网络层嗅到的视频/音频地址，按请求出现顺序保存；换页时清空。 */
+    val mediaUrls = java.util.concurrent.ConcurrentLinkedDeque<SniffedMedia>()
 
     fun host(): String = hostOf(url)
     /** 分屏两个面板可能同时出现证书错误页，用面板身份而不是 tabId 作为待继续动作的键。 */
@@ -410,7 +412,10 @@ object Engine {
         st.allowUniversalAccessFromFileURLs = false
         st.javaScriptCanOpenWindowsAutomatically = false
         st.setSupportMultipleWindows(true)
-        st.mediaPlaybackRequiresUserGesture = true
+        // 全屏播放器的播放键是 Compose 按钮，WebView 看不到这次点击属于页面手势；
+        // 保持 true 时 evaluateJavascript 调 play() 会被自动播放策略拒绝，表现就是“点播放没反应”。
+        // 因此允许脚本播放；网页音频仍受标签静音、音量键和页面自身交互约束。
+        st.mediaPlaybackRequiresUserGesture = false
         st.loadsImagesAutomatically = s.loadImages
         st.blockNetworkImage = !s.loadImages
         st.userAgentString = when {
@@ -438,6 +443,7 @@ object Engine {
             p.webView!!.settings.loadsImagesAutomatically = s.loadImages
             p.webView!!.settings.blockNetworkImage = !s.loadImages
             p.webView!!.settings.javaScriptEnabled = s.javaScript
+            p.webView!!.settings.mediaPlaybackRequiresUserGesture = false
             val ua = when {
                 s.userAgentMode == "custom" && s.customUA.isNotBlank() -> s.customUA
                 s.userAgentMode == "desktop" || s.desktopMode -> Http.DESKTOP_UA
@@ -655,6 +661,9 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
         // WebView 主框架和图片元素都渲染不了 ICO/CUR；统一转成 PNG，地址栏直链也能显示。
         com.qingfeng.browser.core.IcoProxy.response(url, page.url)?.let { return it }
         if (tab.incognito) IncognitoCleaner.hosts.add(request.url.host ?: "")
+        // 先记录媒体请求，再做广告拦截/省流量处理：即使某个媒体请求被规则误拦，
+        // 嗅探列表仍然能拿到地址，用户可换一种方式打开，而不是页面里“什么都没有”。
+        MediaSniffer.capture(page, request)
         val s = App.settings.value
         if (s.blockAds && com.qingfeng.browser.features.ads.AdBlocker.loaded()) {
             // 主文档绝不交给广告规则拦截：误杀一条主站规则时 WebView 会拿到 200 空响应，
@@ -707,6 +716,7 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
             page.errorPage = null
         }
         page.title = ""
+        MediaSniffer.clear(page)
         page.findCount = 0
         page.findActive = false
         updateSecurity(url)

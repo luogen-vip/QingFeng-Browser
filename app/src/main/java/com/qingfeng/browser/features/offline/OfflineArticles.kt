@@ -5,12 +5,14 @@ import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.AppScope
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.Toasts
+import com.qingfeng.browser.features.packer.OfflineSnapshot
 import com.qingfeng.browser.features.reader.Reader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /** 离线正文缓存：保存阅读模式提取出的标题和正文，没网时也能打开。 */
 object OfflineArticles {
@@ -20,6 +22,10 @@ object OfflineArticles {
         val url: String,
         val time: Long,
         val paragraphs: List<String>,
+        /** text=阅读模式正文；page=整页静态快照 */
+        val kind: String = "text",
+        /** page 时保存的 index.html 相对应用 files 目录的路径 */
+        val file: String = "",
     )
 
     private const val PREF = "offline_articles"
@@ -40,6 +46,8 @@ object OfflineArticles {
                 for (j in 0 until ps.length()) ps.optString(j).takeIf { it.isNotBlank() }?.let { list.add(it) }
                 out += Item(
                     o.optLong("id"), o.optString("title"), o.optString("url"), o.optLong("time"), list,
+                    o.optString("kind", "text").ifBlank { "text" },
+                    o.optString("file", ""),
                 )
             }
             out
@@ -57,6 +65,8 @@ object OfflineArticles {
                 put("url", it.url)
                 put("time", it.time)
                 put("paragraphs", JSONArray(it.paragraphs))
+                put("kind", it.kind)
+                put("file", it.file)
             })
         }
         sp().edit().putString(KEY, arr.toString()).apply()
@@ -80,12 +90,60 @@ object OfflineArticles {
         }
     }
 
+    /** 保存整页静态快照：抓取主页、样式、脚本和图片，改写成本地相对路径。 */
+    fun savePage(tabId: Int) {
+        val url = Tabs.byId(tabId)?.page?.url.orEmpty()
+        if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) {
+            Toasts.show(L("当前页面不是可缓存的网页"))
+            return
+        }
+        Toasts.show(L("正在抓取网页，完成后可在离线缓存里打开"))
+        AppScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { OfflineSnapshot.capture(url) }.getOrNull()
+            }
+            if (result == null || result.files.isEmpty() || result.files["index.html"] == null) {
+                Toasts.show(L("网页抓取失败；可以改用“离线保存正文”"))
+                return@launch
+            }
+            val id = System.currentTimeMillis()
+            val dir = File(App.ctx.filesDir, "offline_pages/$id")
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    dir.mkdirs()
+                    result.files.forEach { (name, bytes) ->
+                        val out = File(dir, name)
+                        out.parentFile?.mkdirs()
+                        out.writeBytes(bytes)
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+            if (!ok) {
+                dir.deleteRecursively()
+                Toasts.show(L("网页快照写入失败，请检查存储空间"))
+                return@launch
+            }
+            val title = Tabs.byId(tabId)?.page?.title.orEmpty().ifBlank { L("离线网页") }
+            val item = Item(id, title, url, id, emptyList(), "page", "offline_pages/$id/index.html")
+            val old = all().filterNot { it.url == url && it.title == title }
+            write(listOf(item) + old)
+            Toasts.show(L("已离线保存网页：%s").format(title.take(30)))
+        }
+    }
+
     fun remove(id: Long) {
+        deleteSnapshot(id)
         write(all().filterNot { it.id == id })
     }
 
     fun clear() {
+        all().forEach { deleteSnapshot(it.id) }
         sp().edit().remove(KEY).apply()
+    }
+
+    private fun deleteSnapshot(id: Long) {
+        runCatching { File(App.ctx.filesDir, "offline_pages/$id").deleteRecursively() }
     }
 
     private fun parse(raw: String?): Pair<String, List<String>> {

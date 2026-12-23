@@ -65,47 +65,86 @@ object Reader {
     /** 页面正文提取：按可读性给 <p> 的祖先容器打分 */
     val EXTRACTION_JS = """
 (function(){
-  var all=document.querySelectorAll('p,pre,blockquote,h1,h2,h3,li');
-  var scores={},nodes={};
-  var skipCode=!!window.__qfSkipCode;
-  for(var i=0;i<all.length;i++){
-    var el=all[i],t=(el.innerText||'').trim();
-    if(!t||t.length<20||el.closest('script,style,noscript,nav,footer,header,aside,form,button,[role="button"],time,[aria-hidden="true"],[class*="advert"],[class*="banner"],[class*="sidebar"],[class*="toolbar"]'))continue;
-    if(skipCode&&el.closest('pre,code'))continue;
-    var pts=t.length+el.querySelectorAll('a').length*0-20*(el.getElementsByTagName('a').length>t.length/25?1:0);
-    var p=el.parentElement,g=el.parentElement&&el.parentElement.parentElement;
-    if(p){scores[p]= (scores[p]||0)+pts; if(!nodes[p])nodes[p]=[];nodes[p].push(t);}
-    if(g){scores[g]= (scores[g]||0)+pts*0.5;}
-    if(el.tagName!=='P'){var s=el.textContent||'';if(!s||s.length<4)continue;}
-  }
-  var best=null,bs=0;
-  for(var k in scores){if(scores[k]>bs){bs=scores[k];best=k;}}
-  var paras=[];
-  // 打分最高的可能是 <p> 的祖父容器，nodes 里不一定有它的正文；取不到时走下面的兜底。
-  if(best&&bs>=40&&nodes[best]&&nodes[best].length){paras=nodes[best];}
-  else{
-    var body=document.body?document.body:document.documentElement;
-    var els=body.querySelectorAll('p,h1,h2,h3,li');
-    for(var j=0;j<els.length;j++){var e=els[j],tx=(e.innerText||'').replace(/\s+/g,' ').trim();if(tx.length>=2&&!e.closest('script,style,noscript')&&!(skipCode&&e.closest('pre,code')))paras.push(tx);}
-  }
-  var out=[],seen={};
-  for(var m=0;m<paras.length;m++){var s2=paras[m].replace(/\s+/g,' ').trim();if(s2&&!seen[s2]){seen[s2]=1;out.push(s2);}}
-  var total=0; for(var q=0;q<out.length;q++) total+=out[q].length;
-  if(out.length===0 || total<80){
-    // 兜底：有些站点不用 p/div 正文，直接读 body 的可见文本，保证页面上有字就能读。
-    var body=document.body?document.body:document.documentElement;
-    if(skipCode){
-      try{
-        body=body.cloneNode(true);
-        var junk=body.querySelectorAll('pre,code,nav,footer,header,aside,form,button,[role="button"]');
-        for(var z=0;z<junk.length;z++)junk[z].parentNode&&junk[z].parentNode.removeChild(junk[z]);
-      }catch(e){}
+  try{
+    var bad='script,style,noscript,nav,footer,header,aside,form,button,[role="button"],time,[aria-hidden="true"],[class*="advert"],[class*="banner"],[class*="sidebar"],[class*="toolbar"],[class*="share"],[class*="comment"],[class*="related"]';
+    function clean(t){return (t||'').replace(/\s+/g,' ').trim()}
+    function badEl(el){try{return !!(el&&el.closest&&el.closest(bad))}catch(e){return false}}
+    function directText(el){
+      var a=[];
+      for(var i=0;i<el.childNodes.length;i++){var n=el.childNodes[i];if(n.nodeType===3)a.push(n.textContent||'')}
+      return clean(a.join(' '));
     }
-    var raw=(body.innerText||body.textContent||'').split(/\n+/);
-    out=[];
-    for(var n=0;n<raw.length;n++){var t2=raw[n].replace(/\s+/g,' ').trim();if(t2.length>=2)out.push(t2);}
-  }
-  return {title:document.title||'',paragraphs:out.slice(0,4000)};
+    function meta(name){
+      var m=document.querySelector('meta[property="'+name+'"],meta[name="'+name+'"]');
+      return m?clean(m.getAttribute('content')||''):'';
+    }
+    var cands='article,main,[role="article"],.article,.post,.entry-content,.rich_media_content,#js_content,.detail-content,.markdown-body,.prose,.post-content,.article-content,.content';
+    var best=null,bestScore=0;
+    var containers=document.querySelectorAll(cands);
+    for(var ci=0;ci<containers.length;ci++){
+      var el=containers[ci];
+      if(badEl(el))continue;
+      var txt=clean(el.innerText||el.textContent||'');
+      if(txt.length<2)continue;
+      var links=el.querySelectorAll('a'),linkLen=0;
+      for(var li=0;li<links.length;li++)linkLen+=clean(links[li].innerText||links[li].textContent||'').length;
+      // 链接密度高通常是导航/推荐位；正文容器通常链接字数占比低。
+      var score=txt.length-linkLen*2-(links.length>txt.length/30?txt.length*0.5:0);
+      if(score>bestScore){bestScore=score;best=el}
+    }
+    // 没有命中常见正文容器时，按 <p> 的父容器打分。
+    if(!best){
+      var all=document.querySelectorAll('p,pre,blockquote,h1,h2,h3,li');
+      var scores={},els={};
+      for(var i=0;i<all.length;i++){
+        var e=all[i],t=clean(e.innerText||e.textContent||'');
+        if(!t||t.length<8||badEl(e))continue;
+        if(window.__qfSkipCode&&e.closest('pre,code'))continue;
+        var p=e.parentElement,g=p&&p.parentElement;
+        var pts=t.length-(e.getElementsByTagName('a').length>t.length/25?20:0);
+        if(p){scores[p]=(scores[p]||0)+pts;els[p]=p}
+        if(g){scores[g]=(scores[g]||0)+pts*0.5;els[g]=g}
+      }
+      var bk=null,bs=0;
+      for(var k in scores){if(scores[k]>bs){bs=scores[k];bk=k}}
+      if(bk&&bs>=30&&els[bk])best=els[bk];
+    }
+    var container=best||document.body||document.documentElement;
+    var blocks=container.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,pre,td,div');
+    var out=[],seen={},total=0;
+    for(var bi=0;bi<blocks.length;bi++){
+      var b=blocks[bi];
+      if(badEl(b))continue;
+      if(window.__qfSkipCode&&b.closest('pre,code'))continue;
+      var t2;
+      if(b.tagName==='DIV'){
+        // div.innerText 会把整段子内容重复一遍，只取它的直接文本节点。
+        t2=directText(b);
+      }else{
+        t2=clean(b.innerText||b.textContent||'');
+      }
+      if(t2.length<2)continue;
+      if(seen[t2])continue;
+      seen[t2]=1;
+      out.push(t2.length>5000?t2.slice(0,5000):t2);
+      total+=t2.length;
+    }
+    // 正文容器抽取太少时，退回整页可见文本，宁可多读一点也不能漏掉正文。
+    if(out.length===0){
+      var body=document.body?document.body:document.documentElement;
+      if(window.__qfSkipCode){
+        try{
+          body=body.cloneNode(true);
+          var junk=body.querySelectorAll('pre,code,nav,footer,header,aside,form,button,[role="button"]');
+          for(var z=0;z<junk.length;z++)junk[z].parentNode&&junk[z].parentNode.removeChild(junk[z]);
+        }catch(e){}
+      }
+      var raw=(body.innerText||body.textContent||'').split(/\n+/);
+      for(var n=0;n<raw.length;n++){var tt=clean(raw[n]);if(tt.length>=2&&!seen[tt]){seen[tt]=1;out.push(tt);total+=tt.length}}
+    }
+    var title=meta('og:title')||meta('twitter:title')||clean(document.title||'')||'';
+    return {title:title,paragraphs:out.slice(0,6000)};
+  }catch(e){return {title:'',paragraphs:[]}}
 })()
 """.trimIndent()
 

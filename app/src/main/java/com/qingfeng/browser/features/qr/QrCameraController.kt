@@ -122,6 +122,15 @@ class QrCameraController(
         val matrix = Matrix()
         val cx = textureView.width / 2f
         val cy = textureView.height / 2f
+        // 旋转后传感器的 16:9 画面会变成 9:16，必须按旋转后的尺寸做中心裁切放大；
+        // 只旋转不缩放时，部分机型会把画面拉伸/压缩，竖着的二维码看起来就是横的。
+        val rotated = relative % 180 != 0
+        val contentW = if (rotated) previewSize.height.toFloat() else previewSize.width.toFloat()
+        val contentH = if (rotated) previewSize.width.toFloat() else previewSize.height.toFloat()
+        if (contentW > 0f && contentH > 0f) {
+            val scale = maxOf(textureView.width.toFloat() / contentW, textureView.height.toFloat() / contentH)
+            if (scale > 0f) matrix.postScale(scale, scale, cx, cy)
+        }
         if (relative != 0) matrix.postRotate(relative.toFloat(), cx, cy)
         if (lensFacing == CameraCharacteristics.LENS_FACING_FRONT) matrix.postScale(-1f, 1f, cx, cy)
         textureView.setTransform(matrix)

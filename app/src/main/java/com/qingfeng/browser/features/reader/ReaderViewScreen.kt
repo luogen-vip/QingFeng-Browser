@@ -1,6 +1,5 @@
 package com.qingfeng.browser.features.reader
 
-import android.content.Intent
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -33,13 +32,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
 import com.qingfeng.browser.browser.Tabs
 import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.Router
 import com.qingfeng.browser.core.Toasts
 import com.qingfeng.browser.core.shareText
+import com.qingfeng.browser.features.downloads.Downloads
 import com.qingfeng.browser.ui.ActionBar
 import com.qingfeng.browser.ui.BtnStyle
 import com.qingfeng.browser.ui.EmptyView
@@ -251,19 +250,19 @@ private fun parseExtraction(raw: String?): ReaderPage {
 
 private fun exportReader(title: String, body: String) {
     val name = title.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").take(40).ifBlank { "reader" }
-    val file = File(App.ctx.filesDir, "$name.txt")
     try {
+        val file = File(App.ctx.filesDir, "$name.txt")
         file.writeText(body)
-        val uri = FileProvider.getUriForFile(App.ctx, "${App.ctx.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TEXT, body)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // 下载图标就应该是“保存文件”，不能弹出系统分享面板。
+        // 写到下载目录后由下载管理统一展示/打开；失败才退回分享文字。
+        val id = Downloads.saveLocalFile(file, "$name.txt", "text/plain")
+        if (id > 0) {
+            Toasts.show(L("已保存到下载：%s").format("$name.txt"))
+            return
         }
-        App.ctx.startActivity(Intent.createChooser(intent, L("导出阅读正文")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Toasts.show(L("保存失败，已改为分享文字"))
     } catch (_: Exception) {
-        Toasts.show(L("导出失败，已改为直接分享文字"))
-        shareText(App.ctx, body)
+        Toasts.show(L("保存失败，已改为分享文字"))
     }
+    shareText(App.ctx, body)
 }

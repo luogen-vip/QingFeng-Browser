@@ -138,6 +138,6 @@ fun QrScreen(args: Map<String, String>) {
     }
 
     result?.let { payload ->
-        QrResultDialog(payload, onDismiss = { result = null }, onOpenUrl = { Router.pop() })
+        QrResultDialog(payload, onDismiss = { result = null }, onOpenUrl = { Router.clear() })
     }
 }

@@ -7,7 +7,7 @@ import org.json.JSONObject
  *
  * WebView 的原生全屏 custom view 只是把 <video> 挪到一个新容器，
  * 原生播放条会自己隐藏，返回/画中画按钮也没法由壳统一控制。
- * 这里用页面里的第一个“正在播放/最大的 video”作为目标，
+ * 这里用页面里的“正在播放/可见面积最大的 video”作为目标，
  * 通过 evaluateJavascript 做播放、暂停、进度、音量、倍速与地址嗅探。
  */
 data class VideoState(
@@ -25,21 +25,63 @@ data class VideoState(
 
 object VideoControls {
 
-    private const val FIND = "(function(){try{var vs=Array.prototype.slice.call(document.querySelectorAll('video'));" +
-        "if(!vs.length)return null;var v=null;for(var i=0;i<vs.length;i++){if(!vs[i].paused&&!vs[i].ended){v=vs[i];break}}" +
-        "if(!v){for(var j=0;j<vs.length;j++){if(vs[j].readyState>0){v=vs[j];break}}}" +
-        "return v||vs[0]||null}catch(e){return null}})()"
+    /**
+     * 优先取系统全屏元素；否则先找正在播放的视频，再按可见面积从大到小找。
+     * 这样页面角落的广告视频不会抢走全屏控制条。
+     */
+    private val FIND = """
+(function(){
+  try{
+    var fs=document.fullscreenElement;
+    if(fs&&fs.tagName==='VIDEO')return fs;
+    var vs=Array.prototype.slice.call(document.querySelectorAll('video'));
+    if(!vs.length)return null;
+    var best=null,bs=-1;
+    for(var i=0;i<vs.length;i++){
+      var v=vs[i];
+      var r=(v.getBoundingClientRect?v.getBoundingClientRect():{width:0,height:0});
+      var area=(r.width||0)*(r.height||0);
+      if(!v.paused&&!v.ended&&v.readyState>0&&area>=bs){best=v;bs=area}
+    }
+    if(best)return best;
+    for(var j=0;j<vs.length;j++){
+      var w=vs[j];
+      var rr=(w.getBoundingClientRect?w.getBoundingClientRect():{width:0,height:0});
+      var ar=(rr.width||0)*(rr.height||0);
+      if(w.readyState>0&&ar>=bs){best=w;bs=ar}
+    }
+    return best||vs[0]||null;
+  }catch(e){return null}
+})()
+""".trimIndent()
 
     fun query(): String = "(function(){try{var v=$FIND;if(!v)return '{\"has\":false}';" +
         "return JSON.stringify({has:true,paused:!!v.paused,time:v.currentTime||0," +
         "duration:isFinite(v.duration)?v.duration:0,volume:v.volume,muted:!!v.muted,rate:v.playbackRate||1})" +
         "}catch(e){return '{\"has\":false}'}})()"
 
-    fun playPause(): String = action("if(v.paused){v.play()}else{v.pause()}")
-    fun seek(ratio: Float): String = action("try{v.currentTime=Math.max(0,Math.min(1,$ratio))*(isFinite(v.duration)?v.duration:0)}catch(e){}")
+    /** 全屏时关掉网页自带控制条，避免和青枫的控制层叠成两层进度条/两个暂停键。 */
+    fun setControls(on: Boolean): String =
+        action("try{v.controls=${if (on) "true" else "false"}}catch(e){}")
+
+    fun playPause(): String = action("if(v.paused){var p=v.play();if(p&&p.catch)p.catch(function(){})}else{v.pause()}")
+
+    fun seek(ratio: Float): String =
+        action("try{v.currentTime=Math.max(0,Math.min(1,$ratio))*(isFinite(v.duration)?v.duration:0)}catch(e){}")
+
     fun setRate(rate: Float): String = action("try{v.playbackRate=$rate}catch(e){}")
-    fun setMuted(muted: Boolean): String = action("try{v.muted=${if (muted) "true" else "false"}}catch(e){}")
-    fun setVolume(volume: Float): String = action("try{v.volume=Math.max(0,Math.min(1,$volume));v.muted=false}catch(e){}")
+
+    /**
+     * 取消静音时如果音量被拖到 0，系统会保持无声，用户就会看到“已经取消静音但没声音”。
+     * 这里在取消静音的同时把 0 音量恢复为 1，保证按钮状态和实际声音一致。
+     */
+    fun setMuted(muted: Boolean): String {
+        val m = if (muted) "true" else "false"
+        return action("try{v.muted=$m;if(!v.muted&&v.volume===0)v.volume=1}catch(e){}")
+    }
+
+    fun setVolume(volume: Float): String =
+        action("try{v.volume=Math.max(0,Math.min(1,$volume));if(v.volume>0)v.muted=false}catch(e){}")
 
     fun url(): String = "(function(){try{var v=$FIND;if(!v)return '';var u=v.currentSrc||v.src||'';" +
         "if(!u){var s=v.querySelector('source');if(s)u=s.src||s.getAttribute('src')||''}" +
