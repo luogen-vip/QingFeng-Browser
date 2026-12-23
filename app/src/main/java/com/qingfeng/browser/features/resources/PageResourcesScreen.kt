@@ -117,7 +117,11 @@ fun PageResourcesScreen(args: Map<String, String>) {
         }
         list.forEach { item ->
             if (tab == 0) Downloads.saveImage(item.url, Http.ua(), d.url, quiet = true)
-            else Downloads.submit(item.url, Http.ua(), null, null, d.url, skipConfirm = true, allowExternal = false, quiet = true)
+            else Downloads.submit(
+                item.url, Http.ua(), null,
+                if (tab == 3) Downloads.mediaMime(item.url, true) else Downloads.mediaMime(item.url),
+                d.url, skipConfirm = true, allowExternal = false, quiet = true,
+            )
         }
         Toasts.show(L("已开始下载 %d 个文件").format(list.size))
     }
@@ -258,8 +262,10 @@ private fun ImageList(d: PageResources.Data, list: List<PageResources.Item>) {
             SettingGroup {
                 Row(
                     Modifier.fillMaxWidth().tap {
-                        if (PageResources.downloadable(item.url)) ImageViewer.open(item.url, d.url)
-                        else Toasts.show(L("内嵌图片不能单独预览，可复制地址"))
+                        if (PageResources.downloadable(item.url)) {
+                            val gallery = list.map { it.url }.filter { PageResources.downloadable(it) }
+                            ImageViewer.openGallery(gallery, d.url, gallery.indexOf(item.url).coerceAtLeast(0))
+                        } else Toasts.show(L("内嵌图片不能单独预览，可复制地址"))
                     }.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -360,7 +366,10 @@ private fun MediaList(d: PageResources.Data, itemsList: List<PageResources.Item>
                     }, size = 34.dp, iconSize = 18.dp)
                     QIconButton("download", {
                         if (PageResources.downloadable(item.url) && !item.url.contains(".m3u8", true)) {
-                            Downloads.submit(item.url, Http.ua(), null, null, d.url, skipConfirm = true)
+                            Downloads.submit(
+                                item.url, Http.ua(), null, Downloads.mediaMime(item.url),
+                                d.url, skipConfirm = true,
+                            )
                         } else if (item.url.contains(".m3u8", true)) {
                             Toasts.show(L("HLS 播放列表不能直接下载，可复制地址用播放器打开"))
                         } else Toasts.show(L("这个地址不能直接下载"))

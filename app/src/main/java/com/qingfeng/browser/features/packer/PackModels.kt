@@ -19,6 +19,14 @@ data class PackNav(
 @Serializable
 data class PackConfig(
     var url: String = "",
+    /** url=在线地址；html=粘贴/导入 HTML；zip=本地网页压缩包 */
+    var sourceMode: String = "url",
+    var localHtml: String = "",
+    var localZipPath: String = "",
+    /** 本地 HTML/ZIP 模式可选的云端热更新 ZIP 地址；启动时静默检查并替换。 */
+    var hotUpdateUrl: String = "",
+    /** 网址模式：每次回到前台超过 30 秒自动刷新，拿到网页最新内容 */
+    var autoRefresh: Boolean = false,
     var appName: String = "",
     /** 名称是否仍由网页信息自动填充；用户手改后为 false，避免重新抓取覆盖。 */
     var nameAuto: Boolean = true,

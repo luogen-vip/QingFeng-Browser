@@ -61,17 +61,51 @@ object PackEngine {
             val manifest = PackManifest.build(cfg, meta)
 
             var offlineFiles: Map<String, ByteArray> = emptyMap()
-            if (cfg.offline) {
+            var offlineOk = false
+            val localMode = cfg.sourceMode == "html" || cfg.sourceMode == "zip"
+            if (localMode) {
+                onProgress(PackProgress("读取本地网页", 28, if (cfg.sourceMode == "zip") "解压 ZIP 离线包" else "写入 HTML 页面"))
+                offlineFiles = if (cfg.sourceMode == "zip") {
+                    unzipLocal(File(cfg.localZipPath))
+                } else {
+                    val html = if (cfg.url.startsWith("http")) {
+                        // 粘贴的 HTML 可能用相对图片/样式地址；给出 base 后仍能按原站加载。
+                        cfg.localHtml.replaceFirst(
+                            Regex("<head[^>]*>", RegexOption.IGNORE_CASE),
+                            "<head><base href=\"${cfg.url}\">",
+                        )
+                    } else cfg.localHtml
+                    mapOf("index.html" to html.toByteArray(Charsets.UTF_8))
+                }
+                if (offlineFiles["index.html"] == null) {
+                    throw PackBuildException("本地网页缺少 index.html，请把首页命名为 index.html")
+                }
+                offlineOk = true
+            } else if (cfg.offline) {
                 onProgress(PackProgress("抓取离线资源", 28, "抓取首页、样式、脚本与图片"))
-                val snap = OfflineSnapshot.capture(cfg.url) { p ->
+                // 带上浏览器当前的 Cookie：登录页/需要会话的页面直接匿名请求经常只能拿到空壳，
+                // 这就是“勾了离线资源后打包出来一片白”的主要原因之一。
+                val cookie = runCatching {
+                    android.webkit.CookieManager.getInstance().getCookie(cfg.url)
+                }.getOrNull()
+                val snap = OfflineSnapshot.capture(cfg.url, cookie = cookie, referer = cfg.url) { p ->
                     onProgress(PackProgress("抓取离线资源", 28 + (p * 16 / 100), "已抓取 ${p.coerceAtMost(99)}%"))
                 }
-                if (snap.files.isEmpty()) throw PackBuildException("离线抓取失败：页面没有返回可保存的内容")
-                offlineFiles = snap.files
+                val index = snap.files["index.html"]
+                // 只有首页、没有样式/脚本/图片，且抓取过程中有大量失败时，本地快照大概率是残缺的：
+                // 与其生成一个打开就白屏的 APK，不如自动回退到网址模式，保证应用能正常打开。
+                offlineOk = index != null && index.size > 400 &&
+                    !(snap.files.size <= 1 && snap.skipped > 2)
+                if (offlineOk) {
+                    offlineFiles = snap.files
+                } else {
+                    onProgress(PackProgress("离线抓取不完整", 44, "已自动回退为网址模式，应用启动仍会加载在线页面"))
+                }
             }
 
             onProgress(PackProgress("写入配置", 46, "生成原生壳配置"))
-            val configJson = buildConfigJson(cfg)
+            // 离线快照不完整时不能把 offline=true 写进壳配置，否则壳会去加载残缺的 index.html。
+            val configJson = buildConfigJson(cfg, offlineOk)
             val replacements = HashMap<String, ByteArray>()
             replacements.putAll(iconFiles)
             // 模板的 resources.arsc 固定是旧包名；部分安装器会因此判解析失败。
@@ -89,7 +123,7 @@ object PackEngine {
                 splashBytes(cfg.splashPath)?.let { additions["assets/qf/splash.png"] = it }
             }
             // 确保模板里没有旧配置文件时也能写入
-            if (cfg.offline) additions["assets/qf/offline/index.html"] =
+            if (offlineOk) additions["assets/qf/offline/index.html"] =
                 offlineFiles["index.html"] ?: throw PackBuildException("离线首页缺失")
 
             onProgress(PackProgress("重打 APK", 56, "替换资源并压缩"))
@@ -152,6 +186,8 @@ object PackEngine {
             record.signingLabel = key.label
             record.signingCertSha256 = sign.certSha256
             record.buildType = cfg.buildType
+            // 回退网址模式后同步记录，避免工作台还显示“离线抓取已开启”但实际没有离线内容。
+            if (!offlineOk) record.config = record.config.copy(offline = false)
             record.status = "built"
             record.error = ""
             record
@@ -165,10 +201,34 @@ object PackEngine {
         }
     }
 
+    /** 解压本地 ZIP；拒绝 ../ 路径穿越，限制总大小，只保留网页资源。 */
+    private fun unzipLocal(zipFile: File): Map<String, ByteArray> {
+        if (!zipFile.exists()) throw PackBuildException("本地 ZIP 文件不存在")
+        val out = LinkedHashMap<String, ByteArray>()
+        var total = 0L
+        java.util.zip.ZipFile(zipFile).use { zip ->
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val e = entries.nextElement()
+                if (e.isDirectory) continue
+                val name = e.name.replace('\\', '/').removePrefix("/")
+                if (name.contains("..") || name.startsWith("__MACOSX/")) continue
+                val bytes = zip.getInputStream(e).use { it.readBytes() }
+                total += bytes.size
+                if (total > 80L * 1024 * 1024) throw PackBuildException("ZIP 解压后超过 80MB，请精简资源")
+                out[name] = bytes
+            }
+        }
+        if (out.isEmpty()) throw PackBuildException("ZIP 是空的")
+        return out
+    }
+
     fun validate(cfg: PackConfig) {
-        if (!cfg.url.startsWith("http://") && !cfg.url.startsWith("https://")) {
+        if (cfg.sourceMode == "url" && !cfg.url.startsWith("http://") && !cfg.url.startsWith("https://")) {
             throw PackBuildException("网页地址必须以 http:// 或 https:// 开头")
         }
+        if (cfg.sourceMode == "html" && cfg.localHtml.isBlank()) throw PackBuildException("请粘贴或导入 HTML 代码")
+        if (cfg.sourceMode == "zip" && (!File(cfg.localZipPath).exists())) throw PackBuildException("请选择本地 ZIP 文件")
         if (!validPackage(cfg.packageName)) throw PackBuildException("包名格式不正确，例如 com.example.app")
         if (cfg.appName.isBlank()) throw PackBuildException("应用名称不能为空")
         if (cfg.versionCode !in 1..2_100_000_000) throw PackBuildException("版本号必须在 1 到 2100000000 之间")
@@ -226,7 +286,7 @@ object PackEngine {
         )
     }
 
-    private fun buildConfigJson(cfg: PackConfig): String {
+    private fun buildConfigJson(cfg: PackConfig, offline: Boolean): String {
         val o = JSONObject()
         o.put("appName", cfg.appName)
         o.put("packageName", cfg.packageName)
@@ -259,7 +319,9 @@ object PackEngine {
         o.put("downloads", cfg.downloads)
         o.put("externalBrowser", cfg.externalBrowser)
         o.put("nativeDialogs", cfg.nativeDialogs)
-        o.put("offline", cfg.offline)
+        o.put("offline", offline)
+        o.put("autoRefresh", cfg.autoRefresh)
+        o.put("hotUpdateUrl", cfg.hotUpdateUrl)
         val nav = JSONArray()
         val list = cfg.bottomNav.filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
             .ifEmpty { listOf(PackNav("主页", cfg.url)) }

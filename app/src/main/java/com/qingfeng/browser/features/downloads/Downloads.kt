@@ -195,6 +195,36 @@ object Downloads {
         android.webkit.CookieManager.getInstance().getCookie(url) ?: ""
     } catch (_: Exception) { "" }
 
+    /** 媒体地址没有扩展名时，按分类补一个能播放的 MIME，避免落成 .bin。 */
+    internal fun mediaMime(url: String, audio: Boolean = false): String {
+        val u = url.lowercase()
+        return when {
+            u.contains(".m3u8") -> "application/vnd.apple.mpegurl"
+            u.contains(".mpd") -> "application/dash+xml"
+            u.contains(".webm") -> "video/webm"
+            u.contains(".mov") -> "video/quicktime"
+            u.contains(".mp3") -> "audio/mpeg"
+            u.contains(".m4a") -> "audio/mp4"
+            u.contains(".aac") -> "audio/aac"
+            u.contains(".flac") -> "audio/flac"
+            u.contains(".wav") -> "audio/wav"
+            u.contains(".ogg") -> "audio/ogg"
+            audio -> "audio/mpeg"
+            else -> "video/mp4"
+        }
+    }
+
+    /** GitHub 直链的加速镜像候选；非 GitHub 链接返回空列表。 */
+    internal fun githubMirrors(url: String): List<String> {
+        if (!url.contains("github.com/") && !url.contains("raw.githubusercontent.com/")) return emptyList()
+        return listOf(
+            "https://ghproxy.net/$url",
+            "https://gh-proxy.com/$url",
+            "https://ghfast.top/$url",
+            "https://mirror.ghproxy.com/$url",
+        ).distinct()
+    }
+
     // ---------------------------------------------------------------- 文件名
 
     private val badChars = Regex("[\\\\/:*?\"<>|\\x00-\\x1F]")
@@ -280,7 +310,11 @@ object Downloads {
         }
         val now = System.currentTimeMillis()
         val t = DownloadTask(id, url, name, "", mime, 0, 0, DownloadTask.STATUS_WAITING, "", referer ?: "", now, 0, source)
-        addTask(t, TaskExtra(cookies, tree, userAgent ?: "", mirrors.distinct().filter { it != url }))
+        // GitHub Release / 源码直链在国内经常被限速或断连：自动带一组加速镜像，
+        // 直连失败时由 DownloadTransfer 自动切下一条，不需要用户手动重试。
+        val allMirrors = (if (mirrors.isEmpty()) githubMirrors(url) else mirrors)
+            .distinct().filter { it != url }
+        addTask(t, TaskExtra(cookies, tree, userAgent ?: "", allMirrors))
         if (skipConfirm) {
             if (!quiet) Toasts.show(L("开始下载：%s").format(name))
             startService()

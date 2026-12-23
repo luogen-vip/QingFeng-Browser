@@ -38,6 +38,8 @@ import com.qingfeng.browser.core.Router
 import com.qingfeng.browser.core.fmtTime
 import com.qingfeng.browser.core.shareText
 import com.qingfeng.browser.ui.ActionBar
+import com.qingfeng.browser.ui.ConfirmDialog
+import com.qingfeng.browser.browser.SiteIcon
 import com.qingfeng.browser.ui.BtnStyle
 import com.qingfeng.browser.ui.Divider
 import com.qingfeng.browser.ui.EmptyView
@@ -55,13 +57,12 @@ import java.io.File
 fun OfflinePagesScreen() {
     val c = colors()
     var items by remember { mutableStateOf(OfflineArticles.all()) }
+    var clearAsk by remember { mutableStateOf(false) }
+    var deleteAsk by remember { mutableStateOf<OfflineArticles.Item?>(null) }
     BackHandler { Router.pop() }
     Column(Modifier.fillMaxSize()) {
         ActionBar(L("离线正文 / 网页缓存"), { Router.pop() }) {
-            if (items.isNotEmpty()) QIconButton("trash", {
-                OfflineArticles.clear()
-                items = emptyList()
-            }, tint = c.sub)
+            if (items.isNotEmpty()) QIconButton("trash", { clearAsk = true }, tint = c.sub)
         }
         if (items.isEmpty()) {
             EmptyView(L("还没有离线缓存；在网页“更多”里选择“离线保存正文”或“离线保存网页”"), icon = "storage")
@@ -76,28 +77,54 @@ fun OfflinePagesScreen() {
                                 Router.push("offline_reader", mapOf("id" to item.id.toString()))
                             }
                         }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(if (item.kind == "page") "globe" else "file_text", tint = c.primary, size = 24.dp)
-                            Spacer(Modifier.width(12.dp))
+                            // 站点头像 + 类型图标：一眼区分是哪个网站、缓存的是正文还是整页网页。
+                            SiteIcon(item.url, 30.dp, radius = 8.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Icon(if (item.kind == "page") "globe" else "file_text", tint = c.primary, size = 20.dp)
+                            Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 QText(item.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2)
                                 Spacer(Modifier.height(3.dp))
                                 QText(item.url, color = c.sub, fontSize = 11.sp, maxLines = 1)
                                 QText(
-                                    if (item.kind == "page") fmtTime(item.time) + " · " + L("网页快照")
-                                    else fmtTime(item.time) + " · " + L("%d 段").format(item.paragraphs.size),
+                                    if (item.kind == "page") L("网页快照") + " · " + fmtTime(item.time)
+                                    else L("正文") + " · " + L("%d 段").format(item.paragraphs.size) + " · " + fmtTime(item.time),
                                     color = c.sub, fontSize = 11.sp,
                                 )
                             }
-                            QIconButton("trash", {
-                                OfflineArticles.remove(item.id)
-                                items = OfflineArticles.all()
-                            }, size = 34.dp, iconSize = 18.dp)
+                            QIconButton("trash", { deleteAsk = item }, size = 34.dp, iconSize = 18.dp)
                         }
                     }
                 }
                 item { Spacer(Modifier.height(20.dp)) }
             }
         }
+    }
+    if (clearAsk) ConfirmDialog(
+        title = L("清空离线缓存"),
+        message = L("会删除全部离线正文和网页快照，删除后不可恢复。确定清空吗？"),
+        confirmText = L("清空"),
+        danger = true,
+        onConfirm = {
+            OfflineArticles.clear()
+            items = emptyList()
+            clearAsk = false
+        },
+        onDismiss = { clearAsk = false },
+    )
+    deleteAsk?.let { item ->
+        ConfirmDialog(
+            title = L("删除离线缓存"),
+            message = item.title + "\n" + L("删除后不可恢复。"),
+            confirmText = L("删除"),
+            danger = true,
+            onConfirm = {
+                OfflineArticles.remove(item.id)
+                items = OfflineArticles.all()
+                deleteAsk = null
+            },
+            onDismiss = { deleteAsk = null },
+        )
     }
 }
 
@@ -149,7 +176,8 @@ fun OfflinePageScreen(args: Map<String, String>) {
     val file = remember(item?.file) { item?.file?.takeIf { it.isNotBlank() }?.let { File(App.ctx.filesDir, it) } }
     val web = remember(id) {
         WebView(ctx).apply {
-            settings.javaScriptEnabled = true
+            // 离线快照保存的是已经渲染完成的 DOM，关闭脚本避免站点脚本把内容清空或重新请求网络。
+            settings.javaScriptEnabled = false
             settings.domStorageEnabled = true
             settings.allowFileAccess = true
             settings.allowFileAccessFromFileURLs = true

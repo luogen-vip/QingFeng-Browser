@@ -25,6 +25,29 @@ class PackEngineTest {
     }
 
     @Test
+    fun validateSupportsLocalHtmlAndZipModes() {
+        val base = PackEngine.defaultConfig("", "本地网页").copy(
+            appName = "本地网页",
+            packageName = "com.qingfeng.test.local",
+        )
+        PackEngine.validate(base.copy(sourceMode = "html", localHtml = "<h1>你好</h1>"))
+        PackEngine.validate(base.copy(sourceMode = "zip", localZipPath = File("/tmp/not-there.zip").absolutePath)
+            .let { it.copy(localZipPath = File("/tmp/qf-pack-test.zip").apply { writeText("x") }.absolutePath) })
+        var htmlError = ""
+        runCatching { PackEngine.validate(base.copy(sourceMode = "html", localHtml = " ")) }
+            .onFailure { htmlError = it.message.orEmpty() }
+        assertTrue(htmlError.contains("HTML"))
+        var zipError = ""
+        runCatching { PackEngine.validate(base.copy(sourceMode = "zip", localZipPath = "/tmp/qf-no-such.zip")) }
+            .onFailure { zipError = it.message.orEmpty() }
+        assertTrue(zipError.contains("ZIP"))
+        var urlError = ""
+        runCatching { PackEngine.validate(base.copy(sourceMode = "url", url = "example.com")) }
+            .onFailure { urlError = it.message.orEmpty() }
+        assertTrue(urlError.contains("http"))
+    }
+
+    @Test
     fun fullBuildEndToEnd() = runBlocking {
         val ctx = RuntimeEnvironment.getApplication()
         PackStore.init(ctx)

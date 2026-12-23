@@ -40,7 +40,12 @@ import kotlin.math.roundToInt
 
 /** 图片预览：双指缩放、拖动、双击在“适应屏幕 / 2.5 倍”间切换；大图按区域采样解码 */
 @Composable
-fun ImagePreview(path: String, onLongPress: (() -> Unit)? = null) {
+fun ImagePreview(
+    path: String,
+    onLongPress: (() -> Unit)? = null,
+    onSwipeLeft: (() -> Unit)? = null,
+    onSwipeRight: (() -> Unit)? = null,
+) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         var decoder by remember { mutableStateOf<BitmapRegionDecoder?>(null) }
         var whole by remember { mutableStateOf<Bitmap?>(null) }
@@ -126,16 +131,42 @@ fun ImagePreview(path: String, onLongPress: (() -> Unit)? = null) {
                         }
                     })
                 }
-                .pointerInput(imgW, imgH, cw, ch) {
+                .pointerInput(imgW, imgH, cw, ch, onSwipeLeft, onSwipeRight) {
+                    var swipeX = 0f
                     detectTransformGestures { _, p, z, _ ->
                         if (imgW == 0) return@detectTransformGestures
+                        // 适应屏幕时，单指左右滑切换上一张/下一张；放大后才用于拖动图片。
+                        if (scale <= 1.01f && kotlin.math.abs(p.x) > kotlin.math.abs(p.y)) {
+                            swipeX += p.x
+                            if (swipeX > 70f) {
+                                swipeX = 0f
+                                onSwipeLeft?.invoke()
+                            } else if (swipeX < -70f) {
+                                swipeX = 0f
+                                onSwipeRight?.invoke()
+                            }
+                            return@detectTransformGestures
+                        }
+                        swipeX = 0f
                         scale = (scale * z).coerceIn(1f, 8f)
                         pan = clampPan(pan * z + p)
                     }
                 },
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                drawRect(Color.Black)
+                // 透明 PNG/SVG 图标在纯黑背景上会“隐身”；换成浅灰棋盘格，
+                // 不透明图片仍然完全按原图显示，正常图片不受影响。
+                drawRect(Color(0xFFEDF1F5))
+                val cell = 24f
+                var yy = 0f
+                var row = 0
+                while (yy < size.height) {
+                    if (row % 2 == 0) {
+                        drawRect(Color(0xFFDCE3EA), topLeft = Offset(0f, yy), size = androidx.compose.ui.geometry.Size(size.width, cell))
+                    }
+                    yy += cell
+                    row++
+                }
                 val b = whole
                 if (b != null && !b.isRecycled) {
                     drawImage(b.asImageBitmap(), dstOffset = IntOffset(((size.width - imgW * k) / 2f + pan.x).roundToInt(), ((size.height - imgH * k) / 2f + pan.y).roundToInt()), dstSize = IntSize((imgW * k).roundToInt(), (imgH * k).roundToInt()))
@@ -153,7 +184,7 @@ fun ImagePreview(path: String, onLongPress: (() -> Unit)? = null) {
                 while ((vx1 - vx0) / (sample * 2) >= size.width / 2 && (vy1 - vy0) / (sample * 2) >= size.height / 2) sample *= 2
                 val rect = Rect(vx0, vy0, vx1, vy1)
                 val bmp = try {
-                    d.decodeRegion(rect, BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.RGB_565 })
+                    d.decodeRegion(rect, BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 })
                 } catch (_: Exception) {
                     null
                 } ?: return@Canvas
@@ -180,7 +211,7 @@ fun ImagePreview(path: String, onLongPress: (() -> Unit)? = null) {
                             settings.allowFileAccess = true
                             settings.loadWithOverviewMode = true
                             settings.useWideViewPort = true
-                            setBackgroundColor(android.graphics.Color.BLACK)
+                            setBackgroundColor(android.graphics.Color.WHITE)
                             try { loadUrl(File(path).toURI().toString()) } catch (_: Exception) { }
                         }
                     },

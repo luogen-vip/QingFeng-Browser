@@ -59,6 +59,8 @@ public final class QfConfig {
     public boolean externalBrowser = false;
     public boolean nativeDialogs = true;
     public boolean offline = false;
+    public boolean autoRefresh = false;
+    public String hotUpdateUrl = "";
     public final List<NavItem> bottomNav = new ArrayList<>();
     public final List<String> permissions = new ArrayList<>();
 
@@ -100,6 +102,8 @@ public final class QfConfig {
             c.externalBrowser = o.optBoolean("externalBrowser", false);
             c.nativeDialogs = o.optBoolean("nativeDialogs", true);
             c.offline = o.optBoolean("offline", false);
+            c.autoRefresh = o.optBoolean("autoRefresh", false);
+            c.hotUpdateUrl = str(o, "hotUpdateUrl", "");
             JSONArray nav = o.optJSONArray("bottomNav");
             if (nav != null) {
                 for (int i = 0; i < nav.length() && c.bottomNav.size() < 5; i++) {

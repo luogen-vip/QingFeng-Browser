@@ -154,6 +154,17 @@ fun BrowserMenuSheet(tab: Tab) {
                             }
                         } else {
                             videoSniff = list
+                            // 网络嗅探只能给地址，用户分不清对应网页里的哪一个视频；
+                            // 再用页面 DOM 的名称/封面补一次，列表显示“标题 + 地址 + 排名”。
+                            AppScope.launch {
+                                val res = PageResources.load(tab.id) ?: return@launch
+                                val names = HashMap<String, MediaItem>()
+                                res.videos.forEach { names[it.url] = MediaItem(it.url, tab.page.url, "video", it.name, it.cover) }
+                                res.audios.forEach { names[it.url] = MediaItem(it.url, tab.page.url, "audio", it.name, it.cover) }
+                                videoSniff = videoSniff.map { m ->
+                                    names[m.url]?.let { n -> m.copy(name = n.name.ifBlank { m.name }, cover = n.cover.ifBlank { m.cover }, kind = if (m.kind == "media" || m.kind.isBlank()) n.kind else m.kind) } ?: m
+                                }
+                            }
                         }
                     }
                 }
@@ -442,8 +453,18 @@ fun BrowserMenuSheet(tab: Tab) {
     }
     if (videoSniff.isNotEmpty()) {
         val items = ArrayList<MenuEntry>()
-        videoSniff.take(10).forEachIndexed { i, item ->
-            val label = "媒体 ${i + 1} · " + (item.name.ifBlank { VideoSniffer.label(item.url) })
+        videoSniff.take(20).forEachIndexed { i, item ->
+            val kindLabel = when (item.kind) {
+                "video" -> L("视频")
+                "audio" -> L("音频")
+                "hls" -> "HLS"
+                "dash" -> "DASH"
+                "segment" -> L("分片")
+                "blob" -> "blob"
+                else -> L("媒体")
+            }
+            val ctx = item.name.ifBlank { VideoSniffer.label(item.url) }
+            val label = "$kindLabel ${i + 1} · " + ctx
             if (item.url.startsWith("http://", true) || item.url.startsWith("https://", true)) {
                 items += MenuEntry("play", L("播放/预览：%s").format(label), {
                     videoSniff = emptyList()
@@ -455,22 +476,26 @@ fun BrowserMenuSheet(tab: Tab) {
                         "referer" to item.referer.ifBlank { page.url },
                         "cover" to item.cover,
                     ))
-                })
+                }, subtitle = item.url.take(120), leadingUrl = item.referer.ifBlank { page.url })
             }
             items += MenuEntry("copy", L("复制地址：%s").format(label), {
                 copyToClipboard(App.ctx, item.url)
                 videoSniff = emptyList()
-            })
+            }, subtitle = item.url.take(120), leadingUrl = item.referer.ifBlank { page.url })
             if (item.url.startsWith("http://", true) || item.url.startsWith("https://", true)) {
                 items += MenuEntry("download", L("下载：%s").format(label), {
-                    Downloads.submit(item.url, com.qingfeng.browser.core.Http.ua(), null, null, item.referer.ifBlank { page.url })
+                    Downloads.submit(
+                        item.url, com.qingfeng.browser.core.Http.ua(), null,
+                        if (item.kind == "audio") "audio/mpeg" else "video/mp4",
+                        item.referer.ifBlank { page.url },
+                    )
                     videoSniff = emptyList()
-                })
+                }, subtitle = item.url.take(120), leadingUrl = item.referer.ifBlank { page.url })
             }
             items += MenuEntry("open_in_new", L("新标签打开：%s").format(label), {
                 Tabs.openUrl(item.url, newTab = true)
                 videoSniff = emptyList()
-            })
+            }, subtitle = item.url.take(120), leadingUrl = item.referer.ifBlank { page.url })
         }
         items += MenuEntry("close", L("关闭"), { videoSniff = emptyList() })
         ListMenu(items, onDismiss = { videoSniff = emptyList() }, title = L("嗅探到 %d 个视频/音频").format(videoSniff.size))

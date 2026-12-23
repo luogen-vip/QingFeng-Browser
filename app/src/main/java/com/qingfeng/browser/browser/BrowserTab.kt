@@ -135,6 +135,15 @@ class WebBridgeHost(private val tabId: Int, private val page: PageState) {
     }
 
     /** 网页划词条：复制选中文字（页面自身 clipboard 权限常被站点策略拦截，这里用原生剪贴板兜底）。 */
+    /** 网页 clipboard.writeText 的底座：只写剪贴板，不弹“已复制选中文字”的提示。 */
+    @android.webkit.JavascriptInterface
+    fun setClipboard(text: String) {
+        runCatching {
+            val cm = com.qingfeng.browser.core.App.ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("QingFeng", text.take(40000)))
+        }
+    }
+
     @android.webkit.JavascriptInterface
     fun copyText(text: String) {
         val clean = text.take(20000)
@@ -274,7 +283,18 @@ class WebBridgeHost(private val tabId: Int, private val page: PageState) {
             "clipboardRead" -> {
                 val id = o.optJSONObject("data")?.optString("id").orEmpty()
                 if (id.isNotBlank()) {
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    // “放行”模式不再走确认弹窗，直接读系统剪贴板返回给网页。
+                    // 之前放行时完全不注入守卫，网页仍然调用 WebView 原生 Clipboard API，
+                    // 被系统/站点策略拒绝后就一直提示“请开启浏览器剪贴板权限”。
+                    if (!com.qingfeng.browser.core.App.settings.value.clipboardPrompt) {
+                        val text = runCatching {
+                            val cm = com.qingfeng.browser.core.App.ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(com.qingfeng.browser.core.App.ctx)?.toString().orEmpty()
+                        }.getOrDefault("")
+                        evalJs("window.__qfClipResult(" +
+                            com.qingfeng.browser.core.jsString(id) + "," +
+                            com.qingfeng.browser.core.jsString(text) + ",true)")
+                    } else android.os.Handler(android.os.Looper.getMainLooper()).post {
                         UiEvents.clipboard.value = UiEvents.ClipboardReq(tab.id, id, page.host(), page.url) { text, ok ->
                             val result = if (ok) "true" else "false"
                             val js = "window.__qfClipResult(" +
@@ -518,7 +538,7 @@ object Engine {
         sb.append(VideoControls.LONG_PRESS_JS)
         sb.append(WebSocketMonitor.js(App.settings.value.blockWebSocket))
         if (App.settings.value.formDraft) sb.append(FormDraft.JS)
-        if (App.settings.value.clipboardPrompt) sb.append(ClipboardGuard.JS)
+        sb.append(ClipboardGuard.JS)
         if (Tabs.byId(page.tabId)?.muted == true) sb.append(TabAudio.js(true))
         val filter = App.settings.value.webFilter
         if (filter != "none") sb.append(PageFilter.js(filter))
@@ -542,7 +562,7 @@ object Engine {
         sb.append(VideoControls.LONG_PRESS_JS)
         sb.append(WebSocketMonitor.js(App.settings.value.blockWebSocket))
         if (App.settings.value.formDraft) sb.append(FormDraft.JS)
-        if (App.settings.value.clipboardPrompt) sb.append(ClipboardGuard.JS)
+        sb.append(ClipboardGuard.JS)
         if (Tabs.byId(page.tabId)?.muted == true) sb.append(TabAudio.js(true))
         val filter = App.settings.value.webFilter
         if (filter != "none") sb.append(PageFilter.js(filter))

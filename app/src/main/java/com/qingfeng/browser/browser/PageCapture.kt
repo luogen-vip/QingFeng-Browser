@@ -21,12 +21,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 import java.io.File
 import java.io.FileOutputStream
 
 /** 网页截图：可视区域 / 整页长截图。长截图按视口逐段 draw 后拼接，限制最大高度防止 OOM。 */
 object PageCapture {
-    private const val MAX_FULL_HEIGHT = 10000
+    private const val MAX_FULL_HEIGHT = 12000
 
     fun capture(tabId: Int, full: Boolean) {
         AppScope.launch(Dispatchers.Main) {
@@ -105,53 +106,67 @@ object PageCapture {
     }
 
     private suspend fun fullShot(wv: WebView, width: Int, viewH: Int): Bitmap? {
-        // 先试 WebView 自己保存的整页 Picture：它在软件层下能拿到整篇文档，
-        // 比逐屏 draw 更不容易出现“下面是空白”的拼接问题。
-        val picture = withContext(Dispatchers.Main) {
-            val oldLayer = wv.layerType
-            try {
-                wv.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
-                wv.capturePicture()
-            } catch (_: Exception) {
-                null
-            } finally {
-                try { wv.setLayerType(oldLayer, null) } catch (_: Exception) { }
-            }
+        // 先让页面自己报一次真实文档高度，避免 WebView.contentHeight 只算视口或漏掉内层滚动容器。
+        val jsHeight = withContext(Dispatchers.Main) {
+            evalAwait(wv, "(function(){try{var d=document.documentElement,b=document.body;" +
+                "return Math.max(d?d.scrollHeight:0,d?d.offsetHeight:0,b?b.scrollHeight:0,b?b.offsetHeight:0,window.innerHeight||0)}catch(e){return 0}})()")
         }
-        if (picture != null && picture.width > 0 && picture.height > viewH + 8) {
-            val content = picture.height.coerceAtMost(MAX_FULL_HEIGHT)
-            val out = Bitmap.createBitmap(width, content, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(out)
-            canvas.drawColor(android.graphics.Color.WHITE)
-            val scale = width.toFloat() / picture.width.toFloat()
-            canvas.save()
-            canvas.scale(scale, 1f)
-            canvas.drawPicture(picture)
-            canvas.restore()
-            return out
+        val reported = jsHeight?.toDoubleOrNull()?.toInt() ?: 0
+        val content = maxOf(wv.contentHeight, reported, viewH).coerceAtMost(MAX_FULL_HEIGHT)
+        if (content <= viewH + 8) {
+            val b = Bitmap.createBitmap(width, viewH, Bitmap.Config.ARGB_8888)
+            withContext(Dispatchers.Main) { wv.draw(Canvas(b)) }
+            return b
         }
 
-        // 回退：逐屏滚动绘制。必须临时切软件层，硬件加速层直接 draw 到 Bitmap 时
-        // 只有当前视口会真正落像素，滚到下面的内容就会变成白色空白。
-        val content = maxOf(wv.contentHeight, viewH).coerceAtMost(MAX_FULL_HEIGHT)
+        // 逐屏滚动绘制。capturePicture 在部分 WebView/内核组合上会返回“整页高度”
+        // 但只有当前视口有像素，下半部分全是空白；所以不再把它当主路径。
         val out = Bitmap.createBitmap(width, content, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
+        canvas.drawColor(android.graphics.Color.WHITE)
         val oldY = wv.scrollY
         val oldLayer = wv.layerType
         return try {
-            withContext(Dispatchers.Main) {
-                wv.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
-            }
+            withContext(Dispatchers.Main) { wv.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null) }
             var y = 0
             while (y < content) {
+                // window.scrollTo 对内层滚动容器无效，补一次“找最大可滚动元素”的兜底。
+                val scrollJs = "(function(y){try{window.scrollTo(0,y);" +
+                    "if(document.documentElement)document.documentElement.scrollTop=y;" +
+                    "if(document.body)document.body.scrollTop=y;" +
+                    "var best=null,bs=0,all=document.querySelectorAll('*');" +
+                    "for(var i=0;i<all.length;i++){var e=all[i];try{var sh=e.scrollHeight,ch=e.clientHeight;" +
+                    "if(sh>ch+8&&ch>window.innerHeight*0.35&&sh>bs){bs=sh;best=e}}catch(x){}}" +
+                    "if(best&&Math.abs((window.scrollY||0)-y)>6){best.scrollTop=y}" +
+                    "return JSON.stringify({y:window.scrollY||0,top:best?best.scrollTop:0})}catch(e){return '{}'}})($y)"
                 withContext(Dispatchers.Main) {
                     wv.scrollTo(0, y)
+                    evalAwait(wv, scrollJs)
                     wv.invalidate()
                 }
-                delay(120)
+                // 图片/懒加载/内层滚动需要时间重绘；120ms 太短会拿到上半屏的旧像素。
+                delay(if (y == 0) 260 else 420)
                 val h = minOf(viewH, content - y)
                 val tile = Bitmap.createBitmap(width, h, Bitmap.Config.ARGB_8888)
                 withContext(Dispatchers.Main) { wv.draw(Canvas(tile)) }
+                // 个别内核 scroll 后 draw 仍绘制滚动前的内容，下半屏会变成整片白。
+                // 抽样判断“几乎纯白”后，再按滚动偏移平移画布重试一次，取非白像素更多的那张。
+                if (y > 0 && nearlyBlank(tile)) {
+                    val alt = Bitmap.createBitmap(width, h, Bitmap.Config.ARGB_8888)
+                    withContext(Dispatchers.Main) {
+                        val cc = Canvas(alt)
+                        cc.translate(0f, -y.toFloat())
+                        wv.draw(cc)
+                    }
+                    if (!nearlyBlank(alt)) {
+                        canvas.drawBitmap(alt, 0f, y.toFloat(), null)
+                        alt.recycle()
+                        tile.recycle()
+                        y += h
+                        continue
+                    }
+                    alt.recycle()
+                }
                 canvas.drawBitmap(tile, 0f, y.toFloat(), null)
                 tile.recycle()
                 y += h
@@ -167,6 +182,37 @@ object PageCapture {
             }
         }
     }
+
+    /** 抽样判断 tile 是否几乎全白；用于长截图下半屏空白时换一种绘制方式重试。 */
+    private fun nearlyBlank(b: Bitmap): Boolean {
+        var light = 0
+        var total = 0
+        var y = 0
+        while (y < b.height) {
+            var x = 0
+            while (x < b.width) {
+                val p = b.getPixel(x, y)
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val bl = p and 0xFF
+                if (r > 246 && g > 246 && bl > 246) light++
+                total++
+                x += 24
+            }
+            y += 24
+        }
+        return total > 0 && light.toFloat() / total > 0.985f
+    }
+
+    /** 在主线程等待 evaluateJavascript 结果；用于长截图逐屏滚动时确认页面真的滚动了。 */
+    private suspend fun evalAwait(wv: WebView, js: String): String? =
+        kotlin.coroutines.suspendCoroutine<String?> { c ->
+            try {
+                wv.evaluateJavascript(js) { r -> c.resume(r) }
+            } catch (_: Exception) {
+                c.resume(null)
+            }
+        }
 
     /** 截图预览用的缓存文件；不写相册也能在应用内直接查看和分享。 */
     private fun savePreview(bitmap: Bitmap, name: String): File? = try {

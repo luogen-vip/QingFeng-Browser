@@ -721,7 +721,34 @@ private fun FullscreenVideo(tabId: Int) {
             } else if (text.startsWith("blob:", true) || text.startsWith("data:", true)) {
                 Toasts.show(L("这是 blob/data 流，当前 WebView 不能直接下载；可以长按视频复制地址"))
             } else {
-                Downloads.submit(text, com.qingfeng.browser.core.Http.ua(), null, null, tab.page.url)
+                // 很多视频地址是 /video?id=... 或签名直链，URL 路径没有扩展名。
+                // 不补 MIME/文件名时 URLUtil 会兜底成 downloadfile.bin，用户改后缀才能播放。
+                val lower = text.lowercase()
+                val mime = when {
+                    lower.contains(".m3u8") -> "application/vnd.apple.mpegurl"
+                    lower.contains(".webm") -> "video/webm"
+                    lower.contains(".mp3") -> "audio/mpeg"
+                    lower.contains(".m4a") -> "audio/mp4"
+                    lower.contains(".mov") -> "video/quicktime"
+                    else -> "video/mp4"
+                }
+                val ext = when {
+                    lower.contains(".m3u8") -> "m3u8"
+                    lower.contains(".webm") -> "webm"
+                    lower.contains(".mp3") -> "mp3"
+                    lower.contains(".m4a") -> "m4a"
+                    lower.contains(".mov") -> "mov"
+                    else -> "mp4"
+                }
+                val base = text.substringBefore('?').substringAfterLast('/')
+                    .substringAfterLast(':').takeIf { it.contains('.') }
+                    ?.let { com.qingfeng.browser.features.downloads.Downloads.safeName(it) }
+                    ?: "视频-${System.currentTimeMillis()}.$ext"
+                val name = if (base.contains('.')) base else "$base.$ext"
+                Downloads.submit(
+                    text, com.qingfeng.browser.core.Http.ua(), null, mime, tab.page.url,
+                    suggestedName = name,
+                )
             }
         }
     }

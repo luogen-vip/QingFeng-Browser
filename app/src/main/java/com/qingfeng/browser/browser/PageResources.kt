@@ -34,11 +34,8 @@ object PageResources {
         (function(){
           try{
             var base=location.href;
-            function abs(u){
-              try{return u?new URL(String(u),base).href:''}catch(e){return String(u||'')}
-            }
+            function abs(u){try{return u?new URL(String(u),base).href:''}catch(e){return String(u||'')}}
             function clean(s){return String(s||'').replace(/\s+/g,' ').trim()}
-            function http(u){return /^https?:\/\//i.test(u)}
             function fileName(u){
               try{
                 var p=new URL(u,base);
@@ -58,6 +55,19 @@ object PageResources {
               seen[item.url]=1;out.push(item);
             }
             function dims(w,h){return (w||0)+'×'+(h||0)}
+            function contextOf(el){
+              try{
+                var q=el;
+                for(var i=0;i<5&&q;i++){
+                  var h=q.querySelector&&q.querySelector('h1,h2,h3,h4,.title,[class*="title"]');
+                  if(h){var t=clean(h.innerText||h.textContent||'');if(t&&t.length<160)return t}
+                  var t2=clean(q.innerText||'');
+                  if(t2&&t2.length<160)return t2;
+                  q=q.parentElement;
+                }
+              }catch(e){}
+              return '';
+            }
             function coverOf(el){
               try{
                 var p=el.poster||el.getAttribute('data-poster')||el.getAttribute('data-cover')||'';
@@ -73,6 +83,24 @@ object PageResources {
               }catch(e){}
               return '';
             }
+            function srcFrom(el){
+              return el.getAttribute('data-src')||el.getAttribute('data-original')||
+                el.getAttribute('data-lazy-src')||el.currentSrc||el.src||el.getAttribute('src')||'';
+            }
+            // 开放 Shadow DOM 里的图片/视频也要扫；跨域 iframe 无法读取，交给网络嗅探。
+            function deepAll(selector){
+              var out=[];
+              function walk(root){
+                try{
+                  Array.prototype.forEach.call(root.querySelectorAll(selector),function(e){out.push(e)});
+                  Array.prototype.forEach.call(root.querySelectorAll('*'),function(e){
+                    if(e.shadowRoot)walk(e.shadowRoot);
+                  });
+                }catch(e){}
+              }
+              walk(document);
+              return out;
+            }
             var images=[],links=[],videos=[],audios=[];
             var seenI={},seenL={},seenV={},seenA={};
             function addImage(u,alt,w,h){
@@ -80,23 +108,29 @@ object PageResources {
               push(images,seenI,{url:u,text:clean(alt||''),name:nameOf(u,alt),
                 extra:dims(w,h),cover:u});
             }
-            Array.prototype.forEach.call(document.images||[],function(im){
-              var u=im.getAttribute('data-src')||im.getAttribute('data-original')||im.getAttribute('data-lazy-src')||im.currentSrc||im.src||'';
-              if(!u){var ss=im.getAttribute('srcset');if(ss)u=ss.split(',')[0].split(' ')[0];}
-              addImage(u,im.alt||im.title||'',im.naturalWidth||im.width,im.naturalHeight||im.height);
+            Array.prototype.forEach.call(deepAll('img'),function(im){
+              addImage(srcFrom(im),im.alt||im.title||'',im.naturalWidth||im.width,im.naturalHeight||im.height);
+              var ss=im.getAttribute('srcset')||im.getAttribute('data-srcset')||'';
+              if(ss){
+                var parts=ss.split(',');
+                for(var p=0;p<Math.min(2,parts.length);p++){
+                  var u=parts[p].trim().split(/\s+/)[0];
+                  if(u)addImage(u,im.alt||im.title||'',im.width,im.height);
+                }
+              }
             });
-            // 懒加载图片不在 document.images 的 currentSrc 里，单独补一次。
-            Array.prototype.forEach.call(document.querySelectorAll('img[data-src],img[data-original],img[data-lazy-src],img[data-srcset]'),function(im){
-              var u=im.getAttribute('data-src')||im.getAttribute('data-original')||im.getAttribute('data-lazy-src')||'';
-              if(!u){var ss=im.getAttribute('data-srcset');if(ss)u=ss.split(',')[0].split(' ')[0];}
-              addImage(u,im.alt||im.title||'',im.width,im.height);
+            // <picture><source srcset> 的图不在 document.images 里，单独补。
+            Array.prototype.forEach.call(deepAll('picture source'),function(s){
+              var ss=s.getAttribute('srcset')||'';
+              ss.split(',').slice(0,2).forEach(function(part){
+                var u=part.trim().split(/\s+/)[0];if(u)addImage(u,'',0,0);
+              });
             });
-            // 常见背景图也纳入，但只扫描带 background-image 的元素，不遍历整页样式。
-            Array.prototype.forEach.call(document.querySelectorAll('[style*="background-image"]'),function(el){
+            Array.prototype.forEach.call(deepAll('[style*="background-image"]'),function(el){
               var m=(el.getAttribute('style')||'').match(/url\(['"]?([^'")]+)['"]?\)/i);
               if(m&&m[1])addImage(m[1],el.getAttribute('aria-label')||'',el.clientWidth,el.clientHeight);
             });
-            Array.prototype.forEach.call(document.querySelectorAll('a[href]'),function(a){
+            Array.prototype.forEach.call(deepAll('a[href]'),function(a){
               var u=abs(a.getAttribute('href'));
               if(!u||/^(javascript|tel|sms|mailto|data):/i.test(u))return;
               if(u.length>4096)return;
@@ -104,13 +138,13 @@ object PageResources {
                 name:nameOf(u,clean(a.innerText||a.title||'')),cover:''});
             });
             function media(sel,nodeSel,out,seen,kind){
-              Array.prototype.forEach.call(document.querySelectorAll(sel),function(m){
-                var u=m.getAttribute('data-src')||m.currentSrc||m.src||m.getAttribute('src')||'';
-                var title=clean(m.title||m.getAttribute('aria-label')||m.getAttribute('data-title')||'');
+              Array.prototype.forEach.call(deepAll(sel),function(m){
+                var u=srcFrom(m);
+                var title=clean(m.title||m.getAttribute('aria-label')||m.getAttribute('data-title')||contextOf(m)||'');
                 if(u)push(out,seen,{url:abs(u),text:title,name:nameOf(u,title),
                   extra:kind,cover:coverOf(m)});
                 Array.prototype.forEach.call(m.querySelectorAll(nodeSel),function(s){
-                  var su=s.src||s.getAttribute('src')||'';
+                  var su=s.src||s.getAttribute('src')||s.getAttribute('data-src')||'';
                   if(su)push(out,seen,{url:abs(su),text:title,name:nameOf(su,title),
                     extra:kind,cover:coverOf(m)});
                 });
@@ -118,16 +152,32 @@ object PageResources {
             }
             media('video','source',videos,seenV,'视频');
             media('audio','source',audios,seenA,'音频');
+            // 已经加载过的网络资源：能补齐 CSS 背景、懒加载后插入的图片、
+            // 以及没有 <video> 标签但用 fetch/XHR 拉取的媒体直链。
+            try{
+              var es=performance.getEntriesByType('resource')||[];
+              for(var i=0;i<es.length;i++){
+                var e=es[i],n=e.name||'',it=e.initiatorType||'';
+                if(!n||!/^http/i.test(n))continue;
+                if(it==='img'||/^image\//i.test(e.contentType||'')||/\.(png|jpg|jpeg|webp|gif|avif|svg|ico)(\?|#|$)/i.test(n)){
+                  addImage(n,'',e.width||0,e.height||0);
+                }else if(it==='video'||/^video\//i.test(e.contentType||'')){
+                  push(videos,seenV,{url:n,text:'',name:nameOf(n,''),extra:'视频',cover:''});
+                }else if(it==='audio'||/^audio\//i.test(e.contentType||'')){
+                  push(audios,seenA,{url:n,text:'',name:nameOf(n,''),extra:'音频',cover:''});
+                }
+              }
+            }catch(e){}
             var text='';
             try{text=(document.body?document.body.innerText:'').slice(0,200000);}catch(e){}
             return JSON.stringify({
               title:document.title||'',
               url:base,
               text:text,
-              images:images.slice(0,300),
-              links:links.slice(0,300),
-              videos:videos.slice(0,80),
-              audios:audios.slice(0,80)
+              images:images.slice(0,800),
+              links:links.slice(0,800),
+              videos:videos.slice(0,200),
+              audios:audios.slice(0,200)
             });
           }catch(e){return '{"title":"","url":"","text":"","images":[],"links":[],"videos":[],"audios":[]}'}
         })()

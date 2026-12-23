@@ -13,6 +13,7 @@ object PackPreflight {
 
     fun inspect(ctx: Context, cfg: PackConfig): PackCheck {
         val warnings = mutableListOf<String>()
+        if (cfg.offline) warnings += "静态离线抓取只能保存首页、样式和图片；动态接口、登录态、防盗链资源抓不全时会自动回退为网址模式，不会生成白屏包。"
         if (cfg.buildType == "debug") warnings += "当前使用调试签名：可以安装测试，但不适合正式发布或覆盖已上架版本。"
         val result = runCatching {
             when {

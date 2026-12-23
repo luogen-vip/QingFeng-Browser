@@ -10,6 +10,9 @@ import com.qingfeng.browser.core.L
 import com.qingfeng.browser.core.Notifications
 import com.qingfeng.browser.core.Toasts
 import com.qingfeng.browser.core.mimeOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import okhttp3.Call
@@ -20,6 +23,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
+import java.util.concurrent.atomic.AtomicLong
 
 private val client: OkHttpClient by lazy {
     Http.client.newBuilder().callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS).build()
@@ -41,6 +46,11 @@ internal suspend fun runDownload(id: Long, active: ActiveDownload, onBytes: (Lon
             val t = Downloads.task(id) ?: return
             if (!t.running) return
             var n = part.length()
+            // 服务器支持 Range 且文件够大时，先走多线程分段；失败就无损回退到单线程续传。
+            if (round == 0 && n == 0L && multiDownload(id, active, part, onBytes)) {
+                complete = true
+                break
+            }
             if (n != t.receivedBytes) {
                 Downloads.edit(id, progressOnly = true) { it.copy(receivedBytes = n) }
                 onBytes(n)
@@ -121,6 +131,96 @@ internal suspend fun runDownload(id: Long, active: ActiveDownload, onBytes: (Lon
         val failed = t.copy(status = DownloadTask.STATUS_FAILED, error = L("下载失败：%s").format(reason))
         Downloads.edit(id) { failed }
         Downloads.notifyFail(failed)
+    }
+}
+
+/**
+ * 多线程分段下载：先探测 Range 支持，再按 8 段并发写同一个 .part 文件。
+ * 任何一段失败都会返回 false，由调用方回退到单线程；服务器不支持 Range 时也不会启动。
+ */
+private suspend fun multiDownload(id: Long, active: ActiveDownload, part: File, onBytes: (Long) -> Unit): Boolean {
+    val t = Downloads.task(id) ?: return false
+    if (!t.running) return false
+    val extra = Downloads.extra(id)
+    fun req(): Request.Builder {
+        val b = Request.Builder().url(t.url)
+            .header("User-Agent", extra.ua.ifBlank { Http.ua() })
+            .header("Accept", "*/*")
+        if (t.referer.isNotEmpty()) b.header("Referer", t.referer)
+        if (extra.cookies.isNotEmpty()) b.header("Cookie", extra.cookies)
+        return b
+    }
+    val total = try {
+        val call = client.newCall(req().header("Range", "bytes=0-0").build())
+        active.call = call
+        call.execute().use { r ->
+            val cr = r.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+            if (r.code == 206 && cr != null && cr > 0) cr else 0L
+        }
+    } catch (_: Exception) {
+        return false
+    } finally {
+        active.call = null
+    }
+    // 小于 4MB 的文件单线程更快，也避免为小文件开一堆连接。
+    if (total < 4L * 1024 * 1024 || !t.running) return false
+    val threads = ((total + 1023) / 1024 / 1024).coerceIn(2, 12)
+    val chunk = (total + threads - 1) / threads
+    val received = AtomicLong(0)
+    var lastReport = 0L
+    part.delete()
+    RandomAccessFile(part, "rw").use { it.setLength(total) }
+    Log.i("Downloads", "multi-thread $threads segments for $id, $total bytes")
+    return try {
+        coroutineScope {
+            (0 until threads).map { i ->
+                async(Dispatchers.IO) {
+                    val start = i.toLong() * chunk
+                    if (start >= total) return@async
+                    val end = minOf(total - 1, start + chunk - 1)
+                    val call = client.newCall(req().header("Range", "bytes=$start-$end").build())
+                    active.call = call
+                    try {
+                        call.execute().use { r ->
+                            if (r.code != 206) throw IOException("range ${r.code}")
+                            val body = r.body?.byteStream() ?: throw IOException("empty")
+                            RandomAccessFile(part, "rw").use { out ->
+                                out.seek(start)
+                                val buf = ByteArray(64 * 1024)
+                                var pos = start
+                                while (true) {
+                                    val n = body.read(buf)
+                                    if (n < 0) break
+                                    out.write(buf, 0, n)
+                                    pos += n
+                                    val got = received.addAndGet(n.toLong())
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastReport > 250) {
+                                        lastReport = now
+                                        onBytes(got)
+                                    }
+                                    val cur = Downloads.task(id)
+                                    if (cur == null || !cur.running) throw IOException(L("已暂停"))
+                                    currentCoroutineContext().ensureActive()
+                                }
+                                if (pos != end + 1) throw IOException("segment incomplete")
+                            }
+                        }
+                    } finally {
+                        active.call = null
+                    }
+                }
+            }.forEach { it.await() }
+            onBytes(total)
+            setTotal(id, total)
+            true
+        }
+    } catch (e: Exception) {
+        Log.w("Downloads", "multi-thread failed, fallback single", e)
+        try { part.delete() } catch (_: Exception) { }
+        Downloads.edit(id, progressOnly = true) { it.copy(receivedBytes = 0L) }
+        onBytes(0)
+        false
     }
 }
 

@@ -67,16 +67,25 @@ object Reader {
 (function(){
   try{
     var bad='script,style,noscript,nav,footer,header,aside,form,button,[role="button"],time,[aria-hidden="true"],[class*="advert"],[class*="banner"],[class*="sidebar"],[class*="toolbar"],[class*="share"],[class*="comment"],[class*="related"]';
-    function clean(t){return (t||'').replace(/\s+/g,' ').trim()}
+    function clean(t){return (t||'').replace(/[ \t\u00a0]+/g,' ').replace(/\n{3,}/g,'\n\n').trim()}
     function badEl(el){try{return !!(el&&el.closest&&el.closest(bad))}catch(e){return false}}
-    function directText(el){
-      var a=[];
-      for(var i=0;i<el.childNodes.length;i++){var n=el.childNodes[i];if(n.nodeType===3)a.push(n.textContent||'')}
-      return clean(a.join(' '));
-    }
     function meta(name){
       var m=document.querySelector('meta[property="'+name+'"],meta[name="'+name+'"]');
       return m?clean(m.getAttribute('content')||''):'';
+    }
+    function bodyText(root){
+      try{return clean((root||document.body||document.documentElement).innerText||'')}catch(e){return ''}
+    }
+    function textOf(root,skipCode){
+      var src=root||document.body||document.documentElement;
+      if(skipCode){
+        try{
+          src=src.cloneNode(true);
+          var junk=src.querySelectorAll('pre,code,nav,footer,header,aside,form,button,[role="button"]');
+          for(var z=0;z<junk.length;z++)junk[z].parentNode&&junk[z].parentNode.removeChild(junk[z]);
+        }catch(e){}
+      }
+      return bodyText(src);
     }
     var cands='article,main,[role="article"],.article,.post,.entry-content,.rich_media_content,#js_content,.detail-content,.markdown-body,.prose,.post-content,.article-content,.content';
     var best=null,bestScore=0;
@@ -88,11 +97,9 @@ object Reader {
       if(txt.length<2)continue;
       var links=el.querySelectorAll('a'),linkLen=0;
       for(var li=0;li<links.length;li++)linkLen+=clean(links[li].innerText||links[li].textContent||'').length;
-      // 链接密度高通常是导航/推荐位；正文容器通常链接字数占比低。
       var score=txt.length-linkLen*2-(links.length>txt.length/30?txt.length*0.5:0);
       if(score>bestScore){bestScore=score;best=el}
     }
-    // 没有命中常见正文容器时，按 <p> 的父容器打分。
     if(!best){
       var all=document.querySelectorAll('p,pre,blockquote,h1,h2,h3,li');
       var scores={},els={};
@@ -110,37 +117,41 @@ object Reader {
       if(bk&&bs>=30&&els[bk])best=els[bk];
     }
     var container=best||document.body||document.documentElement;
-    var blocks=container.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,td,div');
     var out=[],seen={},total=0;
+    function addLine(t){
+      t=clean(t||'');
+      if(!t||t.length<2)return;
+      if(t.length>5000)t=t.slice(0,5000);
+      var key=t.replace(/\s+/g,' ').trim();
+      if(!key||seen[key])return;
+      seen[key]=1;out.push(t);total+=t.length;
+    }
+    // 先按块提取。div/section 只在没有子块时取 innerText，
+    // 这样既不会把子段落重复一遍，也不会漏掉 <span>/<strong> 里的正文。
+    var blocks=container.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,td,th,figcaption,dd,dt,summary,div,section');
+    var blockSel='h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,td,th,figcaption,dd,dt,summary,div,section';
     for(var bi=0;bi<blocks.length;bi++){
       var b=blocks[bi];
       if(badEl(b))continue;
       if(window.__qfSkipCode&&b.closest('pre,code'))continue;
-      var t2;
-      if(b.tagName==='DIV'){
-        // div.innerText 会把整段子内容重复一遍，只取它的直接文本节点。
-        t2=directText(b);
-      }else{
-        t2=clean(b.innerText||b.textContent||'');
+      if((b.tagName==='DIV'||b.tagName==='SECTION')&&b.querySelector(blockSel)){
+        // 有子块时只保留直接文本节点；子块会按文档顺序各自提取。
+        var direct='';
+        for(var di=0;di<b.childNodes.length;di++){var dn=b.childNodes[di];if(dn.nodeType===3)direct+=(dn.textContent||'')+' '}
+        addLine(direct);
+        continue;
       }
-      if(t2.length<2)continue;
-      if(seen[t2])continue;
-      seen[t2]=1;
-      out.push(t2.length>5000?t2.slice(0,5000):t2);
-      total+=t2.length;
+      addLine(b.innerText||b.textContent||'');
     }
-    // 正文容器抽取太少时，退回整页可见文本，宁可多读一点也不能漏掉正文。
-    if(out.length===0){
-      var body=document.body?document.body:document.documentElement;
-      if(window.__qfSkipCode){
-        try{
-          body=body.cloneNode(true);
-          var junk=body.querySelectorAll('pre,code,nav,footer,header,aside,form,button,[role="button"]');
-          for(var z=0;z<junk.length;z++)junk[z].parentNode&&junk[z].parentNode.removeChild(junk[z]);
-        }catch(e){}
-      }
-      var raw=(body.innerText||body.textContent||'').split(/\n+/);
-      for(var n=0;n<raw.length;n++){var tt=clean(raw[n]);if(tt.length>=2&&!seen[tt]){seen[tt]=1;out.push(tt);total+=tt.length}}
+    // 再按当前容器的真实换行补一遍：覆盖 <span>、行内链接、列表里的短行，
+    // 以及块选择器没有命中的内容。innerText 会保留段落换行，不会把全文挤成一句。
+    var lines=(container.innerText||'').split(/\n+/);
+    for(var n=0;n<lines.length;n++)addLine(lines[n]);
+    // 正文容器明显小于整页时，补上页面其余可读文字（例如文章正文+图注+页面说明）。
+    var full=textOf(document.body,window.__qfSkipCode);
+    if(total < full.length*0.45){
+      var more=full.split(/\n+/);
+      for(var m=0;m<more.length;m++)addLine(more[m]);
     }
     var title=meta('og:title')||meta('twitter:title')||clean(document.title||'')||'';
     return {title:title,paragraphs:out.slice(0,6000)};
@@ -172,7 +183,7 @@ object Reader {
     if(bar)return bar;
     bar=document.createElement('div');
     bar.id='qf-reader-bar';
-    bar.style.cssText='position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:2147483647;display:none;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;max-width:calc(100vw - 20px);padding:6px;border-radius:16px;background:rgba(20,24,34,.94);box-shadow:0 8px 28px rgba(0,0,0,.35);font:13px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;';
+    bar.style.cssText='position:fixed;left:50%;top:76px;transform:translateX(-50%);z-index:2147483647;display:none;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;max-width:calc(100vw - 20px);padding:6px;border-radius:16px;background:rgba(20,24,34,.94);box-shadow:0 8px 28px rgba(0,0,0,.35);font:13px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;';
     function add(txt,fn){
       var b=document.createElement('button');
       b.textContent=txt;
@@ -201,12 +212,34 @@ object Reader {
       ensure().style.display='flex';
     }catch(e){}
   }
+  function retry(){update();setTimeout(update,120);setTimeout(update,360);}
   document.addEventListener('selectionchange',function(){setTimeout(update,60)},true);
-  // WebView 长按有时不会马上触发 selectionchange；contextmenu/touchend 后再补一次，
-  // 让“朗读选中”条紧跟系统复制菜单出现，而不是还要再进功能菜单点一次。
-  document.addEventListener('contextmenu',function(){setTimeout(update,120)},true);
-  document.addEventListener('touchend',function(){setTimeout(update,180)},true);
+  // WebView 长按有时不会马上触发 selectionchange；contextmenu/touchend 后再补几次，
+  // 系统选择菜单弹出后选区才会稳定，所以不能只补一次。
+  document.addEventListener('contextmenu',retry,true);
+  document.addEventListener('touchend',retry,true);
+  document.addEventListener('mouseup',retry,true);
+  document.addEventListener('pointerup',retry,true);
+  document.addEventListener('keyup',retry,true);
   document.addEventListener('scroll',function(){ if(bar&&bar.style.display!=='none') update(); },true);
+  // 有些站点会清空 body 或重建页面，条被移除后要能自动挂回。
+  try{
+    new MutationObserver(function(){
+      if(!document.getElementById('qf-reader-bar')&&document.body){bar=null;ensure();hide();}
+    }).observe(document.documentElement,{childList:true,subtree:false});
+  }catch(e){}
+  // 兜底轮询：长按选区已存在但事件没触发时，1 秒内也能把条显示出来。
+  setInterval(function(){
+    try{
+      var s=window.getSelection();
+      if(s&&String(s).trim()){
+        var t=ensure();
+        if(!document.body){return}
+        if(bar&&bar.parentNode!==document.body)document.body.appendChild(bar);
+        if(t.style.display==='none'||!t.style.display)update();
+      }
+    }catch(e){}
+  },900);
 })()
 """.trimIndent()
 

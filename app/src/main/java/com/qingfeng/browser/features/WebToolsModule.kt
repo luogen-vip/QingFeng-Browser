@@ -59,6 +59,7 @@ object WebToolsModule {
         com.qingfeng.browser.core.Router.register("offline_reader") { com.qingfeng.browser.features.offline.OfflineReaderScreen(it) }
         com.qingfeng.browser.core.Router.register("offline_page") { com.qingfeng.browser.features.offline.OfflinePageScreen(it) }
         com.qingfeng.browser.core.Router.register("media_viewer") { com.qingfeng.browser.features.preview.RemoteMediaViewerScreen(it) }
+        com.qingfeng.browser.core.Router.register("image_gallery") { com.qingfeng.browser.features.preview.ImageGalleryScreen(it) }
         com.qingfeng.browser.core.Router.register("resource_link") { com.qingfeng.browser.features.resources.ResourceLinkScreen(it) }
         com.qingfeng.browser.core.Router.register("page_resources") { com.qingfeng.browser.features.resources.PageResourcesScreen(it) }
         com.qingfeng.browser.core.Router.register("qr_scan") { com.qingfeng.browser.features.qr.QrScanScreen() }

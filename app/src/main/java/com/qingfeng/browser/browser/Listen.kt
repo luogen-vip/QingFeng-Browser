@@ -56,6 +56,8 @@ object Listen {
     private var oldGesture = true
     private val coverCache = HashMap<Int, String>()
     private var lastCaptureAt = 0L
+    /** 连续读不到当前视频的次数；页面切换/视频被销毁后自动收起，避免按钮卡死。 */
+    private var missCount = 0
 
     private const val SCRIPT = """(function(){
       if(window.__qfListen) return 'ok';
@@ -191,9 +193,29 @@ object Listen {
           }
         }
         cur=Math.max(0,Math.min(list.length-1,at));
-        var v=list[cur];wake(v);
-        if(wantPlay)play(v);else try{v.pause()}catch(e){}
+        var v=list[cur];
+        // 重新读取必须真的回到开头，而不是从上次缓冲位置继续。
+        try{v.__qfTime=0;v.currentTime=0;}catch(e){}
+        wake(v);
+        try{v.currentTime=0;}catch(e){}
+        play(v);
         return JSON.stringify(info());
+      };
+      // 页面没有 <video>（视频在 iframe / Shadow DOM / 已被站点移除）时，
+      // 用嗅探到的真实媒体地址建一个隐藏的 video/audio，让收听模式继续可用。
+      window.__qfListenStartUrl=function(u,kind,title,cover){
+        try{
+          if(!u)return JSON.stringify({ok:false,count:0});
+          var a=document.createElement(kind==='audio'?'audio':'video');
+          a.src=u;a.preload='auto';a.playsInline=true;a.__qfSrc=u;
+          a.setAttribute('data-title',title||'');
+          a.setAttribute('data-cover',cover||'');
+          a.style.cssText='position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;';
+          (document.body||document.documentElement).appendChild(a);
+          list=[a];cur=0;wantPlay=true;rate=Number(window.__qfListenRate)||1;
+          wake(a);play(a);
+          return JSON.stringify(info());
+        }catch(e){return JSON.stringify({ok:false,count:0})}
       };
       window.__qfListenCaption=function(){
         var v=list[cur];if(!v)return '';
@@ -253,6 +275,7 @@ object Listen {
         val wv = tab.page.webView
         if (wv == null) { Toasts.show(L("当前页面没有可播放的视频")); return }
         loading.value = true
+        missCount = 0
         coverCache.clear()
         lastCoverUrl = ""
         lastCaptureAt = 0L
@@ -275,9 +298,52 @@ object Listen {
                     refresh()
                     ListenService.start(App.ctx)
                 } else {
+                    // DOM 里没有 video 不等于页面没有视频：很多站点把视频放在 iframe、
+                    // Shadow DOM 或用脚本创建后立即移除。再用网络嗅探/页面资源地址兜底。
+                    fallbackStart(tab, wv)
+                }
+            }
+        }
+    }
+
+    /** 页面没有可枚举的 <video> 时，用嗅探到的直链在页面里建一个隐藏播放器。 */
+    private fun fallbackStart(tab: Tab, wv: WebView) {
+        AppScope.launch {
+            val url = try {
+                val res = PageResources.load(tab.id)
+                (res?.videos?.firstOrNull()?.url
+                    ?: res?.audios?.firstOrNull()?.url
+                    ?: VideoSniffer.merge(emptyList(), tab.page)
+                        .firstOrNull { it.kind == "video" || it.kind == "audio" || it.kind == "media" }?.url)
+            } catch (_: Exception) { null }
+            if (url.isNullOrBlank() || url.startsWith("blob:", true) || url.startsWith("data:", true)) {
+                loading.value = false
+                restoreGesture()
+                Toasts.show(L("当前页面没有可直接播放的视频；视频可能受 DRM 加密或只有 blob 流"))
+                return@launch
+            }
+            val kind = if (VideoSniffer.kindOf(url) == "audio") "audio" else "video"
+            wv.evaluateJavascript("window.__qfListenStartUrl&&window.__qfListenStartUrl(" +
+                com.qingfeng.browser.core.jsString(url) + "," +
+                com.qingfeng.browser.core.jsString(kind) + "," +
+                com.qingfeng.browser.core.jsString(tab.page.title) + "," +
+                com.qingfeng.browser.core.jsString("") + ")") { r ->
+                val o = obj(r)
+                if (o?.optBoolean("ok") == true) {
+                    webView = wv
+                    pageUrl.value = tab.page.url
+                    hostTabId.value = tab.id
+                    apply(o, force = true)
+                    active.value = true
+                    panelVisible.value = true
+                    loading.value = false
+                    refresh()
+                    ListenService.start(App.ctx)
+                    Toasts.show(L("已用嗅探到的视频地址开始收听"))
+                } else {
                     loading.value = false
                     restoreGesture()
-                    Toasts.show(L("当前页面没有可播放的视频"))
+                    Toasts.show(L("嗅探到的地址无法直接播放；视频可能受 DRM 加密或需要页面脚本"))
                 }
             }
         }
@@ -290,6 +356,7 @@ object Listen {
         active.value = false
         panelVisible.value = false
         hostTabId.value = -1
+        missCount = 0
         rateChosen = false
         cover.value = null
         caption.value = ""
@@ -334,7 +401,12 @@ object Listen {
     fun command(cmd: String, arg: Int = 0) {
         try {
             webView?.evaluateJavascript("window.__qfListenCmd&&window.__qfListenCmd('$cmd',$arg)") { r ->
-                obj(r)?.let { apply(it, force = true) }
+                val o = obj(r)
+                if (o == null || !o.optBoolean("ok")) {
+                    // 当前页面已经没有这块视频了，不能让播放条停在“播放中”假状态。
+                    Toasts.show(L("视频已不在当前页面，收听已停止"))
+                    stop()
+                } else apply(o, force = true)
             }
         } catch (_: Exception) { }
     }
@@ -372,8 +444,15 @@ object Listen {
         try {
             webView?.evaluateJavascript("window.__qfListenReload&&window.__qfListenReload()") { r ->
                 loading.value = false
-                obj(r)?.let { apply(it, force = true) }
-                refresh()
+                val o = obj(r)
+                if (o == null || !o.optBoolean("ok")) {
+                    Toasts.show(L("当前页面没有可重新读取的视频，收听已停止"))
+                    stop()
+                } else {
+                    missCount = 0
+                    apply(o, force = true)
+                    refresh()
+                }
             }
         } catch (_: Exception) {
             loading.value = false
@@ -383,7 +462,18 @@ object Listen {
     fun refresh() {
         try {
             webView?.evaluateJavascript("window.__qfListenState&&window.__qfListenState()") { r ->
-                obj(r)?.let { if (it.optBoolean("ok")) apply(it) }
+                val o = obj(r)
+                if (o == null || !o.optBoolean("ok")) {
+                    missCount++
+                    // 允许一次页面刷新/切换的瞬时失败，连续读不到再自动停止。
+                    if (missCount >= 3) {
+                        Toasts.show(L("视频已不在当前页面，收听已停止"))
+                        stop()
+                    }
+                } else {
+                    missCount = 0
+                    apply(o)
+                }
             }
             webView?.evaluateJavascript("window.__qfListenCaption&&window.__qfListenCaption()") { c ->
                 caption.value = str(c)

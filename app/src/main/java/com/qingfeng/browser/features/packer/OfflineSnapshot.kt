@@ -19,7 +19,13 @@ internal object OfflineSnapshot {
 
     data class Result(val files: Map<String, ByteArray>, val bytes: Long, val skipped: Int)
 
-    fun capture(url: String, onProgress: (Int) -> Unit = {}): Result {
+    fun capture(
+        url: String,
+        htmlOverride: String? = null,
+        cookie: String? = null,
+        referer: String? = null,
+        onProgress: (Int) -> Unit = {},
+    ): Result {
         val root = URI(url)
         val base = root.toString()
         val files = LinkedHashMap<String, ByteArray>()
@@ -40,7 +46,7 @@ internal object OfflineSnapshot {
         while (queue.isNotEmpty() && files.size < MAX_FILES) {
             val (current, local) = queue.removeFirst()
             if (current.isBlank() || !visited.add(current)) continue
-            val body = fetch(current)
+            val body = if (current == base && !htmlOverride.isNullOrBlank()) htmlOverride.toByteArray(Charsets.UTF_8) else fetch(current, cookie, referer)
             if (body == null) {
                 skipped++
                 continue
@@ -69,9 +75,16 @@ internal object OfflineSnapshot {
         return Result(files.toMap(), total, skipped)
     }
 
-    private fun fetch(url: String): ByteArray? {
+    private fun fetch(url: String, cookie: String?, referer: String?): ByteArray? {
         return runCatching {
-            val req = Request.Builder().url(url).header("User-Agent", Http.ua()).build()
+            val req = Request.Builder().url(url)
+                .header("User-Agent", Http.ua())
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+                .apply {
+                    if (!referer.isNullOrBlank()) header("Referer", referer)
+                    if (!cookie.isNullOrBlank()) header("Cookie", cookie)
+                }
+                .build()
             Http.client.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return@use null
                 val len = r.body?.contentLength() ?: -1
@@ -98,12 +111,24 @@ internal object OfflineSnapshot {
             val abs = resolve(base, src)
             if (abs == null) tag else tag.replace(src, map(abs, "js"))
         }
-        // <img src=...>, srcset 只处理第一项，避免把响应式图片全部抓一遍
+        // <img src=...>、<video poster>、<audio/video src>、<source src> 都改成本地资源。
         out = Regex("<img[^>]+>", RegexOption.IGNORE_CASE).replace(out) { m ->
             val tag = m.value
             val src = attr(tag, "src") ?: return@replace tag
             val abs = resolve(base, src) ?: return@replace tag
             tag.replace(src, map(abs, "img"))
+        }
+        out = Regex("<source[^>]+>", RegexOption.IGNORE_CASE).replace(out) { m ->
+            val tag = m.value
+            val src = attr(tag, "src") ?: return@replace tag
+            val abs = resolve(base, src) ?: return@replace tag
+            tag.replace(src, map(abs, "media"))
+        }
+        Regex("<(video|audio)[^>]+>", RegexOption.IGNORE_CASE).replace(out) { m ->
+            var tag = m.value
+            attr(tag, "src")?.let { src -> resolve(base, src)?.let { tag = tag.replace(src, map(it, "media")) } }
+            attr(tag, "poster")?.let { src -> resolve(base, src)?.let { tag = tag.replace(src, map(it, "img")) } }
+            tag
         }
         return out
     }
@@ -136,6 +161,7 @@ internal object OfflineSnapshot {
             "css" -> "css"
             "js" -> "js"
             "img" -> "png"
+            "media" -> "mp4"
             else -> "bin"
         }
         val hash = MessageDigest.getInstance("SHA-1").digest(url.toByteArray())

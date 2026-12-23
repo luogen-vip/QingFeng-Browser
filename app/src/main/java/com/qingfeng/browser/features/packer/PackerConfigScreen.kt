@@ -102,6 +102,7 @@ fun PackerConfigScreen(args: Map<String, String>) {
     var splashTick by remember { mutableStateOf(0) }
     var packageTip by remember { mutableStateOf("") }
     var confirmDeleteKey by remember { mutableStateOf(false) }
+    var zipName by remember { mutableStateOf(File(cfg.localZipPath).name.takeIf { cfg.localZipPath.isNotBlank() } ?: "") }
 
     fun setUrl(v: String) {
         val old = cfg.url
@@ -180,6 +181,26 @@ fun PackerConfigScreen(args: Map<String, String>) {
                 return@launch
             }
             if (list.isEmpty()) doBuild() else warnings = list
+        }
+    }
+
+    val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val out = File(ctx.filesDir, "pack_local_${record.id}.zip")
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.openInputStream(uri)?.use { input ->
+                        out.outputStream().use { input.copyTo(it) }
+                    } != null
+                }.getOrDefault(false)
+            }
+            if (!ok || out.length() <= 0) {
+                Toasts.show(L("无法读取这个 ZIP 文件"))
+            } else {
+                cfg = cfg.copy(localZipPath = out.absolutePath, sourceMode = "zip")
+                zipName = out.name
+            }
         }
     }
 
@@ -360,7 +381,39 @@ fun PackerConfigScreen(args: Map<String, String>) {
 
             SettingGroup(title = L("基本信息")) {
                 Column(Modifier.padding(14.dp)) {
-                    Field(L("网页地址"), cfg.url, { setUrl(it) }, "https://example.com", KeyboardType.Uri)
+                    QText(L("内容来源"), color = c.sub, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Segmented(
+                        listOf(L("网址"), "HTML", "ZIP"),
+                        when (cfg.sourceMode) { "html" -> 1; "zip" -> 2; else -> 0 },
+                        { i -> cfg = cfg.copy(sourceMode = when (i) { 1 -> "html"; 2 -> "zip"; else -> "url" }) },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    when (cfg.sourceMode) {
+                        "html" -> {
+                            Field(
+                                L("HTML 代码"), cfg.localHtml, { cfg = cfg.copy(localHtml = it) },
+                                L("粘贴完整 HTML；图片/样式可以使用在线地址"),
+                                singleLine = false, maxLines = 10,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            QText(L("打包后从本地加载，不依赖服务器；也可以在上面填一个资源根地址。"), color = c.sub, fontSize = 11.sp)
+                            Spacer(Modifier.height(10.dp))
+                            Field(L("云端热更新 ZIP 地址（可选）"), cfg.hotUpdateUrl, { cfg = cfg.copy(hotUpdateUrl = it) }, "https://example.com/update.zip", KeyboardType.Uri)
+                        }
+                        "zip" -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                QText(zipName.ifBlank { L("还没有选择 ZIP") }, modifier = Modifier.weight(1f), fontSize = 13.sp, maxLines = 1)
+                                QButton(L("选择 ZIP"), { zipPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }, style = BtnStyle.Outline)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            QText(L("ZIP 里必须包含 index.html；解压后作为离线页面打包。"), color = c.sub, fontSize = 11.sp)
+                            Spacer(Modifier.height(10.dp))
+                            Field(L("云端热更新 ZIP 地址（可选）"), cfg.hotUpdateUrl, { cfg = cfg.copy(hotUpdateUrl = it) }, "https://example.com/update.zip", KeyboardType.Uri)
+                            QText(L("每次启动会静默检查；新 ZIP 含 index.html 时替换本地离线包。"), color = c.sub, fontSize = 11.sp)
+                        }
+                        else -> Field(L("网页地址"), cfg.url, { setUrl(it) }, "https://example.com", KeyboardType.Uri)
+                    }
                     Spacer(Modifier.height(10.dp))
                     Field(
                         L("应用名称"), cfg.appName,
@@ -533,6 +586,7 @@ fun PackerConfigScreen(args: Map<String, String>) {
             SettingGroup(title = L("原生体验")) {
                 Column {
                     SwitchRow(L("下拉刷新"), cfg.pullRefresh, { cfg = cfg.copy(pullRefresh = it) }, summary = L("网页到顶部后下拉触发刷新。"))
+                    SwitchRow(L("回到前台自动刷新"), cfg.autoRefresh, { cfg = cfg.copy(autoRefresh = it) }, summary = L("网址模式：离开超过 30 秒再回来时重新加载，拿到网页最新内容。"))
                     SwitchRow(L("顶部细进度条"), cfg.showProgress, { cfg = cfg.copy(showProgress = it) })
                     SwitchRow(L("允许双指缩放"), cfg.zoom, { cfg = cfg.copy(zoom = it) })
                     SwitchRow(L("启用 JavaScript"), cfg.javaScript, { cfg = cfg.copy(javaScript = it) })

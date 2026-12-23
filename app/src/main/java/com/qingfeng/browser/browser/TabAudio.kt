@@ -8,15 +8,34 @@ object TabAudio {
     fun js(muted: Boolean): String = """
         (function(m){
           window.__qfMuted=m;
-          function apply(){
+          function apply(root){
             try{
-              var es=document.querySelectorAll('video,audio');
-              for(var i=0;i<es.length;i++){ es[i].muted=m; }
+              var es=root.querySelectorAll?root.querySelectorAll('video,audio'):[];
+              for(var i=0;i<es.length;i++){
+                var e=es[i];
+                try{
+                  if(m){if(!e.muted)e.muted=true;}
+                  else{if(e.muted)e.muted=false;if(e.volume===0)e.volume=1;}
+                }catch(x){}
+              }
+              var fs=root.querySelectorAll?root.querySelectorAll('iframe'):[];
+              for(var j=0;j<fs.length;j++){
+                try{var d=fs[j].contentDocument;if(d)apply(d)}catch(x){}
+              }
             }catch(e){}
           }
-          apply();
+          function all(){
+            apply(document);
+            try{
+              var fs=document.querySelectorAll('iframe');
+              for(var j=0;j<fs.length;j++){try{var d=fs[j].contentDocument;if(d)apply(d)}catch(x){}}
+            }catch(e){}
+          }
+          all();
           if(!window.__qfMuteHook){
             window.__qfMuteHook=1;
+            // 站点经常在 play/loadedmetadata/volumechange 里把 muted 改回 false；
+            // 用捕获阶段 + 定时看门狗一起纠正，避免“菜单显示已静音但还有声音”。
             document.addEventListener('play',function(e){
               var t=e.target;
               if(window.__qfMuted && t && (t.tagName==='VIDEO'||t.tagName==='AUDIO')) t.muted=true;
@@ -25,7 +44,17 @@ object TabAudio {
               var t=e.target;
               if(window.__qfMuted && t && (t.tagName==='VIDEO'||t.tagName==='AUDIO')) t.muted=true;
             },true);
+            document.addEventListener('volumechange',function(e){
+              var t=e.target;
+              if(window.__qfMuted && t && (t.tagName==='VIDEO'||t.tagName==='AUDIO') && !t.muted) t.muted=true;
+            },true);
+            document.addEventListener('visibilitychange',all,true);
+            try{
+              new MutationObserver(function(){if(window.__qfMuted)all()}).observe(document.documentElement,{childList:true,subtree:true});
+            }catch(e){}
           }
+          if(window.__qfMuteTimer)clearInterval(window.__qfMuteTimer);
+          window.__qfMuteTimer=setInterval(function(){if(window.__qfMuted)all()},700);
         })(${if (muted) "true" else "false"});
     """.trimIndent()
 

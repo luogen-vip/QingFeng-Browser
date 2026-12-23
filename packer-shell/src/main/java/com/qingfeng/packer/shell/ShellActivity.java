@@ -35,6 +35,14 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import android.webkit.DownloadListener;
 import android.webkit.JsPromptResult;
 import android.webkit.JsResult;
@@ -62,6 +70,7 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.InputStream;
+import java.io.IOException;
 import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -83,6 +92,10 @@ public class ShellActivity extends Activity {
     private Runnable pendingPermGrant;
     private Runnable pendingPermDenied;
     private boolean splashDone = false;
+    /** 网址模式自动刷新：记录上次回到前台的时间，避免每次切回来都重载。 */
+    private long lastResumeAt = 0L;
+    private volatile boolean hotChecking = false;
+    private boolean hotChecked = false;
     private final List<QfBridge> bridges = new ArrayList<>();
     private final Set<WebView> erroredPages = Collections.newSetFromMap(new WeakHashMap<>());
 
@@ -112,6 +125,22 @@ public class ShellActivity extends Activity {
         }
         new Handler(Looper.getMainLooper()).postDelayed(this::dismissSplash, 2600);
         if (cfg.autoShortcut) new Handler(Looper.getMainLooper()).postDelayed(this::maybeCreateShortcut, 600);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        long now = System.currentTimeMillis();
+        if (cfg.autoRefresh && !cfg.offline && lastResumeAt > 0 && now - lastResumeAt > 30000) {
+            try {
+                Page p = pages.get(current);
+                if (p != null && p.loaded && p.web != null && p.url != null && !p.url.isEmpty()) {
+                    p.web.reload();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        lastResumeAt = now;
     }
 
     private void applyWindow() {
@@ -278,7 +307,7 @@ public class ShellActivity extends Activity {
                 return;
             }
             if (cfg.offline) {
-                p.web.loadUrl("file:///android_asset/qf/offline/index.html");
+                loadOffline(p);
             } else {
                 p.web.loadUrl(p.url);
             }
@@ -289,6 +318,143 @@ public class ShellActivity extends Activity {
             }, 6000);
         } catch (Throwable t) {
             showErrorOnce(p.web, p.url, t.getMessage() == null ? "" : t.getMessage());
+        }
+    }
+
+    /** 本地网页：优先加载上一次热更新成功的版本，没有就用 APK 内置 assets。 */
+    private void loadOffline(Page p) {
+        File hot = new File(getFilesDir(), "qf_hot/index.html");
+        if (hot.exists() && hot.length() > 0) {
+            try { p.web.loadUrl(hot.toURI().toString()); } catch (Throwable t) {
+                p.web.loadUrl("file:///android_asset/qf/offline/index.html");
+            }
+        } else {
+            p.web.loadUrl("file:///android_asset/qf/offline/index.html");
+        }
+        if (!hotChecked && !TextUtils.isEmpty(cfg.hotUpdateUrl)) {
+            hotChecked = true;
+            checkHotUpdate(p);
+        }
+    }
+
+    /**
+     * 云端热更新：下载 ZIP 到临时目录，确认含 index.html 后再整体替换 qf_hot，
+     * 失败/残缺不覆盖旧版本，避免把本来能用的离线页换成白屏。
+     */
+    private void checkHotUpdate(Page p) {
+        if (hotChecking) return;
+        hotChecking = true;
+        new Thread(() -> {
+            File tmpZip = new File(getCacheDir(), "qf_hot_update.zip");
+            File tmpDir = new File(getCacheDir(), "qf_hot_new");
+            boolean ok = false;
+            try {
+                deleteRecursive(tmpDir);
+                tmpDir.mkdirs();
+                URL u = new URL(cfg.hotUpdateUrl);
+                HttpURLConnection c = (HttpURLConnection) u.openConnection();
+                c.setConnectTimeout(12000);
+                c.setReadTimeout(30000);
+                c.setRequestProperty("User-Agent", cfg.uaMode.equals("desktop")
+                        ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
+                        : "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
+                c.setInstanceFollowRedirects(true);
+                try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(tmpZip)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    long total = 0;
+                    while ((n = in.read(buf)) > 0) {
+                        total += n;
+                        if (total > 80L * 1024 * 1024) throw new IOException("zip too large");
+                        out.write(buf, 0, n);
+                    }
+                }
+                try (ZipInputStream zin = new ZipInputStream(new java.io.FileInputStream(tmpZip))) {
+                    ZipEntry e;
+                    long total = 0;
+                    while ((e = zin.getNextEntry()) != null) {
+                        if (e.isDirectory()) continue;
+                        String name = e.getName().replace('\\', '/').replaceAll("^/", "");
+                        if (name.contains("..") || name.startsWith("__MACOSX/")) continue;
+                        File dst = new File(tmpDir, name);
+                        File parent = dst.getParentFile();
+                        if (parent != null) parent.mkdirs();
+                        try (FileOutputStream out = new FileOutputStream(dst)) {
+                            byte[] buf = new byte[8192];
+                            int n;
+                            while ((n = zin.read(buf)) > 0) {
+                                total += n;
+                                if (total > 80L * 1024 * 1024) throw new IOException("zip too large");
+                                out.write(buf, 0, n);
+                            }
+                        }
+                    }
+                }
+                File index = new File(tmpDir, "index.html");
+                if (index.exists() && index.length() > 100) {
+                    File hot = new File(getFilesDir(), "qf_hot");
+                    File old = new File(getFilesDir(), "qf_hot_old");
+                    deleteRecursive(old);
+                    if (hot.exists() && !hot.renameTo(old)) ok = false;
+                    if (!hot.exists()) {
+                        ok = tmpDir.renameTo(hot);
+                    }
+                    if (!ok) {
+                        // 重命名失败时退回复制，尽量保留新版本。
+                        deleteRecursive(hot);
+                        ok = copyDir(tmpDir, hot) && new File(hot, "index.html").exists();
+                    }
+                    deleteRecursive(old);
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                deleteRecursive(tmpDir);
+                //noinspection ResultOfMethodCallIgnored
+                tmpZip.delete();
+                hotChecking = false;
+            }
+            if (ok) {
+                runOnUiThread(() -> {
+                    try {
+                        Page cur = pages.get(current);
+                        if (cur != null && cur.loaded && cur.web != null) loadOffline(cur);
+                    } catch (Throwable ignored) {
+                    }
+                });
+            }
+        }, "qf-hot-update").start();
+    }
+
+    private static boolean copyDir(File src, File dst) {
+        try {
+            if (src.isDirectory()) {
+                if (!dst.exists() && !dst.mkdirs()) return false;
+                File[] fs = src.listFiles();
+                if (fs != null) for (File f : fs) if (!copyDir(f, new File(dst, f.getName()))) return false;
+                return true;
+            }
+            dst.getParentFile().mkdirs();
+            try (InputStream in = new java.io.FileInputStream(src); FileOutputStream out = new FileOutputStream(dst)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static void deleteRecursive(File f) {
+        try {
+            if (f == null || !f.exists()) return;
+            if (f.isDirectory()) {
+                File[] fs = f.listFiles();
+                if (fs != null) for (File c : fs) deleteRecursive(c);
+            }
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        } catch (Throwable ignored) {
         }
     }
 

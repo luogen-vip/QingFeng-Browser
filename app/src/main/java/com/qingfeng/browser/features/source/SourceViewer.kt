@@ -96,10 +96,9 @@ fun SourceViewerScreen(args: Map<String, String>) {
         }
     }
 
-    fun loadDom() {
+    fun loadDom(silent: Boolean = false) {
         val id = tabId ?: return
-        loading = true
-        error = null
+        if (!silent) { loading = true; error = null }
         AppScope.launch {
             val raw = try {
                 Tabs.evalJs(id, "document.documentElement.outerHTML")
@@ -113,13 +112,23 @@ fun SourceViewerScreen(args: Map<String, String>) {
                     r
                 }
             }
-            loading = false
-            if (html == null) error = L("无法读取该标签页的页面内容")
-            else text = html
+            if (!silent) loading = false
+            if (html == null) { if (!silent) error = L("无法读取该标签页的页面内容") }
+            else if (html != text) text = html
         }
     }
 
-    LaunchedEffect(mode) { if (mode == 0) loadDom() else load() }
+    LaunchedEffect(mode, tabId) {
+        if (mode == 0) {
+            loadDom()
+            // 实时 DOM 不能只抓一次：页面脚本随时会改节点。每 3 秒静默比对一次，
+            // 只有内容真的变化才替换，避免用户正在滚动时被反复重置。
+            while (true) {
+                kotlinx.coroutines.delay(3000)
+                loadDom(silent = true)
+            }
+        } else load()
+    }
     BackHandler { Router.pop() }
 
     // 5MB 源码在主线程 split 会直接 ANR；改到后台，并把超长单行切成小块，避免一行几十万字符把布局撑死。

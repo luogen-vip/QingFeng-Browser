@@ -1,5 +1,6 @@
 package com.qingfeng.browser.features.offline
 
+import android.webkit.CookieManager
 import com.qingfeng.browser.browser.Tabs
 import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.AppScope
@@ -84,7 +85,8 @@ object OfflineArticles {
             val url = Tabs.byId(tabId)?.page?.url.orEmpty()
             val id = System.currentTimeMillis()
             val item = Item(id, parsed.first.ifBlank { L("离线文章") }, url, id, parsed.second)
-            val old = all().filterNot { it.url == url && it.title == item.title }
+            // 同 URL 只覆盖同类型：正文和网页快照可以同时保留，不再互相删掉。
+            val old = all().filterNot { it.url == url && it.kind == "text" }
             withContext(Dispatchers.IO) { write(listOf(item) + old) }
             Toasts.show(L("已离线保存正文：%s").format(item.title.take(30)))
         }
@@ -99,8 +101,16 @@ object OfflineArticles {
         }
         Toasts.show(L("正在抓取网页，完成后可在离线缓存里打开"))
         AppScope.launch {
+            // 优先保存 WebView 当前真正渲染出来的 DOM：登录态、动态内容、懒加载后的文字都在里面，
+            // 直接重新请求 URL 很容易拿到登录页、验证码页或空壳页。
+            val domHtml = runCatching {
+                Tabs.evalJs(tabId, "(function(){try{return document.documentElement.outerHTML}catch(e){return ''}})()")
+            }.getOrNull()?.let { raw ->
+                runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull() ?: raw
+            }?.takeIf { it.contains("<html", true) || it.contains("<body", true) }
+            val cookie = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
             val result = withContext(Dispatchers.IO) {
-                runCatching { OfflineSnapshot.capture(url) }.getOrNull()
+                runCatching { OfflineSnapshot.capture(url, domHtml, cookie, url) }.getOrNull()
             }
             if (result == null || result.files.isEmpty() || result.files["index.html"] == null) {
                 Toasts.show(L("网页抓取失败；可以改用“离线保存正文”"))
@@ -126,7 +136,7 @@ object OfflineArticles {
             }
             val title = Tabs.byId(tabId)?.page?.title.orEmpty().ifBlank { L("离线网页") }
             val item = Item(id, title, url, id, emptyList(), "page", "offline_pages/$id/index.html")
-            val old = all().filterNot { it.url == url && it.title == title }
+            val old = all().filterNot { it.url == url && it.kind == "page" }
             write(listOf(item) + old)
             Toasts.show(L("已离线保存网页：%s").format(title.take(30)))
         }
