@@ -249,10 +249,10 @@ internal fun fetch(url: String): Result<Pair<String, String>> {
         CookieManager.getInstance().getCookie(url)?.let { builder.header("Cookie", it) }
         Http.client.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) return Result.failure(IllegalStateException("HTTP ${resp.code}"))
-            val bytes = resp.body?.bytes() ?: ByteArray(0)
-            val capped = if (bytes.size > MAX_BYTES) bytes.copyOf(MAX_BYTES) else bytes
-            val charset = resp.body?.contentType()?.charset() ?: Charsets.UTF_8
-            Result.success(String(capped, charset) to resp.request.url.toString())
+            val body = resp.body
+            val bytes = Http.readLimited(body, MAX_BYTES) ?: ByteArray(0)
+            val charset = body?.contentType()?.charset() ?: Charsets.UTF_8
+            Result.success(String(bytes, charset) to resp.request.url.toString())
         }
     } catch (e: Exception) {
         Result.failure(e)

@@ -15,6 +15,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
@@ -26,6 +28,33 @@ import java.util.concurrent.TimeUnit
 val AppScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
 object Http {
+    /**
+     * 只读到上限为止；Content-Length 再大或 chunked 无限流都不会把整包拖进内存。
+     * 返回 null 表示超限/读取失败，调用方按“下载失败”处理。
+     */
+    fun readLimited(body: ResponseBody?, maxBytes: Int): ByteArray? {
+        if (body == null) return null
+        val len = body.contentLength()
+        if (len > maxBytes) return null
+        return try {
+            body.byteStream().use { input ->
+                val out = ByteArrayOutputStream(minOf(maxBytes, if (len > 0) len.toInt() else 8192))
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > maxBytes) return null
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(25, TimeUnit.SECONDS)

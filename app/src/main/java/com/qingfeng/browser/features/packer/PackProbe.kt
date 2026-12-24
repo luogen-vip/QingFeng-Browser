@@ -121,7 +121,7 @@ object PackProbe {
             if (len > max) return@use null
             val type = r.header("Content-Type").orEmpty().lowercase()
             if (acceptImage && type.startsWith("text/")) return@use null
-            r.body?.bytes()?.takeIf { it.size <= max }
+            Http.readLimited(r.body, max)
         }
     }.getOrNull()
 

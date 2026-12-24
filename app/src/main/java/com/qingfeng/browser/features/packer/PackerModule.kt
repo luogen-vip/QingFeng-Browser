@@ -8,5 +8,6 @@ object PackerModule {
         PackStore.init(ctx)
         Router.register("app_packer") { args -> PackerWorkbenchScreen(args) }
         Router.register("app_packer_config") { args -> PackerConfigScreen(args) }
+        Router.register("app_packer_advanced") { args -> PackerAdvancedScreen(args) }
     }
 }

@@ -87,8 +87,13 @@ internal object PackerIcons {
     }
 
     fun replacements(template: File, icon: Bitmap, color: String): Map<String, ByteArray> {
-        val bg = background(color)
-        val fg = foreground(icon)
+        // 如果抓到的图标自带整块白底/品牌底色，就以它的底色作为自适应图标背景，
+        // 并让图形全出血。这样桌面无论裁成圆形、圆角方形还是水滴形，都不会出现
+        // “圆形里再套一个方形/白色圆角块”；透明 logo 才继续用主题渐变背景。
+        val dominant = dominantBackground(icon)
+        val bg = if (dominant != null) solidBackground(dominant) else background(color)
+        val fg = foreground(icon, forceFullBleed = dominant != null)
+        val legacyColor = dominant ?: parseColor(color, 0xFF2F6BFF.toInt())
         val out = HashMap<String, ByteArray>()
         ZipFile(template).use { zip ->
             for (e in zip.entries()) {
@@ -97,7 +102,7 @@ internal object PackerIcons {
                     val bytes = when {
                         n.endsWith("qf_ic_bg.png") -> png(bg)
                         n.endsWith("qf_ic_fg.png") -> png(fg)
-                        else -> png(legacy(icon, color, legacySize(n)))
+                        else -> png(legacy(icon, legacyColor, legacySize(n)))
                     }
                     out[n] = bytes
                 }
@@ -139,13 +144,72 @@ internal object PackerIcons {
                 val req = Request.Builder().url(c).header("User-Agent", Http.ua()).build()
                 iconClient.newCall(req).execute().use { r ->
                     if (!r.isSuccessful) return@use null
-                    val bytes = r.body?.bytes() ?: return@use null
-                    if (bytes.size > 8 * 1024 * 1024) return@use null
+                    val bytes = Http.readLimited(r.body, 8 * 1024 * 1024) ?: return@use null
                     ImageDecode.decode(bytes)?.let { return it }
                 }
             }.getOrNull()?.let { return it }
         }
         return null
+    }
+
+    /** 图标自带底色时，取边缘/大面积主色作为背景，避免另套一层主题色。 */
+    private fun dominantBackground(src: Bitmap): Int? {
+        if (src.width < 8 || src.height < 8) return null
+        val bins = HashMap<Int, Int>()
+        var opaque = 0
+        var samples = 0
+        val stepX = (src.width / 24).coerceAtLeast(1)
+        val stepY = (src.height / 24).coerceAtLeast(1)
+        var y = 0
+        while (y < src.height) {
+            var x = 0
+            while (x < src.width) {
+                val c = src.getPixel(x, y)
+                samples++
+                if (Color.alpha(c) > 220) {
+                    opaque++
+                    // 量化到 5 位，避免渐变/压缩噪点把同一种底色拆成很多桶
+                    val q = (Color.red(c) / 8 shl 10) or (Color.green(c) / 8 shl 5) or (Color.blue(c) / 8)
+                    bins[q] = (bins[q] ?: 0) + 1
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+        if (samples == 0 || opaque < samples * 0.55f) return null
+        val best = bins.maxByOrNull { it.value } ?: return null
+        if (best.value < opaque * 0.45f) return null
+        val q = best.key
+        val r = ((q shr 10) and 31) * 8 + 4
+        val g = ((q shr 5) and 31) * 8 + 4
+        val b = (q and 31) * 8 + 4
+        // 用图标边缘的颜色，而不是中心 logo 的颜色；边缘和主色相差太大就放弃。
+        val edges = intArrayOf(
+            src.getPixel(src.width / 2, 3),
+            src.getPixel(src.width / 2, src.height - 4),
+            src.getPixel(3, src.height / 2),
+            src.getPixel(src.width - 4, src.height / 2),
+        )
+        var near = 0
+        for (e in edges) {
+            if (Color.alpha(e) > 200 && colorDistance(e, Color.rgb(r, g, b)) < 34) near++
+        }
+        return if (near >= 3) Color.rgb(r, g, b) else null
+    }
+
+    private fun colorDistance(a: Int, b: Int): Int {
+        val dr = Color.red(a) - Color.red(b)
+        val dg = Color.green(a) - Color.green(b)
+        val db = Color.blue(a) - Color.blue(b)
+        return kotlin.math.abs(dr) + kotlin.math.abs(dg) + kotlin.math.abs(db)
+    }
+
+    private fun solidBackground(base: Int): Bitmap {
+        val size = 432
+        val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        c.drawColor(base)
+        return b
     }
 
     private fun background(color: String): Bitmap {
@@ -164,7 +228,7 @@ internal object PackerIcons {
         return b
     }
 
-    private fun foreground(src: Bitmap): Bitmap = renderIcon(src, 432)
+    private fun foreground(src: Bitmap, forceFullBleed: Boolean = false): Bitmap = renderIcon(src, 432, forceFullBleed)
 
     /**
      * 自适应图标的前景只负责“图形”，外轮廓由系统遮罩裁切。
@@ -172,12 +236,12 @@ internal object PackerIcons {
      * 否则会在圆形图标里再出现一个方形；透明底的 logo 才放在安全区，
      * 用主题背景补满四周。
      */
-    private fun renderIcon(src: Bitmap, size: Int): Bitmap {
+    private fun renderIcon(src: Bitmap, size: Int, forceFullBleed: Boolean = false): Bitmap {
         val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
         c.drawColor(Color.TRANSPARENT)
         val trimmed = trimTransparent(src)
-        val square = isOpaqueSquare(trimmed)
+        val square = forceFullBleed || isOpaqueSquare(trimmed)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
         if (square) {
             // 全出血铺满，交给桌面圆形/方形遮罩裁切，不再多出一圈边角。
@@ -296,10 +360,9 @@ internal object PackerIcons {
         return out
     }
 
-    private fun legacy(src: Bitmap, color: String, size: Int): Bitmap {
+    private fun legacy(src: Bitmap, base: Int, size: Int): Bitmap {
         val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
-        val base = parseColor(color, 0xFF2F6BFF.toInt())
         c.drawColor(base)
         val p = Paint()
         p.shader = android.graphics.LinearGradient(
@@ -307,7 +370,7 @@ internal object PackerIcons {
             android.graphics.Shader.TileMode.CLAMP
         )
         c.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
-        val icon = renderIcon(src, size)
+        val icon = renderIcon(src, size, forceFullBleed = dominantBackground(src) != null)
         // renderIcon 已经处理了“方底全出血 / 透明 logo 安全区”，这里再套 12%~88%
         // 会把透明 logo 缩成更小一圈，看起来像网页快捷方式而不是 App 图标。
         c.drawBitmap(icon, 0f, 0f, null)

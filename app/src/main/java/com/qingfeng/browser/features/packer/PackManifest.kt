@@ -39,6 +39,8 @@ internal object PackManifest {
     private const val MIN_SDK = 0x0101020c
     private const val TARGET_SDK = 0x01010270
     private const val REQUIRED = 0x0101028e
+    private const val MIME_TYPE = 0x01010026
+    private const val SCHEME = 0x01010027
 
     private const val CONFIG_CHANGES_VALUE = 0x3FB4
     private const val SOFT_INPUT_ADJUST_RESIZE = 0x10
@@ -130,22 +132,46 @@ internal object PackManifest {
         orientationValue(config.orientation)?.let {
             activityAttrs += BinaryXml.int("screenOrientation", SCREEN_ORIENTATION, it)
         }
-        val activity = Element(
-            "activity",
-            activityAttrs,
-            listOf(
-                Element(
-                    "intent-filter",
-                    children = listOf(
-                        Element("action", listOf(BinaryXml.string("name", NAME, "android.intent.action.MAIN"))),
-                        Element(
-                            "category",
-                            listOf(BinaryXml.string("name", NAME, "android.intent.category.LAUNCHER"))
-                        ),
-                    )
+        val filters = mutableListOf(
+            Element(
+                "intent-filter",
+                children = listOf(
+                    Element("action", listOf(BinaryXml.string("name", NAME, "android.intent.action.MAIN"))),
+                    Element(
+                        "category",
+                        listOf(BinaryXml.string("name", NAME, "android.intent.category.LAUNCHER"))
+                    ),
                 )
             )
         )
+        if (config.receiveShare) {
+            filters += Element(
+                "intent-filter",
+                children = listOf(
+                    Element("action", listOf(BinaryXml.string("name", NAME, "android.intent.action.SEND"))),
+                    Element("category", listOf(BinaryXml.string("name", NAME, "android.intent.category.DEFAULT"))),
+                    Element("data", listOf(BinaryXml.string("mimeType", MIME_TYPE, "text/plain"))),
+                )
+            )
+        }
+        if (config.openFile) {
+            filters += Element(
+                "intent-filter",
+                children = listOf(
+                    Element("action", listOf(BinaryXml.string("name", NAME, "android.intent.action.VIEW"))),
+                    Element("category", listOf(BinaryXml.string("name", NAME, "android.intent.category.DEFAULT"))),
+                    Element("data", listOf(
+                        BinaryXml.string("scheme", SCHEME, "content"),
+                        BinaryXml.string("mimeType", MIME_TYPE, "*/*"),
+                    )),
+                    Element("data", listOf(
+                        BinaryXml.string("scheme", SCHEME, "file"),
+                        BinaryXml.string("mimeType", MIME_TYPE, "*/*"),
+                    )),
+                )
+            )
+        }
+        val activity = Element("activity", activityAttrs, filters)
 
         val appChildren = mutableListOf<Element>()
         appChildren += activity

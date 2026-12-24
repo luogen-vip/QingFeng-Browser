@@ -16,6 +16,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
@@ -44,11 +45,13 @@ import java.net.URL;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import android.webkit.DownloadListener;
+import android.webkit.MimeTypeMap;
 import android.webkit.JsPromptResult;
 import android.webkit.JsResult;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebChromeClient.FileChooserParams;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -71,6 +74,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import org.json.JSONObject;
+import org.json.JSONTokener;
 
 import java.io.File;
 import java.io.InputStream;
@@ -132,6 +136,15 @@ public class ShellActivity extends Activity {
         }
         setTitle(cfg.appName);
         applyWindow();
+        // 键盘模式必须是可切换的真实窗口行为：推起页面会压缩 WebView 可视区，
+        // 覆盖页面则保持页面高度，只把输入框/弹层交给系统平移。部分验证页只显示
+        // 上半截，就是因为它依赖 100vh 的弹层，窗口没有按预期 resize。
+        try {
+            getWindow().setSoftInputMode("overlay".equals(cfg.keyboardMode)
+                    ? WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+                    : WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        } catch (Throwable ignored) {
+        }
         buildUi();
         if (cfg.keepScreenOn) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (cfg.pullRefresh) {
@@ -157,6 +170,61 @@ public class ShellActivity extends Activity {
         lastResumeAt = now;
     }
 
+    @Override
+    protected void onPause() {
+        try {
+            if (cfg.scrollMemory) {
+                for (Page p : pages) {
+                    if (p != null && p.loaded && p.web != null) saveScroll(p);
+                }
+            }
+            if (cfg.cookiePersist) CookieManager.getInstance().flush();
+        } catch (Throwable ignored) {
+        }
+        super.onPause();
+    }
+
+    private void saveScroll(Page p) {
+        try {
+            String url = p.web.getUrl();
+            if (TextUtils.isEmpty(url)) return;
+            p.web.evaluateJavascript("(function(){try{var t=window.__qfScrollTarget;"
+                    + "if(!t||!t.isConnected){var best=null,bs=0,all=document.querySelectorAll('*');"
+                    + "for(var i=0;i<all.length;i++){var e=all[i];try{var sh=e.scrollHeight,ch=e.clientHeight;"
+                    + "if(sh>ch+8&&ch>window.innerHeight*0.25&&sh>bs){bs=sh;best=e}}catch(x){}}t=best;window.__qfScrollTarget=t;}"
+                    + "return JSON.stringify({y:window.scrollY||0,top:t?t.scrollTop:0});}catch(e){return '{}'}})()", value -> {
+                if (value == null) return;
+                String raw = value;
+                try {
+                    Object parsed = new JSONTokener(value).nextValue();
+                    if (parsed instanceof String) raw = (String) parsed;
+                    else if (parsed instanceof JSONObject) raw = parsed.toString();
+                } catch (Throwable ignored) {}
+                shellPrefs.edit().putString("scroll_" + Integer.toHexString(url.hashCode()), raw).apply();
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private void restoreScroll(Page p) {
+        if (!cfg.scrollMemory || p == null || p.web == null) return;
+        try {
+            String url = p.web.getUrl();
+            if (TextUtils.isEmpty(url)) return;
+            String raw = shellPrefs.getString("scroll_" + Integer.toHexString(url.hashCode()), null);
+            if (TextUtils.isEmpty(raw)) return;
+            JSONObject o = new JSONObject(raw);
+            int y = o.optInt("y", 0);
+            int top = o.optInt("top", 0);
+            if (y <= 0 && top <= 0) return;
+            p.web.postDelayed(() -> {
+                try {
+                    p.web.evaluateJavascript("(function(){try{window.scrollTo(0," + y + ");"
+                            + "var t=window.__qfScrollTarget;if(t)t.scrollTop=" + top + ";}catch(e){}})()", null);
+                } catch (Throwable ignored) {}
+            }, 320);
+        } catch (Throwable ignored) {}
+    }
+
     private void applyWindow() {
         Window w = getWindow();
         // 非沉浸式：状态栏必须是壳自己的背景色，而不是透明后露出黑色窗口底。
@@ -169,8 +237,11 @@ public class ShellActivity extends Activity {
             w.setStatusBarContrastEnforced(false);
             w.setNavigationBarContrastEnforced(false);
         }
-        // 非全屏交给系统处理安全区，避免自己再 padding 导致状态栏区域重复/黑边。
-        WindowCompat.setDecorFitsSystemWindows(w, !cfg.fullScreen);
+        // 不再把安全区交给系统“猜”：系统栏颜色/内容区统一由壳绘制。
+        // 某些 Android 15 / 国产 ROM 在 decorFits=true 时仍会先画一条黑色状态栏，
+        // 这里改成 edge-to-edge + 自己按 insets 留白，状态栏区域始终是壳背景色。
+        w.setBackgroundDrawable(new ColorDrawable(shellBg));
+        WindowCompat.setDecorFitsSystemWindows(w, false);
         WindowInsetsControllerCompat c = WindowCompat.getInsetsController(w, w.getDecorView());
         c.setAppearanceLightStatusBars(!cfg.darkMode);
         c.setAppearanceLightNavigationBars(!cfg.darkMode);
@@ -330,11 +401,26 @@ public class ShellActivity extends Activity {
         }).start();
     }
 
-    /** 非全屏由系统 decorFits 处理安全区；全屏时内容直接铺满整屏。 */
+    /** 非全屏由壳按 insets 留出状态栏/导航栏；全屏时内容直接铺满整屏。 */
     private void applyContentInsets() {
         if (root == null || contentView == null) return;
-        ViewCompat.setOnApplyWindowInsetsListener(root, null);
-        root.setPadding(0, 0, 0, 0);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            int top = 0;
+            int bottom = 0;
+            if (!cfg.fullScreen) {
+                WindowInsetsCompat bars = insets;
+                top = bars.getInsets(WindowInsetsCompat.Type.systemBars()).top;
+                bottom = bars.getInsets(WindowInsetsCompat.Type.systemBars()).bottom;
+                if (!"overlay".equals(cfg.keyboardMode)) {
+                    // 键盘弹出时把根布局底边抬到键盘上沿，WebView 才能真正得到
+                    // 变矮后的视口；只有 overlay 模式才让键盘覆盖页面。
+                    bottom = Math.max(bottom, bars.getInsets(WindowInsetsCompat.Type.ime()).bottom);
+                }
+            }
+            v.setPadding(0, top, 0, bottom);
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(root);
     }
 
     private void rebuildNav() {
@@ -541,7 +627,8 @@ public class ShellActivity extends Activity {
         WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(cfg.javaScript);
         s.setDomStorageEnabled(cfg.domStorage);
-        s.setDatabaseEnabled(cfg.domStorage);
+        // 数据库存储是独立能力：IndexedDB/WebSQL 页面需要它，不能永远跟 DOM 开关绑死。
+        s.setDatabaseEnabled(cfg.domStorage && cfg.databaseStorage);
         s.setAllowFileAccess(cfg.offline);
         s.setAllowContentAccess(true);
         s.setJavaScriptCanOpenWindowsAutomatically(false);
@@ -560,7 +647,20 @@ public class ShellActivity extends Activity {
         // 关闭“允许双指缩放”时，必须同时关闭 supportZoom，否则双指仍能放大。
         s.setSupportZoom(cfg.zoom);
         s.setTextZoom(cfg.textZoom);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        if ("always".equals(cfg.mixedContent)) {
+            s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        } else if ("never".equals(cfg.mixedContent)) {
+            s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        } else {
+            // 兼容模式允许图片等被动混合内容，但不会像 ALWAYS 一样放行 HTTP 脚本。
+            s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        }
+        if (cfg.initialScale > 0 && cfg.initialScale != 100) {
+            try {
+                w.setInitialScale(cfg.initialScale);
+            } catch (Throwable ignored) {
+            }
+        }
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         if (cfg.offline) {
             s.setAllowFileAccessFromFileURLs(true);
@@ -571,7 +671,7 @@ public class ShellActivity extends Activity {
         // 用白/深色底兜底，至少能区分“没有内容”和“壳背景”。
         w.setBackgroundColor(cfg.darkMode ? 0xFF111111 : Color.WHITE);
         CookieManager.getInstance().setAcceptCookie(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, cfg.thirdPartyCookies);
         // 每个 WebView 各有一个桥；Activity 保存全部桥以分发拍照/选文件回调。
         QfBridge pageBridge = new QfBridge(this, w);
         bridges.add(pageBridge);
@@ -582,17 +682,54 @@ public class ShellActivity extends Activity {
         w.setDownloadListener(new Download());
     }
 
-    private String prepareUa(String base) {
+    String prepareUa(String base) {
+        String p = cfg.browserUa == null ? "system" : cfg.browserUa;
+        if ("custom".equals(p) && !TextUtils.isEmpty(cfg.customUa)) return cfg.customUa;
         if ("custom".equals(cfg.uaMode) && !TextUtils.isEmpty(cfg.customUa)) return cfg.customUa;
+        switch (p) {
+            case "chrome_mobile":
+                return "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + "; " + uaModel()
+                        + ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+            case "edge_mobile":
+                return "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + "; " + uaModel()
+                        + ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 EdgA/131.0.0.0";
+            case "samsung_mobile":
+                return "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + "; " + uaModel()
+                        + ") AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36";
+            case "firefox_mobile":
+                return "Mozilla/5.0 (Android " + Build.VERSION.RELEASE + "; Mobile; rv:128.0) Gecko/128.0 Firefox/128.0";
+            case "safari_mobile":
+                return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+            case "chrome_desktop":
+                return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+            case "edge_desktop":
+                return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+            case "firefox_desktop":
+                return "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
+            case "safari_desktop":
+                return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+            default:
+                break;
+        }
         if ("desktop".equals(cfg.uaMode)) {
             return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
         }
-        String ua = base == null ? "" : base;
-        ua = ua.replace("; wv", "").replace(" wv", "");
         // 与浏览器端保持同一套手机 UA；通用 Android UA 容易被站点判定为 WebView/机器人，
         // 直接返回空白页面（例如抖音打包后整页无内容）。保留机型信息更接近真实浏览器。
-        return "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + "; " + Build.MODEL
+        return "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + "; " + uaModel()
                 + ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36";
+    }
+
+    String downloadLocation() { return cfg == null ? "system" : cfg.downloadLocation; }
+
+    private String uaModel() {
+        String m = cfg.deviceModel == null ? "" : cfg.deviceModel.trim();
+        if (m.isEmpty()) m = Build.MODEL == null ? "" : Build.MODEL;
+        return m.isEmpty() ? "Pixel 8" : m;
+    }
+
+    private static String jsStr(String value) {
+        return "'" + (value == null ? "" : value.replace("\\", "\\\\").replace("'", "\\'")) + "'";
     }
 
     private class Client extends WebViewClient {
@@ -663,6 +800,7 @@ public class ShellActivity extends Activity {
             if (view == pages.get(current).web) dismissSplash();
             if (pages.get(current).refresh.isRefreshing()) pages.get(current).refresh.setRefreshing(false);
             readThemeColor(view);
+            restoreScroll(finishedPage);
             if (cfg.offline && view == pages.get(current).web && view.getUrl() != null
                     && view.getUrl().startsWith("file:") && offlineFallbackDone.add(view)) {
                 // 离线页确实加载成功但内容为空时，才做最后一次在线兜底；
@@ -727,6 +865,24 @@ public class ShellActivity extends Activity {
         }
     }
 
+
+    /**
+     * 网页的 accept 可能是 "image/*", ".jpg", "image/jpeg,image/png" 甚至空串。
+     * Android 文件选择器只认标准 MIME；把扩展名/非法串原样塞进 setType 或
+     * EXTRA_MIME_TYPES 会让 DocumentsUI 把全部文件标灰。这里统一归一化，
+     * 无法识别的类型直接放开为全部类型，保证用户至少能选中文件。
+     */
+    private Intent buildFileChooserIntent(FileChooserParams params) {
+        // 不用 ACTION_OPEN_DOCUMENT：部分 ROM 的 DocumentsUI 在收到扩展名/MIME 过滤后
+        // 会把所有文件画成灰色且完全点不了（网页 accept 明明允许该格式）。
+        // 这里统一走 ACTION_GET_CONTENT + */*，让系统把全部文件列出来，
+        // 选完后由网页自身的 accept/校验逻辑判断，避免“全都灰掉”的死路。
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        return i;
+    }
+
     private class Chrome extends WebChromeClient {
         @Override
         public void onProgressChanged(WebView view, int newProgress) {
@@ -741,24 +897,27 @@ public class ShellActivity extends Activity {
             if (fileCallback != null) fileCallback.onReceiveValue(null);
             fileCallback = callback;
             try {
-                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("*/*");
-                if (params != null && params.getAcceptTypes() != null && params.getAcceptTypes().length > 0) {
-                    String[] types = params.getAcceptTypes();
-                    if (types.length == 1 && !TextUtils.isEmpty(types[0])) i.setType(types[0]);
-                    else {
-                        i.setType("*/*");
-                        i.putExtra(Intent.EXTRA_MIME_TYPES, types);
-                    }
-                }
+                Intent i = buildFileChooserIntent(params);
                 i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
                 i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivityForResult(i, 4204);
                 return true;
-            } catch (Throwable t) {
-                fileCallback = null;
-                return false;
+            } catch (Throwable first) {
+                // 个别 ROM 的 DocumentsUI 会拒绝带 EXTRA_MIME_TYPES 的 OPEN_DOCUMENT，
+                // 或页面传了 ".jpg" 这种不是 MIME 的扩展名，导致所有文件都变灰。
+                // 回退到最宽松的 GET_CONTENT + */*，由网页自己校验文件类型。
+                try {
+                    Intent fallback = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    fallback.addCategory(Intent.CATEGORY_OPENABLE);
+                    fallback.setType("*/*");
+                    fallback.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                    fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivityForResult(fallback, 4204);
+                    return true;
+                } catch (Throwable second) {
+                    fileCallback = null;
+                    return false;
+                }
             }
         }
 
@@ -838,7 +997,13 @@ public class ShellActivity extends Activity {
                 r.setTitle(name);
                 r.setDescription("正在下载");
                 r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+                if ("app".equals(cfg.downloadLocation)) {
+                    r.setDestinationInExternalFilesDir(ShellActivity.this, Environment.DIRECTORY_DOWNLOADS, name);
+                } else {
+                    // 系统下载和“每次选择”的普通链接都先落到系统下载目录；
+                    // Blob/网页生成文件的“每次选择”由 Qf.saveFile 走 CREATE_DOCUMENT。
+                    r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+                }
                 r.addRequestHeader("User-Agent", userAgent == null ? prepareUa("") : userAgent);
                 String cookie = CookieManager.getInstance().getCookie(url);
                 if (!TextUtils.isEmpty(cookie)) r.addRequestHeader("Cookie", cookie);
@@ -881,9 +1046,24 @@ public class ShellActivity extends Activity {
             env.put("versionName", cfg.versionName);
             env.put("versionCode", cfg.versionCode);
             env.put("darkMode", cfg.darkMode);
+            env.put("deviceName", cfg.deviceName);
+            env.put("deviceModel", cfg.deviceModel);
+            env.put("deviceWidth", cfg.deviceWidth);
+            env.put("deviceHeight", cfg.deviceHeight);
+            env.put("deviceDpr", cfg.deviceDpr);
+            env.put("browserUa", cfg.browserUa);
+            env.put("ua", prepareUa(""));
+            env.put("clipboardBridge", cfg.clipboardBridge);
+            env.put("notificationBridge", cfg.notificationBridge);
+            env.put("webShare", cfg.webShare);
+            env.put("corsBypass", cfg.corsBypass);
+            env.put("blobDownload", cfg.blobDownload);
+            env.put("base64Decode", cfg.base64Decode);
+            env.put("imageRepair", cfg.imageRepair);
+            env.put("scrollMemory", cfg.scrollMemory);
             String prefix = "window.QF_CONFIG=" + env + ";";
             w.evaluateJavascript(prefix + "\n" + js, null);
-            if (cfg.notifications) {
+            if (cfg.notifications && cfg.notificationBridge) {
                 // 把网页 Notification API 接到本地系统通知；无服务器时无法实现远端推送。
                 w.evaluateJavascript("(function(){if(window.__qfNotifyShim)return;window.__qfNotifyShim=1;"
                         + "function QfNotification(title,opts){opts=opts||{};"
@@ -894,20 +1074,26 @@ public class ShellActivity extends Activity {
                         + "window.Notification=QfNotification;})()", null);
             }
             // 降低被识别为 WebView 的概率；无法做到数学意义上的 100% 隐身。
-            w.evaluateJavascript("(function(){try{"
-                    + "if(!window.chrome)window.chrome={runtime:{}};"
-                    + "Object.defineProperty(navigator,'webdriver',{get:function(){return false},configurable:true});"
-                    // 部分站点会直接检查 plugins/mimeTypes 是否为空来判断 WebView。
-                    + "try{if(!navigator.plugins||navigator.plugins.length===0)Object.defineProperty(navigator,'plugins',{get:function(){return [1,2,3,4,5]}});}catch(e){}"
-                    + "try{if(!navigator.mimeTypes||navigator.mimeTypes.length===0)Object.defineProperty(navigator,'mimeTypes',{get:function(){return [1,2]}});}catch(e){}"
-                    + "}catch(e){}})()", null);
+            if (cfg.kernelSpoof) {
+                w.evaluateJavascript("(function(){try{"
+                        + "if(!window.chrome)window.chrome={runtime:{}};"
+                        + "Object.defineProperty(navigator,'webdriver',{get:function(){return false},configurable:true});"
+                        // 部分站点会直接检查 plugins/mimeTypes 是否为空来判断 WebView。
+                        + "try{if(!navigator.plugins||navigator.plugins.length===0)Object.defineProperty(navigator,'plugins',{get:function(){return [1,2,3,4,5]}});}catch(e){}"
+                        + "try{if(!navigator.mimeTypes||navigator.mimeTypes.length===0)Object.defineProperty(navigator,'mimeTypes',{get:function(){return [1,2]}});}catch(e){}"
+                        + "}catch(e){}})()", null);
+            }
             // 自动适配屏幕：重写 viewport，宽图/视频不溢出，宽表格在卡片内横向滚动。
             w.evaluateJavascript("(function(){try{"
                     + "var m=document.querySelector('meta[name=\"viewport\"]');"
                     + "if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m);}"
                     // 保留页面自己的 viewport-fit/缩放设置，只把布局宽度改成设备宽度，避免强制缩放导致字变小。
-                    + "var vc=m.content||'';"
-                    + "if(/width\\s*=/.test(vc)){vc=vc.replace(/width\\s*=\\s*[^,;]+/,'width=device-width');}else{vc='width=device-width,initial-scale=1'+(vc?','+vc:'');}"
+                    + "var vc=m.content||'';var qfMode=" + jsStr(cfg.viewportMode) + ";var qfW='device-width';var qfH='';"
+                    + "if(qfMode==='980'||qfMode==='unity'){qfW='980';}"
+                    + "else if(qfMode==='custom'&&(" + Math.max(1, cfg.viewportWidth) + ">0)){qfW='" + Math.max(1, cfg.viewportWidth) + "';"
+                    + "if(" + Math.max(0, cfg.viewportHeight) + ">0)qfH=',height=" + Math.max(0, cfg.viewportHeight) + "';}"
+                    + "if(/width\\s*=/.test(vc)){vc=vc.replace(/width\\s*=\\s*[^,;]+/,'width='+qfW);}else{vc='width='+qfW+',initial-scale=1'+(vc?','+vc:'');}"
+                    + "if(qfH&&!/height\\s*=/.test(vc)){vc+=qfH;}"
                     + "m.content=vc;"
                     + "var old=document.getElementById('qf-fit');if(old)old.remove();"
                     + "var st=document.createElement('style');st.id='qf-fit';"
@@ -1194,8 +1380,44 @@ public class ShellActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (intent != null && intent.getData() != null && pages.size() > 0) {
-            pages.get(current).web.loadUrl(intent.getData().toString());
+        if (intent == null || pages.isEmpty()) return;
+        String action = intent.getAction() == null ? "" : intent.getAction();
+        // 外部应用可显式拉起壳，但绝不允许把 javascript:/file:/content: 直接塞进
+        // 当前已登录页面执行。只接受 http/https；分享文本里提取到的链接也走同一白名单。
+        Uri data = intent.getData();
+        String target = data == null ? "" : data.toString();
+        if ("android.intent.action.SEND".equals(action)) {
+            if (!cfg.receiveShare) return;
+            String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (!TextUtils.isEmpty(text)) {
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("https?://[^\\s]+")
+                        .matcher(text);
+                if (m.find()) target = m.group();
+            }
+        }
+        if (cfg.appCallback && data != null) {
+            String callback = data.getQueryParameter("url");
+            if (!TextUtils.isEmpty(callback)) target = callback;
+        }
+        if (TextUtils.isEmpty(target)) return;
+        Uri parsed = Uri.parse(target);
+        String scheme = parsed.getScheme() == null ? "" : parsed.getScheme().toLowerCase();
+        if (cfg.openFile && "android.intent.action.VIEW".equals(action)
+                && ("content".equals(scheme) || "file".equals(scheme))) {
+            Page filePage = pages.get(current);
+            if (filePage != null && filePage.web != null) {
+                filePage.web.loadUrl(target);
+                return;
+            }
+        }
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
+            Toast.makeText(this, "已拒绝不安全的页面跳转", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Page p = pages.get(current);
+        if (p != null && p.web != null) {
+            p.url = target;
+            p.web.loadUrl(target);
         }
     }
 
@@ -1212,6 +1434,13 @@ public class ShellActivity extends Activity {
                 p.web.destroy();
             } catch (Throwable ignored) {
             }
+        }
+        try {
+            if (!cfg.cookiePersist) {
+                CookieManager.getInstance().removeAllCookies(null);
+                CookieManager.getInstance().flush();
+            }
+        } catch (Throwable ignored) {
         }
         super.onDestroy();
     }

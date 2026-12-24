@@ -481,8 +481,15 @@ private fun runtimePermissions(p: UiEvents.PermReq): List<String> {
 private fun resolvePerm(p: UiEvents.PermReq, value: String, remember: Boolean) {
     UiEvents.permission.value = null
     when (p.kind) {
-        "location" -> if (remember) SitePermissions.set(p.host, p.kind, value)
-        "notifications" -> if (remember) SitePermissions.set(p.host, p.kind, value)
+        "location" -> {
+            if (remember) SitePermissions.set(p.host, p.kind, value)
+            // 必须把结果回给 WebView；否则网页的定位请求永远悬挂，天气/地图页面会一直转圈。
+            p.geo?.invoke(p.url, value == "allow", remember)
+        }
+        "notifications" -> {
+            if (remember) SitePermissions.set(p.host, p.kind, value)
+            p.onNotifResult?.invoke(value)
+        }
         else -> {
             if (remember) {
                 if (p.kind == "camera_mic") {

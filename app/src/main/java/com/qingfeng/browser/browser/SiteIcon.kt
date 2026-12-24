@@ -118,7 +118,7 @@ object SiteIcon {
 
     private fun fetch(url: String): ByteArray? = try {
         Http.client.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", Http.mobileUa()).build())
-            .execute().use { r -> if (r.isSuccessful) r.body?.bytes() else null }
+            .execute().use { r -> if (r.isSuccessful) com.qingfeng.browser.core.Http.readLimited(r.body, 2 * 1024 * 1024) else null }
     } catch (_: Exception) { null }
 }
 

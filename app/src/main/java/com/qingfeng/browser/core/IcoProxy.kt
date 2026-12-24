@@ -47,9 +47,8 @@ object IcoProxy {
             Http.client.newCall(builder.build()).execute().use { r ->
                 if (!r.isSuccessful) return null
                 val body = r.body ?: return null
-                if (body.contentLength() > MAX_BYTES) return null
-                val bytes = body.bytes()
-                if (bytes.isEmpty() || bytes.size > MAX_BYTES) return null
+                val bytes = Http.readLimited(body, MAX_BYTES) ?: return null
+                if (bytes.isEmpty()) return null
                 val bitmap: Bitmap = ImageDecode.decode(bytes) ?: return null
                 val out = ByteArrayOutputStream()
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)

@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import com.qingfeng.browser.features.listen.ListenService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -60,6 +62,7 @@ object Listen {
     private var queueMode = false
     private var frameCapturedIndex = -1
     private var coverJob: Job? = null
+    private val thumbSlots = Semaphore(3)
     private var lastCoverUrl = ""
     private var seekHoldUntil = 0L
     private var rateHoldUntil = 0L
@@ -443,7 +446,8 @@ object Listen {
                 title.value = list[at].title
                 if (list[at].cover.isNotBlank() && cover.value == null) loadCover(list[at].cover)
             }
-            list.forEach { loadThumb(it) }
+            // 打开面板时只预热首屏，避免几十张封面同时请求把网页线程/带宽拖慢。
+            list.take(12).forEach { loadThumb(it) }
         }
     }
 
@@ -454,9 +458,13 @@ object Listen {
         queueIndex.value = i
         index.value = i
         loading.value = true
+        // 取消上一张封面的网络请求。否则用户点第二个时，第一个封面的晚到结果
+        // 仍会写回 cover，就出现“先闪第一个封面，再显示第二个”的现象。
+        coverJob?.cancel()
+        coverJob = null
+        lastCoverUrl = ""
         // 先把旧封面清掉；新封面的缓存/网络结果到了再显示，避免“先闪上一个视频封面”。
         cover.value = thumbs[item.url] ?: coverCache[i]
-        lastCoverUrl = ""
         if (item.cover.isNotBlank() && cover.value == null) loadCover(item.cover) else loadThumb(item)
         val kind = if (item.audio) "audio" else "video"
         wv.evaluateJavascript("window.__qfListenStartUrl&&window.__qfListenStartUrl(" +
@@ -662,6 +670,7 @@ object Listen {
             cover.value = if (queueMode) {
                 items.value.getOrNull(contentIndex)?.let { thumbs[it.url] ?: coverCache[contentIndex] }
             } else coverCache[newIndex]
+            if (cover.value == null) coverJob?.cancel()
         }
         val targetPoster = if (queueMode) items.value.getOrNull(contentIndex)?.cover.orEmpty() else p
         if (targetPoster.isNotBlank() && (targetPoster != lastCoverUrl || cover.value == null)) {
@@ -711,13 +720,15 @@ object Listen {
         val url = item.url
         if (item.cover.isBlank() || thumbImages[url] != null) return
         AppScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                val data = fetchCover(item.cover, 160) ?: return@withContext null
-                val image = try {
-                    val bytes = Base64.decode(data.substringAfter("base64,"), Base64.DEFAULT)
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                } catch (_: Exception) { null }
-                if (image == null) null else data to image
+            val result = thumbSlots.withPermit {
+                withContext(Dispatchers.IO) {
+                    val data = fetchCover(item.cover, 160) ?: return@withContext null
+                    val image = try {
+                        val bytes = Base64.decode(data.substringAfter("base64,"), Base64.DEFAULT)
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    } catch (_: Exception) { null }
+                    if (image == null) null else data to image
+                }
             }
             if (result != null) {
                 thumbs[url] = result.first
@@ -738,8 +749,7 @@ object Listen {
             } catch (_: Exception) { }
             Http.client.newCall(builder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
-                val bytes = resp.body?.bytes() ?: return@use null
-                if (bytes.size > 8 * 1024 * 1024) return@use null
+                val bytes = Http.readLimited(resp.body, 8 * 1024 * 1024) ?: return@use null
                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
                 val w = maxWidth.coerceAtLeast(48)
                 val h = (bmp.height.toFloat() / bmp.width * w).toInt().coerceAtLeast(1)
@@ -758,6 +768,12 @@ object Listen {
         if (!active.value) return
         if (hostTabId.value != tabId && hostTabId.value != -1) return
         stop()
+    }
+
+    /** 页面发生跳转/刷新：收听依赖当前页面的 video，离开后立即停止，避免后台残响。 */
+    fun onNavigated(tabId: Int, url: String) {
+        if (!isHost(tabId)) return
+        if (pageUrl.value.isNotBlank() && url != pageUrl.value) stop()
     }
 
     /** 从其他 App 回到浏览器时调用：恢复网页媒体、重扫失效 <video> 并同步按钮状态。 */

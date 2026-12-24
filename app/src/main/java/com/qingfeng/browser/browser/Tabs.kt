@@ -246,7 +246,17 @@ object Tabs {
 
     fun closeAllNormal() {
         for (t in normal.value.toList()) closeTab(t.id, keepEmpty = false)
-        if (currentId.value == -1) currentId.value = incognito.value.lastOrNull()?.id ?: -1
+        if (currentId.value == -1) {
+            val other = incognito.value.lastOrNull()?.id
+            if (other != null) {
+                incognitoMode.value = true
+                currentId.value = other
+            } else {
+                // 全部关闭后不能留下 currentId=-1 的空壳，否则 UI 只剩底栏/黑屏。
+                incognitoMode.value = false
+                currentId.value = newTab().id
+            }
+        }
     }
 
     fun postAction(id: Int, block: (PageState) -> Unit) {

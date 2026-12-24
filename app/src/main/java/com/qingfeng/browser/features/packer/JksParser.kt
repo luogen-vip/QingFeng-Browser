@@ -66,8 +66,13 @@ internal object JksParser {
     }
 
     private fun decryptKey(protectedBytes: ByteArray, password: CharArray): PrivateKey {
-        val encrypted = EncryptedPrivateKeyInfo(protectedBytes)
-        val data = encrypted.encryptedData
+        // JKS 的 KeyProtector 输出是 [20 字节 salt][加密后的 PKCS#8][20 字节校验]，
+        // 不是标准 PKCS#8 EncryptedPrivateKeyInfo。旧代码把它当 DER 解析，导致
+        // Android Studio 导出的 JKS 全部报“私钥格式错误”。只有确实以 DER SEQUENCE
+        // 开头的文件才走 EncryptedPrivateKeyInfo 兼容路径。
+        val data = if (protectedBytes.size > 2 && (protectedBytes[0].toInt() and 0xFF) == 0x30) {
+            runCatching { EncryptedPrivateKeyInfo(protectedBytes).encryptedData }.getOrDefault(protectedBytes)
+        } else protectedBytes
         require(data.size > 40) { "JKS 私钥数据异常" }
         val salt = data.copyOfRange(0, 20)
         val encryptedKey = data.copyOfRange(20, data.size - 20)

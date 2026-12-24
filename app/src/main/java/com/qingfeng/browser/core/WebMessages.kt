@@ -35,7 +35,7 @@ object WebMessages {
     const val BRIDGE_NAME = "QFNative"
 
     /** 注入到页面最前面的桥定义 */
-    const val BRIDGE_JS = "window.QF=window.QF||{postMessage:function(s){try{QFNative.post(String(s))}catch(e){}}};"
+    const val BRIDGE_JS = "window.QF=window.QF||{};if(!window.QF.postMessage)window.QF.postMessage=function(s){try{QFNative.post(String(s))}catch(e){}};if(!window.QF.post)window.QF.post=function(s){try{QFNative.post(String(s))}catch(e){}};"
 }
 
 fun WebView.evalJs(js: String) {

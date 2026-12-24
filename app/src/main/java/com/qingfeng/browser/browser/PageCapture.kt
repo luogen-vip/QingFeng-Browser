@@ -26,6 +26,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
 import org.json.JSONTokener
 import kotlin.coroutines.resume
+import kotlin.math.roundToInt
 import java.io.File
 import java.io.FileOutputStream
 
@@ -115,37 +116,51 @@ object PageCapture {
     }
 
     private suspend fun fullShot(wv: WebView, width: Int, viewH: Int): Bitmap? {
-        val memoryLimit = (MAX_FULL_BYTES / (width.coerceAtLeast(1) * 2L)).toInt()
+        // WebView 的 width/height 是物理像素，而 evaluateJavascript 里的 scrollHeight、
+        // window.innerHeight 是 CSS 像素。旧实现把两者直接相加/步进，density=2.75 的
+        // 手机上每屏只截到约 1/3，长截图中间会大段丢失。这里统一换算成 CSS 坐标，
+        // 输出位图仍用物理像素，保证清晰度但不跳屏。
+        val metrics = captureMetrics(wv)
+        val cssW = metrics?.optDouble("w", 0.0) ?: 0.0
+        val innerH = metrics?.optDouble("h", 0.0) ?: 0.0
+        val pxPerCss = if (cssW > 1.0) (width.toDouble() / cssW).coerceIn(0.25, 4.0) else 1.0
+        val cssViewH = if (innerH > 1.0) innerH else (viewH / pxPerCss).coerceAtLeast(1.0)
+        val maxOutPx = (MAX_FULL_BYTES / (width.coerceAtLeast(1) * 2L)).toInt()
             .coerceIn(12000, MAX_FULL_HEIGHT)
-        // 先让页面自己报真实文档高度，并包含内层滚动容器；旧实现用 toDoubleOrNull()
-        // 解析 evaluateJavascript 返回的 JSON 字符串（带外层引号），结果永远取不到高度。
+        val maxCss = (maxOutPx / pxPerCss).toInt().coerceAtLeast(12000)
         val reported = evalHeight(wv)
         val startScroll = scrollSnapshot(wv)
-        var content = maxOf(wv.contentHeight, reported, viewH).coerceAtMost(memoryLimit)
-        if (content <= viewH + 8) {
+        var contentCss = maxOf(reported.toDouble(), cssViewH).coerceAtMost(maxCss.toDouble())
+        if (contentCss <= cssViewH + 8) {
             val b = Bitmap.createBitmap(width, viewH, Bitmap.Config.ARGB_8888)
             withContext(Dispatchers.Main) { wv.draw(Canvas(b)) }
             return b
         }
 
-        // 预留一两屏高度给懒加载/滚动后增长的页面，减少中途扩容的峰值内存。
-        var outH = (content + viewH * 2).coerceAtMost(memoryLimit).coerceAtLeast(viewH * 2)
+        var outH = ((contentCss + cssViewH * 2) * pxPerCss).toInt()
+            .coerceAtMost(maxOutPx)
+            .coerceAtLeast((viewH * 2).coerceAtMost(maxOutPx))
         var out = Bitmap.createBitmap(width, outH, Bitmap.Config.RGB_565)
         var canvas = Canvas(out)
         canvas.drawColor(android.graphics.Color.WHITE)
-        val oldY = wv.scrollY
         val oldLayer = wv.layerType
         var softwareLayer = false
         var reachedBottomProbe = 0
         return try {
-            var y = 0
-            while (y < content && outH > 0) {
-                val scrollState = scrollTo(wv, y)
-                delay(if (y == 0) 260 else 380)
-                val h = minOf(viewH, content - y).coerceAtLeast(1)
+            var cssY = 0.0
+            var drawnPx = 0
+            while (cssY < contentCss && outH > 0) {
+                val scrollState = scrollTo(wv, cssY)
+                delay(if (cssY == 0.0) 260 else 400)
+                // 页面到最底部后 scrollTo 会被钳制；用真实滚动位置拼图，否则最后一屏
+                // 会按“请求的位置”画，和实际内容错位，表现为底部重复/缺一截。
+                val actualCss = (scrollState?.optDouble("top", cssY) ?: cssY).coerceAtLeast(0.0)
+                val cssPart = minOf(cssViewH, contentCss - actualCss).coerceAtLeast(1.0)
+                val pxPart = (cssPart * pxPerCss).roundToInt().coerceAtLeast(1)
+                val dstY = (actualCss * pxPerCss).roundToInt()
                 var tile: Bitmap? = null
                 if (Build.VERSION.SDK_INT >= 26) tile = captureVisible(wv)
-                if (tile != null && y > 0 && nearlyBlank(tile)) {
+                if (tile != null && cssY > 0 && nearlyBlank(tile)) {
                     for (attempt in 0 until 2) {
                         tile?.recycle()
                         tile = null
@@ -159,7 +174,7 @@ object PageCapture {
                         if (retry != null && !nearlyBlank(retry)) break
                     }
                 }
-                if (tile != null && y > 0 && nearlyBlank(tile)) {
+                if (tile != null && cssY > 0 && nearlyBlank(tile)) {
                     tile.recycle()
                     tile = null
                 }
@@ -174,26 +189,11 @@ object PageCapture {
                     withContext(Dispatchers.Main) { wv.draw(Canvas(b)) }
                     tile = b
                 }
-                val src = tile ?: continue
-                if (y > 0 && nearlyBlank(src)) {
-                    val alt = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-                    withContext(Dispatchers.Main) {
-                        val cc = Canvas(alt)
-                        cc.translate(0f, -y.toFloat())
-                        wv.draw(cc)
-                    }
-                    if (!nearlyBlank(alt)) {
-                        src.recycle()
-                        tile = alt
-                    } else {
-                        alt.recycle()
-                    }
-                }
-                val finalTile = tile ?: continue
-                // 滚动后内容动态变长时，先扩容再拼接，不会把下半页直接截掉。
-                val needed = y + minOf(h, finalTile.height)
+                val finalTile = tile ?: break
+                // 动态长页面：先扩容，再拼接，避免底部懒加载内容被截掉。
+                val needed = dstY + minOf(pxPart, finalTile.height)
                 if (needed > out.height) {
-                    val biggerH = minOf(memoryLimit, maxOf(needed + viewH, (out.height * 1.5f).toInt()))
+                    val biggerH = minOf(maxOutPx, maxOf(needed + viewH, (out.height * 1.5f).toInt()))
                     if (biggerH <= out.height) {
                         finalTile.recycle()
                         break
@@ -206,29 +206,34 @@ object PageCapture {
                     canvas = Canvas(out)
                     canvas.drawColor(android.graphics.Color.WHITE)
                 }
-                val crop = android.graphics.Rect(0, 0, minOf(width, finalTile.width), minOf(h, finalTile.height))
-                val dst = android.graphics.Rect(0, y, crop.right, y + crop.height())
+                val cropH = minOf(pxPart, finalTile.height, out.height - dstY)
+                if (cropH <= 0) {
+                    finalTile.recycle()
+                    break
+                }
+                val crop = android.graphics.Rect(0, 0, minOf(width, finalTile.width), cropH)
+                val dst = android.graphics.Rect(0, dstY, crop.right, dstY + cropH)
                 canvas.drawBitmap(finalTile, crop, dst, null)
-                val drewH = crop.height()
                 finalTile.recycle()
-                y += drewH
-                if (y >= content - 4) {
+                drawnPx = dstY + cropH
+                cssY += cssPart
+                if (cssY >= contentCss - 4) {
                     // 到页尾后再探测一次真实高度；无限信息流/懒加载会在这里继续追加。
-                    val next = evalHeight(wv)
-                    if (next > content + 8 && content < memoryLimit) {
-                        content = minOf(memoryLimit, next + viewH)
+                    val nextCss = evalHeight(wv)
+                    if (nextCss > contentCss + 8 && contentCss < maxCss) {
+                        contentCss = minOf(maxCss.toDouble(), nextCss + cssViewH)
                         reachedBottomProbe = 0
                         continue
                     }
                     reachedBottomProbe++
                     if (reachedBottomProbe >= 2) {
-                        val atBottom = scrollState?.optInt("top", 0) ?: 0
-                        val maxTop = scrollState?.optInt("max", 0) ?: 0
-                        if (atBottom >= maxTop - 2 || y >= memoryLimit - 2) break
+                        val atBottom = (scrollState?.optDouble("top", 0.0) ?: 0.0).toInt()
+                        val maxTop = (scrollState?.optDouble("max", 0.0) ?: 0.0).toInt()
+                        if (atBottom >= maxTop - 2 || drawnPx >= maxOutPx - 2) break
                     }
                 }
             }
-            val actualH = y.coerceIn(1, out.height)
+            val actualH = drawnPx.coerceIn(1, out.height)
             if (actualH < out.height) {
                 val cropped = Bitmap.createBitmap(out, 0, 0, width, actualH)
                 out.recycle()
@@ -242,26 +247,36 @@ object PageCapture {
             out.recycle()
             null
         } finally {
-            val startWin = startScroll?.optInt("win", oldY) ?: oldY
-            val startInner = startScroll?.optInt("inner", 0) ?: 0
+            val startWin = startScroll?.optDouble("win", 0.0) ?: 0.0
+            val startInner = startScroll?.optDouble("inner", 0.0) ?: 0.0
             withContext(Dispatchers.Main) {
                 try {
-                    wv.scrollTo(0, startWin)
-                    // 内层滚动容器（信息流/弹层）不会被 WebView.scrollTo 恢复，单独还原，
-                    // 否则截完长图页面会停在底部。
                     wv.evaluateJavascript("(function(){try{window.scrollTo(0,$startWin);" +
-                        "var t=window.__qfCapTarget;if(t)t.scrollTop=$startInner;}catch(e){}})()", null)
+                        "var t=window.__qfScrollTarget;if(t)t.scrollTop=$startInner;}catch(e){}})()", null)
                 } catch (_: Exception) { }
                 try { wv.setLayerType(oldLayer, null) } catch (_: Exception) { }
             }
         }
     }
 
+    private suspend fun captureMetrics(wv: WebView): JSONObject? {
+        val js = "(function(){try{return JSON.stringify({w:window.innerWidth||0,h:window.innerHeight||0});}catch(e){return '{}'}})()"
+        return runCatching {
+            val raw = withContext(Dispatchers.Main) { evalAwait(wv, js) } ?: return null
+            val v = JSONTokener(raw).nextValue()
+            when (v) {
+                is JSONObject -> v
+                is String -> JSONObject(v)
+                else -> null
+            }
+        }.getOrNull()
+    }
+
     private suspend fun scrollSnapshot(wv: WebView): JSONObject? {
         val js = "(function(){var t=window.__qfCapTarget;return JSON.stringify({" +
             "win:window.scrollY||0,inner:t?t.scrollTop:0});})()"
         return runCatching {
-            val raw = withContext(Dispatchers.Main) { evalAwait(wv, js) }
+            val raw = withContext(Dispatchers.Main) { evalAwait(wv, js) } ?: return runCatching { null }.getOrNull()
             (JSONTokener(raw).nextValue() as? String)?.let { JSONObject(it) }
         }.getOrNull()
     }
@@ -279,7 +294,7 @@ object PageCapture {
     }
 
     /** 滚动到 y，并返回窗口/内层容器真实滚动位置与最大滚动量。 */
-    private suspend fun scrollTo(wv: WebView, y: Int): JSONObject? {
+    private suspend fun scrollTo(wv: WebView, y: Double): JSONObject? {
         val js = "(function(y){try{" +
             "window.scrollTo(0,y);" +
             "if(document.documentElement)document.documentElement.scrollTop=y;" +
@@ -295,9 +310,8 @@ object PageCapture {
             "var max=best?Math.max(0,best.scrollHeight-best.clientHeight):Math.max(0,(document.documentElement?document.documentElement.scrollHeight:0)-(window.innerHeight||0));" +
             "return JSON.stringify({y:window.scrollY||0,top:top,max:max});}catch(e){return '{}'}})($y)"
         val raw = withContext(Dispatchers.Main) {
-            wv.scrollTo(0, y)
             evalAwait(wv, js)
-        }
+        } ?: return null
         return runCatching {
             val v = JSONTokener(raw).nextValue()
             when (v) {

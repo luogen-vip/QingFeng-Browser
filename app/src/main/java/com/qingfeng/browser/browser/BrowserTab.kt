@@ -386,6 +386,25 @@ object IncognitoCleaner {
                 }
             }
         }
+        // Cookie 清了不代表无痕真的无痕：localStorage/IndexedDB 还在 WebStorage 里。
+        // 逐个访问过的 origin 删除 WebStorage（API 33+ 可直接 deleteOrigin；旧版本
+        // 通过反射调用，失败也不影响 Cookie 清理）。
+        val ws = android.webkit.WebStorage.getInstance()
+        for (host in hosts) {
+            for (scheme in listOf("https", "http")) {
+                val origin = "$scheme://$host"
+                try {
+                    val m = ws.javaClass.getMethod("deleteOrigin", String::class.java)
+                    m.invoke(ws, origin)
+                } catch (_: Throwable) {
+                    try {
+                        val m = ws.javaClass.getDeclaredMethod("deleteOrigin", String::class.java)
+                        m.isAccessible = true
+                        m.invoke(ws, origin)
+                    } catch (_: Throwable) { }
+                }
+            }
+        }
         hosts.clear()
         // 无痕下载不留在普通下载列表里：关闭最后一个无痕标签时连记录和文件一起删除。
         try { com.qingfeng.browser.features.downloads.Downloads.deleteIncognito() } catch (_: Exception) { }
@@ -842,6 +861,7 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
         page.findCount = 0
         page.findActive = false
         updateSecurity(url)
+        Listen.onNavigated(tab.id, url)
         view.evalJs(Engine.startScripts(page))
         if (tab.incognito) IncognitoCleaner.hosts.add(hostOf(url))
     }

@@ -77,8 +77,8 @@ object PasswordAutofill {
             val data = JSONObject(msg.data ?: "{}")
             when (msg.type) {
                 "loginSubmitted" -> if (s.autoFillPasswords) {
-                    val pageHost = hostOf(msg.url).lowercase()
-                    val claimed = data.optString("host").lowercase()
+                    val pageHost = normalizeHost(hostOf(msg.url))
+                    val claimed = normalizeHost(data.optString("host"))
                     if (pageHost.isBlank() || (claimed.isNotBlank() && claimed != pageHost)) return
                     val host = pageHost
                     val u = data.optString("username")
@@ -88,8 +88,8 @@ object PasswordAutofill {
                     }
                 }
                 "formSubmitted" -> if (s.autoFillForms) {
-                    val pageHost = hostOf(msg.url).lowercase()
-                    val claimed = data.optString("host").lowercase()
+                    val pageHost = normalizeHost(hostOf(msg.url))
+                    val claimed = normalizeHost(data.optString("host"))
                     if (pageHost.isBlank() || (claimed.isNotBlank() && claimed != pageHost)) return
                     val host = pageHost
                     val fields = data.optJSONObject("fields") ?: return
@@ -97,11 +97,13 @@ object PasswordAutofill {
                     fields.keys().forEach { k -> val v = fields.optString(k); if (v.isNotBlank()) map[k] = v }
                     if (host.isNotBlank() && map.isNotEmpty()) saveFormData(host, map)
                 }
-                "pageLoaded" -> onPageLoaded(msg.tabId, hostOf(msg.url).lowercase(), data.optBoolean("hasPasswordField"), data.optJSONArray("keys"))
+                "pageLoaded" -> onPageLoaded(msg.tabId, normalizeHost(hostOf(msg.url)), data.optBoolean("hasPasswordField"), data.optJSONArray("keys"))
             }
         } catch (_: Exception) {
         }
     }
+
+    private fun normalizeHost(raw: String): String = raw.trim().lowercase().removePrefix("www.")
 
     private fun onPageLoaded(tabId: Int, host: String, hasPwd: Boolean, keys: org.json.JSONArray?) {
         if (host.isBlank()) return

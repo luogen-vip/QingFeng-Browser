@@ -34,7 +34,7 @@ object ImageViewer {
                 if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                 val body = resp.body ?: throw IllegalStateException("empty")
                 val headerMime = resp.header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
-                val bytes = body.bytes()
+                val bytes = Http.readLimited(body, 48 * 1024 * 1024) ?: throw IllegalStateException("too large")
                 if (bytes.isEmpty()) throw IllegalStateException("empty")
                 // 以文件头为准识别图片格式：ICO/SVG/AVIF/HEIC 等 MIME 不规范的站点也能正确保存和预览。
                 val mime = com.qingfeng.browser.core.ImageDecode.mimeOf(bytes, headerMime)

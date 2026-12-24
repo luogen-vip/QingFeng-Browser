@@ -83,8 +83,7 @@ private fun PreviewImage(src: String) {
                 val req = Request.Builder().url(src).header("User-Agent", Http.ua()).build()
                 Http.client.newCall(req).execute().use { r ->
                     if (!r.isSuccessful) return@withContext null
-                    val raw = r.body?.bytes() ?: return@withContext null
-                    val bytes = if (raw.size > 3_000_000) raw.copyOf(3_000_000) else raw
+                    val bytes = Http.readLimited(r.body, 3_000_000) ?: return@withContext null
                     ImageDecode.decode(bytes)
                 }
             } catch (_: Exception) { null }

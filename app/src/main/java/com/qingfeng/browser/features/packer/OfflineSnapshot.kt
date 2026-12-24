@@ -117,10 +117,7 @@ internal object OfflineSnapshot {
                 .build()
             Http.client.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return@use null
-                val len = r.body?.contentLength() ?: -1L
-                if (len > MAX_ONE_FILE) return@use null
-                val bytes = r.body?.bytes() ?: return@use null
-                if (bytes.size > MAX_ONE_FILE) return@use null
+                val bytes = Http.readLimited(r.body, MAX_ONE_FILE.toInt()) ?: return@use null
                 Fetched(bytes, r.body?.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8)
             }
         }.getOrNull()

@@ -30,6 +30,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -110,17 +113,21 @@ fun ListenModeOverlay() {
     LaunchedEffect(index) { pendingSeek = null; dragPos = null }
     LaunchedEffect(active) {
         while (Listen.active.value) {
-            delay(600)
+            delay(900)
             Listen.refresh()
         }
     }
-    val bmp = remember(cover) {
-        try {
-            cover?.substringAfter("base64,")?.let {
-                val bytes = Base64.decode(it, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }
-        } catch (_: Exception) { null }
+    // base64 解码不能放在主线程：以前每次封面切换都在 Compose 组合里同步解码整张图，
+    // 列表加载/切歌时会卡住 UI，还会让旧封面短暂残留在新封面上。
+    val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, cover) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                cover?.substringAfter("base64,")?.let {
+                    val bytes = Base64.decode(it, Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                }
+            } catch (_: Exception) { null }
+        }
     }
     val bg = Brush.verticalGradient(listOf(Color(0xFF0E1118), Color(0xFF1B2230), Color(0xFF0E1118)))
     Column(
@@ -155,9 +162,10 @@ fun ListenModeOverlay() {
                             ) { _, amount -> dy += amount }
                         },
                 ) {
-                    if (bmp != null) {
+                    val bmpNow = bmp
+                    if (bmpNow != null) {
                         Image(
-                            bmp, null, Modifier.fillMaxSize(),
+                            bmpNow, null, Modifier.fillMaxSize(),
                             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                         )
                     } else {

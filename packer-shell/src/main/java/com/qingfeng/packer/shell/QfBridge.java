@@ -33,6 +33,7 @@ import android.provider.MediaStore;
 import android.provider.ContactsContract;
 import android.provider.CalendarContract;
 import android.provider.Telephony;
+import android.provider.OpenableColumns;
 import android.nfc.NfcAdapter;
 import android.telephony.SmsManager;
 import android.util.Base64;
@@ -47,10 +48,15 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -64,10 +70,14 @@ public final class QfBridge {
     private static final int REQ_GALLERY = 4202;
     private static final int REQ_FILE = 4203;
     private static final int REQ_CONTACT = 4205;
+    private static final int REQ_SAVE = 4206;
 
     private final ShellActivity activity;
     private final WebView web;
     private String pendingCallback;
+    private byte[] pendingSaveBytes;
+    private String pendingSaveName;
+    private String pendingSaveMime;
     private File pendingCameraFile;
     private MediaRecorder recorder;
     private File recordFile;
@@ -137,6 +147,15 @@ public final class QfBridge {
                 break;
             case "saveImageBase64":
                 saveImage(p.optString("base64", ""), p.optString("name", ""), callbackId);
+                break;
+            case "saveFileBase64":
+                saveFile(p.optString("base64", ""), p.optString("name", ""), p.optString("mime", ""), callbackId);
+                break;
+            case "corsFetch":
+                corsFetch(p, callbackId);
+                break;
+            case "imageFetch":
+                imageFetch(p.optString("url", ""), p.optString("referer", ""), callbackId);
                 break;
             case "startRecord":
                 startRecord(callbackId);
@@ -494,6 +513,33 @@ public final class QfBridge {
     void onActivityResult(int requestCode, int resultCode, Intent data) {
         String cb = pendingCallback;
         pendingCallback = null;
+        if (requestCode == REQ_SAVE) {
+            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null
+                    || pendingSaveBytes == null) {
+                pendingSaveBytes = null;
+                fail(cb, "已取消保存");
+                return;
+            }
+            try (OutputStream os = activity.getContentResolver().openOutputStream(data.getData())) {
+                if (os == null) throw new IOException("无法写入");
+                os.write(pendingSaveBytes);
+            } catch (Throwable t) {
+                fail(cb, "保存文件失败");
+                return;
+            } finally {
+                pendingSaveBytes = null;
+            }
+            try {
+                JSONObject o = new JSONObject();
+                o.put("uri", data.getData().toString());
+                o.put("name", pendingSaveName == null ? "" : pendingSaveName);
+                o.put("mime", pendingSaveMime == null ? "" : pendingSaveMime);
+                ok(cb, o.toString());
+            } catch (Throwable t) {
+                fail(cb, "保存成功但返回信息失败");
+            }
+            return;
+        }
         if (requestCode == REQ_CONTACT) {
             if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
                 fail(cb, "已取消选择联系人");
@@ -584,6 +630,180 @@ public final class QfBridge {
                 fail(cb, "读取文件失败");
             }
         }
+    }
+
+    /** Blob/网页生成的二进制文件：系统下载、应用私有或每次由用户选择位置。 */
+    private void saveFile(String b64, String name, String mime, String cb) {
+        if (b64 == null || b64.isEmpty()) {
+            fail(cb, "文件内容为空");
+            return;
+        }
+        byte[] bytes;
+        try {
+            String clean = b64.startsWith("data:") ? b64.substring(b64.indexOf(',') + 1) : b64;
+            bytes = Base64.decode(clean, Base64.DEFAULT);
+        } catch (Throwable t) {
+            fail(cb, "文件内容不是有效的 Base64");
+            return;
+        }
+        String fileName = name == null || name.trim().isEmpty()
+                ? "QF_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".bin"
+                : name.trim().replace('/', '_').replace('\\', '_');
+        String type = TextUtils.isEmpty(mime) ? "application/octet-stream" : mime;
+        if ("ask".equals(activity.downloadLocation())) {
+            pendingSaveBytes = bytes;
+            pendingSaveName = fileName;
+            pendingSaveMime = type;
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType(type);
+            i.putExtra(Intent.EXTRA_TITLE, fileName);
+            startForResult(i, REQ_SAVE, cb);
+            return;
+        }
+        Runnable save = () -> {
+            try {
+                Uri out;
+                if ("app".equals(activity.downloadLocation())) {
+                    File dir = new File(activity.getFilesDir(), "downloads");
+                    if (!dir.exists()) dir.mkdirs();
+                    File f = new File(dir, fileName);
+                    try (FileOutputStream os = new FileOutputStream(f)) { os.write(bytes); }
+                    out = Uri.fromFile(f);
+                } else if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues v = new ContentValues();
+                    v.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                    v.put(MediaStore.Downloads.MIME_TYPE, type);
+                    v.put(MediaStore.Downloads.IS_PENDING, 1);
+                    ContentResolver cr = activity.getContentResolver();
+                    out = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                    if (out == null) throw new RuntimeException("insert failed");
+                    try (OutputStream os = cr.openOutputStream(out)) { os.write(bytes); }
+                    v.clear();
+                    v.put(MediaStore.Downloads.IS_PENDING, 0);
+                    cr.update(out, v, null, null);
+                } else {
+                    File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "QingFeng");
+                    if (!dir.exists()) dir.mkdirs();
+                    File f = new File(dir, fileName);
+                    try (FileOutputStream os = new FileOutputStream(f)) { os.write(bytes); }
+                    out = Uri.fromFile(f);
+                    activity.sendBroadcast(new Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, out));
+                }
+                JSONObject o = new JSONObject();
+                o.put("uri", out.toString());
+                o.put("name", fileName);
+                o.put("size", bytes.length);
+                o.put("mime", type);
+                ok(cb, o.toString());
+            } catch (Throwable t) {
+                fail(cb, "保存文件失败");
+            }
+        };
+        if (Build.VERSION.SDK_INT < 29 && !"app".equals(activity.downloadLocation())) {
+            activity.askPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, save,
+                    () -> fail(cb, "存储权限被拒绝"));
+        } else {
+            save.run();
+        }
+    }
+
+    /** 防盗链图片修复：用当前网页地址作为 Referer 重新取图，返回 data URI 所需 base64。 */
+    private void imageFetch(String url, String referer, String cb) {
+        new Thread(() -> {
+            HttpURLConnection c = null;
+            try {
+                URL u = new URL(url);
+                c = (HttpURLConnection) u.openConnection();
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(18000);
+                c.setInstanceFollowRedirects(true);
+                c.setRequestProperty("User-Agent", activity.prepareUa(""));
+                if (!TextUtils.isEmpty(referer)) c.setRequestProperty("Referer", referer);
+                String cookie = android.webkit.CookieManager.getInstance().getCookie(url);
+                if (!TextUtils.isEmpty(cookie)) c.setRequestProperty("Cookie", cookie);
+                int code = c.getResponseCode();
+                if (code < 200 || code >= 400) throw new IOException("HTTP " + code);
+                String mime = c.getContentType() == null ? "image/jpeg" : c.getContentType();
+                InputStream in = c.getInputStream();
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] b = new byte[8192];
+                int n;
+                long total = 0;
+                while ((n = in.read(b)) > 0) {
+                    total += n;
+                    if (total > 12L * 1024 * 1024) throw new IOException("image too large");
+                    out.write(b, 0, n);
+                }
+                JSONObject o = new JSONObject();
+                o.put("mime", mime);
+                o.put("base64", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
+                ok(cb, o.toString());
+            } catch (Throwable t) {
+                fail(cb, "图片修复失败");
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }, "qf-image").start();
+    }
+
+    /** 可选的 CORS 绕过：网页 fetch 跨域时经原生 HTTP 代理取回，再在页面里构造 Response。 */
+    private void corsFetch(JSONObject p, String cb) {
+        new Thread(() -> {
+            HttpURLConnection c = null;
+            try {
+                URL u = new URL(p.optString("url", ""));
+                c = (HttpURLConnection) u.openConnection();
+                c.setConnectTimeout(12000);
+                c.setReadTimeout(25000);
+                c.setInstanceFollowRedirects(true);
+                c.setRequestMethod(p.optString("method", "GET").toUpperCase(Locale.US));
+                JSONObject hs = p.optJSONObject("headers");
+                if (hs != null) {
+                    java.util.Iterator<String> it = hs.keys();
+                    while (it.hasNext()) {
+                        String k = it.next();
+                        try { c.setRequestProperty(k, hs.optString(k, "")); } catch (Throwable ignored) {}
+                    }
+                }
+                String body = p.optString("body", "");
+                if (!TextUtils.isEmpty(body) && !"GET".equals(c.getRequestMethod())) {
+                    c.setDoOutput(true);
+                    try (OutputStream os = c.getOutputStream()) { os.write(body.getBytes("UTF-8")); }
+                }
+                int code = c.getResponseCode();
+                InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] tmp = new byte[8192];
+                int n;
+                long total = 0;
+                while (in != null && (n = in.read(tmp)) > 0) {
+                    total += n;
+                    if (total > 16L * 1024 * 1024) throw new IOException("response too large");
+                    buf.write(tmp, 0, n);
+                }
+                String mime = c.getContentType() == null ? "" : c.getContentType();
+                JSONObject headers = new JSONObject();
+                for (java.util.Map.Entry<String, java.util.List<String>> e : c.getHeaderFields().entrySet()) {
+                    if (e.getKey() != null && e.getValue() != null && !e.getValue().isEmpty())
+                        headers.put(e.getKey(), e.getValue().get(0));
+                }
+                JSONObject o = new JSONObject();
+                o.put("status", code);
+                o.put("mime", mime);
+                o.put("headers", headers);
+                boolean text = mime.contains("text") || mime.contains("json") || mime.contains("xml")
+                        || mime.contains("javascript") || mime.contains("x-www-form-urlencoded");
+                o.put("base64", !text);
+                o.put("body", text ? buf.toString("UTF-8")
+                        : Base64.encodeToString(buf.toByteArray(), Base64.NO_WRAP));
+                ok(cb, o.toString());
+            } catch (Throwable t) {
+                fail(cb, "跨域请求失败: " + (t.getMessage() == null ? "" : t.getMessage()));
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }, "qf-cors").start();
     }
 
     private void saveImage(String b64, String name, String cb) {

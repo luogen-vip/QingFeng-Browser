@@ -654,6 +654,21 @@ fun PackerConfigScreen(args: Map<String, String>) {
                 }
             }
 
+            SettingGroup(title = L("扩展网络")) {
+                Column(Modifier.padding(14.dp)) {
+                    Row(Modifier.fillMaxWidth().tap {
+                        Router.push("app_packer_advanced", mapOf("id" to record.id))
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            QText(L("设备伪装、浏览器伪装、存储与 API 桥接"), fontSize = 14.sp)
+                            Spacer(Modifier.height(3.dp))
+                            QText(L("设备预设/自定义、UA、视口、Cookie、数据库、剪贴板/通知/分享、Blob 下载、CORS、键盘模式等。"), color = c.sub, fontSize = 11.sp)
+                        }
+                        QText(L("进入"), color = c.primary, fontSize = 12.sp)
+                    }
+                }
+            }
+
             SettingGroup(title = L("浏览器标识 UA")) {
                 Column(Modifier.padding(14.dp)) {
                     Segmented(

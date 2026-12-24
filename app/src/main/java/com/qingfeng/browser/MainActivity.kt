@@ -217,7 +217,11 @@ class MainActivity : ComponentActivity() {
             }
             "com.qingfeng.browser.OPEN_URL" -> {
                 val url = intent.getStringExtra("data")
-                if (!url.isNullOrBlank()) { Router.clear(); Tabs.openUrl(url) }
+                // 这是导出给外部应用的动作，必须只接受网络地址；否则任意应用都能
+                // 往当前网页注入 javascript:/file:/content:/intent:，拿到已登录页面的执行权。
+                if (!url.isNullOrBlank() && (url.startsWith("http://") || url.startsWith("https://"))) {
+                    Router.clear(); Tabs.openUrl(url)
+                }
                 return
             }
             "com.qingfeng.browser.LISTEN_OPEN" -> {
@@ -260,7 +264,7 @@ class MainActivity : ComponentActivity() {
     private fun openSharedDocument(uri: Uri) {
         AppScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
-                val name = queryDisplayName(uri)
+                val name = safeFileName(queryDisplayName(uri))
                 val mime = contentResolver.getType(uri) ?: com.qingfeng.browser.core.mimeOf(name)
                 val tmp = File(com.qingfeng.browser.core.Files.tmp(this@MainActivity), "share_" + System.currentTimeMillis() + "_" + name)
                 contentResolver.openInputStream(uri)?.use { ins -> tmp.outputStream().use { ins.copyTo(it) } }
@@ -281,6 +285,14 @@ class MainActivity : ComponentActivity() {
         Router.clear()
         if (m != null) Tabs.openUrl(m.value.trimEnd('。', '，', ',', '.', '）', ')'))
         else Tabs.openInput(clean)
+    }
+
+    private fun safeFileName(raw: String): String {
+        val name = raw.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_")
+            .trim().trim('.')
+            .ifBlank { "file" }
+        return if (name.length > 120) name.take(120) else name
     }
 
     private fun queryDisplayName(uri: Uri): String {

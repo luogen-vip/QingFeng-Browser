@@ -18,6 +18,7 @@ internal class McpConnection(
     private val server: McpServer,
     private val socket: Socket,
 ) : Runnable {
+    private val MAX_LINE_CHARS = 2_000_000
     private var authed = !server.tokenRequired()
 
     override fun run() {
@@ -30,6 +31,12 @@ internal class McpConnection(
             val out = socket.getOutputStream()
             while (true) {
                 val line = input.readLine() ?: break
+                if (line.length > MAX_LINE_CHARS) {
+                    // 不把超长行塞进 JSONObject/内存；返回错误后继续服务，避免一次异常请求拖垮 MCP。
+                    out.write(("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"request too large\"}}\n").toByteArray())
+                    out.flush()
+                    continue
+                }
                 if (line.isBlank()) continue
                 val req = try {
                     JSONObject(line)

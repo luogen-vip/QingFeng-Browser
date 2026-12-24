@@ -61,8 +61,8 @@ private fun loadThumb(url: String, referer: String): Bitmap? {
         } catch (_: Exception) { }
         Http.client.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) return null
-            val bytes = resp.body?.bytes() ?: return null
-            if (bytes.isEmpty() || bytes.size > 24 * 1024 * 1024) return null
+            val bytes = Http.readLimited(resp.body, 24 * 1024 * 1024) ?: return null
+            if (bytes.isEmpty()) return null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
