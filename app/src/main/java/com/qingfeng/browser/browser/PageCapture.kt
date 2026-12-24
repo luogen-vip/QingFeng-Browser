@@ -450,8 +450,10 @@ object PageCapture {
                     val p = Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.ARGB_8888)
                     val pc = Canvas(p)
                     pc.drawColor(android.graphics.Color.WHITE)
-                    // capturePicture 是整页坐标，按当前滚动位置裁出可视区。
-                    val top = wv.scrollY
+                    // capturePicture 在不同 WebView 上有的返回整页、有的只返回当前可视区。
+                    // 只有确认它比视口高时才按 scrollY 裁；否则 translate(-scrollY)
+                    // 会把内容整体上移，表现为“滑得越远、上面空白越多”。
+                    val top = if (pic.height > wv.height + 2) wv.scrollY else 0
                     pc.translate(0f, -top.toFloat())
                     pc.drawPicture(pic)
                     p

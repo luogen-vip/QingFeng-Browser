@@ -808,19 +808,20 @@ public class ShellActivity extends Activity {
             }
             if (scheme.equals("file") || scheme.equals("about") || scheme.equals("data")
                     || scheme.equals("javascript") || scheme.equals("blob")) return false;
-            // 只允许常见外部协议，并且必须由用户刚刚点击触发。
-            // 页面加载时脚本自动把 location 改成 tel:/sms:/intent: 是打包壳跳进电话 App 的根因，
-            // 这里用“最近 1.5 秒内有没有真实触摸”区分用户点击和页面自动跳转。
-            boolean allowedScheme = scheme.equals("tel") || scheme.equals("sms")
-                    || scheme.equals("mailto") || scheme.equals("geo")
-                    || scheme.equals("market") || scheme.equals("intent")
-                    || scheme.equals("weixin") || scheme.equals("alipays");
-            if (!allowedScheme) {
-                Toast.makeText(ShellActivity.this, "已阻止不安全的链接", Toast.LENGTH_SHORT).show();
+            // 打包壳里电话/短信属于“按一个普通按钮就跳走”的重灾区：
+            // 不管有没有手势都拦掉，避免页面把业务按钮写成 tel:/sms: 后直接弹拨号盘。
+            if (scheme.equals("tel") || scheme.equals("sms")) {
+                Toast.makeText(ShellActivity.this, "已阻止跳转电话/短信", Toast.LENGTH_SHORT).show();
                 return true;
             }
+            // 其它外部 App（taobao://、weixin://、alipays://、market://、自定义 scheme 等）
+            // 只要确实是用户刚点的，就允许唤起；自动跳转仍然拦截。
             if (System.currentTimeMillis() - lastUserGestureAt > 1500L) {
                 Toast.makeText(ShellActivity.this, "已阻止页面自动打开外部应用", Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            if (!scheme.matches("[a-z][a-z0-9+.-]{0,31}")) {
+                Toast.makeText(ShellActivity.this, "已阻止不安全的链接", Toast.LENGTH_SHORT).show();
                 return true;
             }
             try {
@@ -828,7 +829,7 @@ public class ShellActivity extends Activity {
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(i);
             } catch (Throwable ignored) {
-                Toast.makeText(ShellActivity.this, "无法打开外部应用", Toast.LENGTH_SHORT).show();
+                Toast.makeText(ShellActivity.this, "没有找到可打开这个链接的应用", Toast.LENGTH_SHORT).show();
             }
             return true;
         }

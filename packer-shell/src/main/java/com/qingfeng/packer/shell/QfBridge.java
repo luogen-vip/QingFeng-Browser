@@ -335,7 +335,18 @@ public final class QfBridge {
         ui(() -> {
             try {
                 if (url == null || url.isEmpty()) return;
-                activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                Uri uri = Uri.parse(url);
+                String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(java.util.Locale.US);
+                // 拨号/短信默认拦截；其它 App scheme 必须由用户刚刚点击触发。
+                if (scheme.equals("tel") || scheme.equals("sms")) {
+                    fail("openUrl", "已阻止跳转电话/短信");
+                    return;
+                }
+                if (!activity.hasRecentUserGesture(1500L)) {
+                    fail("openUrl", "已阻止页面自动打开外部应用");
+                    return;
+                }
+                activity.startActivity(new Intent(Intent.ACTION_VIEW, uri));
             } catch (Throwable ignored) {
             }
         });
@@ -1156,35 +1167,11 @@ public final class QfBridge {
     }
 
     private void call(String phone, String cb) {
-        // 页面脚本可以在加载时直接调 QF.call()，这同样会突然跳进电话 App；
-        // 和 handleUrl 一样要求最近 1.5 秒内有真实触摸，用户主动点电话链接仍然可用。
-        if (!activity.hasRecentUserGesture(1500L)) {
-            fail(cb, "已阻止页面自动拨号");
-            return;
-        }
-        final Uri uri = Uri.parse("tel:" + (phone == null ? "" : phone.trim()));
-        activity.askPermissions(new String[]{Manifest.permission.CALL_PHONE}, () -> {
-            try {
-                Intent i = new Intent(Intent.ACTION_CALL, uri);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                activity.startActivity(i);
-                ok(cb, "true");
-            } catch (Throwable t) {
-                openDialer(uri, cb);
-            }
-        }, () -> openDialer(uri, cb));
+        // 打包壳默认不允许网页调起拨号：普通业务按钮误写 QF.call 会直接跳电话 App。
+        fail(cb, "已阻止网页拨号");
+        return;
     }
 
-    private void openDialer(Uri uri, String cb) {
-        try {
-            Intent i = new Intent(Intent.ACTION_DIAL, uri);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            activity.startActivity(i);
-            ok(cb, "{\"dialer\":true}");
-        } catch (Throwable t) {
-            fail(cb, "无法打开拨号盘");
-        }
-    }
 
     private void addCalendar(JSONObject p, String cb) {
         activity.askPermissions(new String[]{Manifest.permission.WRITE_CALENDAR}, () -> {

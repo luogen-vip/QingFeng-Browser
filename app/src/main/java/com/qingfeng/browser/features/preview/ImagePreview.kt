@@ -103,9 +103,13 @@ fun ImagePreview(
         val fit = if (imgW > 0) minOf(cw / imgW, ch / imgH) else 1f
         val k = fit * scale
 
-        fun clampPan(p: Offset): Offset {
-            val mx = max(0f, (imgW * k - cw) / 2f)
-            val my = max(0f, (imgH * k - ch) / 2f)
+        // 关键：拖动/缩放时必须用“手势中的新倍率”算边界。
+        // 原实现闭包捕获的是进入手势那一刻的 k，放大后仍按适应屏幕的尺寸夹紧，
+        // 纵向可移动范围恒为 0，所以放大后只能看中间，不能上下拖。
+        fun clampPan(p: Offset, atScale: Float = scale): Offset {
+            val kk = fit * atScale
+            val mx = max(0f, (imgW * kk - cw) / 2f)
+            val my = max(0f, (imgH * kk - ch) / 2f)
             return Offset(p.x.coerceIn(-mx, mx), p.y.coerceIn(-my, my))
         }
         Box(
@@ -128,13 +132,13 @@ fun ImagePreview(
                             val ncx = (cw - imgW * newK) / 2f
                             val ncy = (ch - imgH * newK) / 2f
                             scale = 2.5f
-                            pan = clampPan(Offset(t.x - ncx - px * newK, t.y - ncy - py * newK))
+                            pan = clampPan(Offset(t.x - ncx - px * newK, t.y - ncy - py * newK), 2.5f)
                         }
                     })
                 }
                 .pointerInput(imgW, imgH, cw, ch, onSwipeLeft, onSwipeRight) {
                     var swipeX = 0f
-                    detectTransformGestures { _, p, z, _ ->
+                    detectTransformGestures { centroid, p, z, _ ->
                         if (imgW == 0) return@detectTransformGestures
                         // 适应屏幕时，单指左右滑切换上一张/下一张；放大后才用于拖动图片。
                         if (scale <= 1.01f && kotlin.math.abs(p.x) > kotlin.math.abs(p.y)) {
@@ -151,8 +155,13 @@ fun ImagePreview(
                             return@detectTransformGestures
                         }
                         swipeX = 0f
-                        scale = (scale * z).coerceIn(1f, 8f)
-                        pan = clampPan(pan * z + p)
+                        val oldK = fit * scale
+                        val newScale = (scale * z).coerceIn(1f, 8f)
+                        val newK = fit * newScale
+                        // 以双指中心缩放，同时允许任意方向拖动；单指 z=1 时就是纯平移。
+                        val focus = centroid - Offset(cw / 2f, ch / 2f)
+                        scale = newScale
+                        pan = clampPan(focus + (pan - focus) * (newK / oldK.coerceAtLeast(0.0001f)) + p, newScale)
                     }
                 },
         ) {

@@ -185,6 +185,35 @@
     if (!c.base64Decode) { try { delete Qf.base64Decode; delete Qf.base64Encode; } catch (e) {} }
   })();
 
+  // ---- 电话/短信硬拦截 ----
+  // 打包壳默认不允许网页把普通按钮写成 tel:/sms: 后直接弹拨号/短信。
+  // 系统 WebView 对自定义 scheme 有时不会走 shouldOverrideUrlLoading，必须从页面侧再兜一层。
+  (function () {
+    function isPhone(u) { return /^(tel|sms):/i.test(String(u || '').trim()); }
+    try {
+      document.addEventListener('click', function (e) {
+        try {
+          var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+          if (a && isPhone(a.getAttribute('href'))) {
+            e.preventDefault(); e.stopPropagation();
+            Qf.toast('已阻止跳转电话/短信');
+          }
+        } catch (x) {}
+      }, true);
+      var open = window.open;
+      window.open = function (u) {
+        if (isPhone(u)) { Qf.toast('已阻止跳转电话/短信'); return null; }
+        return open.apply(window, arguments);
+      };
+      try {
+        var assign = location.assign.bind(location);
+        var replace = location.replace.bind(location);
+        location.assign = function (u) { if (isPhone(u)) { Qf.toast('已阻止跳转电话/短信'); return; } assign(u); };
+        location.replace = function (u) { if (isPhone(u)) { Qf.toast('已阻止跳转电话/短信'); return; } replace(u); };
+      } catch (x) {}
+    } catch (x) {}
+  })();
+
   // 兼容一些网页常用的第三方桥接命名
   window.Qf = Qf;
   window.QfBridge = Qf;
