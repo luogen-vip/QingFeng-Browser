@@ -716,7 +716,11 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
                 return true
             }
             val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-            if (!com.qingfeng.browser.core.launchExternalIntent(view.context, i, url)) {
+            // 拨号/短信永远先让用户确认：即使页面把普通按钮写成 tel:，
+            // 也只弹确认框，不会直接进拨号盘。
+            if (App.settings.value.openExternalConfirm) {
+                UiEvents.external.value = resolveExternal(i, url)
+            } else if (!com.qingfeng.browser.core.launchExternalIntent(view.context, i, url)) {
                 com.qingfeng.browser.core.Toasts.show(L("没有可打开此链接的应用"))
             }
             return true
