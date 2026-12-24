@@ -424,53 +424,35 @@ object PageCapture {
     } catch (_: Exception) { null }
 
     /**
-     * 标签预览用：滚动过的页面在硬件层里可能尚未提交最新纹理，直接 draw 会整张空白。
-     * 先按原层抓一次，空白时切软件层重画；仍空白再用 capturePicture 画当前文档。
+     * 标签预览用：抓“当前屏幕可见区域”，不把整页画进一张高图。
+     *
+     * 旧实现按 contentHeight 建一张很高的 Bitmap 再 draw。WebView 的硬件层只会把
+     * 当前可视区画到这张高图里，页面一滚动，Bitmap 顶部就空出来；越往下滚空白越大，
+     * 最后整张全白。这里直接建一张和 WebView 可视区一样大的 Bitmap，画出来的就是
+     * 用户当前看到的这一屏，不做任何 scrollTo，所以预览位置与实际页面完全一致。
+     * 先切软件层并等一帧，避免硬件层还没刷新时 draw 到空帧。
      * 只在主线程调用。
      */
-    fun snapshotStable(wv: WebView): Bitmap? {
-        // 标签预览只抓“页面顶部”。滚动后的 WebView 硬件层只提交当前可视区，
-        // 直接 draw 再按 scrollY 裁剪，会随着滚动距离把画面越推越空——这就是
-        // “滑一点上面空一点、滑到底全空”的根因。抓之前临时回到顶部，抓完恢复。
-        val oldScroll = wv.scrollY
+    suspend fun snapshotStable(wv: WebView): Bitmap? {
+        val w = wv.width
+        val h = wv.height
+        if (w <= 0 || h <= 0) return null
         var oldLayer = -1
         return try {
-            if (oldScroll != 0) {
-                wv.scrollTo(0, 0)
-                wv.invalidate()
-            }
-            val first = snapshot(wv)
-            if (first != null && !nearlyBlank(first)) return first
-            first?.recycle()
             oldLayer = wv.layerType
             wv.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
             wv.invalidate()
-            val b = Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.ARGB_8888)
+            delay(60)
+            val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(b)
             canvas.drawColor(android.graphics.Color.WHITE)
             wv.draw(canvas)
-            if (!nearlyBlank(b)) {
-                b
-            } else {
-                b.recycle()
-                val pic = wv.capturePicture()
-                if (pic != null && pic.width > 0 && pic.height > 0) {
-                    val p = Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.ARGB_8888)
-                    val pc = Canvas(p)
-                    pc.drawColor(android.graphics.Color.WHITE)
-                    // 已经回到顶部，直接从页面顶端画，绝不再减 scrollY。
-                    pc.drawPicture(pic)
-                    p
-                } else null
-            }
+            if (!nearlyBlank(b)) b else { b.recycle(); null }
         } catch (_: Exception) {
             null
         } finally {
             if (oldLayer >= 0) {
                 try { wv.setLayerType(oldLayer, null) } catch (_: Exception) { }
-            }
-            if (oldScroll != 0) {
-                try { wv.scrollTo(0, oldScroll) } catch (_: Exception) { }
             }
         }
     }

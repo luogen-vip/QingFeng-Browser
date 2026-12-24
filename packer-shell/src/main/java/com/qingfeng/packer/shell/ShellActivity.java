@@ -40,6 +40,7 @@ import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -142,6 +143,45 @@ public class ShellActivity extends Activity {
     private final List<QfBridge> bridges = new ArrayList<>();
     private final Set<WebView> erroredPages = Collections.newSetFromMap(new WeakHashMap<>());
     private final Set<WebView> offlineFallbackDone = Collections.newSetFromMap(new WeakHashMap<>());
+
+    /** 下拉刷新只允许“从页面顶部区域往下拉”；页面中部上下滑交给 WebView。
+     *  原生 SwipeRefreshLayout 只问 canChildScrollUp，部分 WebView 对内部滚动返回 false，
+     *  于是任何位置一滑都被当成下拉刷新。这里用滚动回调 + 起始高度双重判断。 */
+    private static class QfPullRefresh extends SwipeRefreshLayout {
+        private WebView web;
+        private int lastScrollY;
+        private boolean bypass;
+
+        QfPullRefresh(Context c) { super(c); }
+
+        void bind(WebView w) {
+            web = w;
+            lastScrollY = w.getScrollY();
+            if (Build.VERSION.SDK_INT >= 23) {
+                w.setOnScrollChangeListener((v, sx, sy, ox, oy) -> lastScrollY = sy);
+            }
+        }
+
+        @Override public boolean canChildScrollUp() {
+            if (web != null && (lastScrollY > 0 || web.getScrollY() > 0 || web.canScrollVertically(-1))) {
+                return true;
+            }
+            return super.canChildScrollUp();
+        }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                // 屏幕下面 78% 起手一律不进入下拉刷新，避免正常上下滑被吃掉。
+                bypass = web != null && ev.getY() > getHeight() * 0.22f;
+                if (bypass) return false;
+            } else if (bypass) {
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) bypass = false;
+                return false;
+            }
+            return super.onInterceptTouchEvent(ev);
+        }
+    }
 
     private static final class Page {
         FrameLayout container;
@@ -348,11 +388,12 @@ public class ShellActivity extends Activity {
             Page p = new Page();
             p.url = n.url;
             p.container = new FrameLayout(this);
-            p.refresh = new SwipeRefreshLayout(this);
+            p.refresh = new QfPullRefresh(this);
             p.refresh.setColorSchemeColors(cfg.themeColor, 0xFF9BE48B);
             p.refresh.setEnabled(cfg.pullRefresh);
             p.web = new WebView(this);
             configureWeb(p.web);
+            ((QfPullRefresh) p.refresh).bind(p.web);
             p.refresh.addView(p.web, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             p.container.addView(p.refresh, new FrameLayout.LayoutParams(

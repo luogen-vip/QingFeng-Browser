@@ -104,6 +104,8 @@ fun PackerConfigScreen(args: Map<String, String>) {
     var aliasError by remember { mutableStateOf("") }
     var iconBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var iconTick by remember { mutableStateOf(0) }
+    // 用户手动选过图标后，网页探测/自动抓取不能再回头覆盖它。
+    var iconManual by remember(id) { mutableStateOf(record.config.iconPath.isNotBlank() && !record.config.iconAuto) }
     var splashBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var splashTick by remember { mutableStateOf(0) }
     var packageTip by remember { mutableStateOf("") }
@@ -247,6 +249,7 @@ fun PackerConfigScreen(args: Map<String, String>) {
             withContext(Dispatchers.IO) {
                 out.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
+            iconManual = true
             cfg = cfg.copy(iconPath = out.absolutePath, iconAuto = false)
             iconBitmap = b
             iconTick++
@@ -342,8 +345,9 @@ fun PackerConfigScreen(args: Map<String, String>) {
         val newName = if (currentLooksAuto) probeName.ifBlank { PackEngine.siteName(cfg.url) } else cfg.appName
         val newTheme = if (cfg.themeColor.equals("#2F6BFF", true) && probe.themeColor.isNotBlank()) probe.themeColor else cfg.themeColor
         val newSplash = if (cfg.splashColor.equals("#2F6BFF", true) && probe.themeColor.isNotBlank()) probe.themeColor else cfg.splashColor
-        var newIcon = cfg.iconPath
-        if (newIcon.isBlank() && cfg.iconAuto) {
+        val latest = latestCfg.value
+        var newIcon = latest.iconPath
+        if (!iconManual && newIcon.isBlank() && latest.iconAuto) {
             // 配置页也先抓一次 favicon：坏掉的 ICO、JS 空壳首页都能在这里回退，
             // 不必等到点“开始打包”才看见图标还是模板默认图。
             val fetched = probe.icon ?: withContext(Dispatchers.IO) {
@@ -360,15 +364,17 @@ fun PackerConfigScreen(args: Map<String, String>) {
                 if (f.exists() && f.length() > 0) newIcon = f.absolutePath
             }
         }
-        cfg = cfg.copy(
-            appName = newName.ifBlank { cfg.appName },
-            nameAuto = currentLooksAuto,
+        // 必须用 latestCfg.value 写回：这个 LaunchedEffect 是在打开页面时启动的，
+        // 网页探测可能比用户选图更慢。如果拿旧 cfg 整体 copy，会把用户刚选的图标路径覆盖掉，
+        // 表现就是“上传成功、预览还是自动图标”，但打包后 APK 用的是正确图标。
+        val now = latestCfg.value
+        cfg = now.copy(
+            appName = if (currentLooksAuto) newName.ifBlank { now.appName } else now.appName,
+            nameAuto = if (currentLooksAuto) true else now.nameAuto,
             themeColor = newTheme,
             splashColor = newSplash,
-            iconPath = newIcon,
-            // 自动抓取成功后不能把开关改回关：用户看到图标已抓到、开关却是关的，
-            // 会以为自动抓取没生效。只有手动选择图标时才在图片选择器里置 false。
-            iconAuto = cfg.iconAuto,
+            iconPath = if (iconManual) now.iconPath else newIcon,
+            iconAuto = now.iconAuto,
         )
     }
 
@@ -535,6 +541,7 @@ fun PackerConfigScreen(args: Map<String, String>) {
                             QText(File(cfg.iconPath).name, color = c.sub, fontSize = 11.sp, modifier = Modifier.weight(1f))
                             QText(L("清除"), color = c.primary, fontSize = 12.sp, modifier = Modifier.tap {
                                 val old = cfg.iconPath
+                                iconManual = false
                                 cfg = cfg.copy(iconPath = "", iconAuto = true)
                                 runCatching { File(old).delete() }
                                 iconBitmap = null
