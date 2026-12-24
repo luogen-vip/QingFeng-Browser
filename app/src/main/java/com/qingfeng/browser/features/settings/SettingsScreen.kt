@@ -405,7 +405,7 @@ fun SettingsScreen() {
                 Divider()
                 SwitchRow(L("恶意网址拦截"), s.blockMalware, { v -> upd { it.copy(blockMalware = v) } })
                 Divider()
-                SwitchRow(L("页面内识别电话与邮箱"), s.telMailLinkify, { v -> upd { it.copy(telMailLinkify = v) } })
+                SwitchRow(L("页面内识别邮箱"), s.telMailLinkify, { v -> upd { it.copy(telMailLinkify = v) } })
                 Divider()
                 SwitchRow(L("打开外部应用前询问"), s.openExternalConfirm, { v -> upd { it.copy(openExternalConfirm = v) } })
                 Divider()

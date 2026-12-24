@@ -635,14 +635,15 @@ object Engine {
         "try{Object.defineProperty(window,'Notification',{configurable:true,get:function(){return N}})}catch(e){window.Notification=N}" +
         "try{var NP=window.navigator&&navigator.permissions;if(NP&&NP.query){var Q=NP.query.bind(NP);NP.query=function(d){if(d&&d.name==='notifications'){return Promise.resolve({state:window.__qfNotifPerm==='granted'?'granted':(window.__qfNotifPerm==='denied'?'denied':'prompt'),onchange:null})}return Q(d)}}}catch(e){}" +
         "}}catch(e){}"
-    /** 自动识别电话与邮箱 */
+    /** 只自动识别邮箱。电话数字绝不自动变成 tel: 链接——网页正文里的普通号码
+     *  被隐式包成链接后，点按钮/朗读时很容易误触拨号盘。真正的 tel: 链接仍由
+     *  handleNavigation 在用户点击时正常打开。 */
     val LINKIFY_JS: String by lazy {
-        val tel = "(?:\\\\+?86[- ]?)?(?:1[3-9]\\\\d{9}|400[- ]?\\\\d{3}[- ]?\\\\d{4}|0\\\\d{2,3}[- ]?\\\\d{7,8})"
-        val mail = "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\\\.[A-Za-z]{2,}"
-        """try{(function(){var re=new RegExp('($tel)|($mail)','g');var done=0;
-function walk(){var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,{acceptNode:function(n){if(!n.nodeValue||n.nodeValue.length<5)return NodeFilter.FILTER_REJECT;var p=n.parentElement;if(!p)return NodeFilter.FILTER_REJECT;if(p.closest('a,script,style,textarea,button,input,select,option,noscript,[contenteditable]'))return NodeFilter.FILTER_REJECT;re.lastIndex=0;return re.test(n.nodeValue)?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_REJECT}});var n;while((n=w.nextNode())&&done<60){var v=n.nodeValue,f=document.createDocumentFragment(),m,last=0;re.lastIndex=0;while((m=re.exec(v))){if(m.index>last)f.appendChild(document.createTextNode(v.slice(last,m.index)));var a=document.createElement('a');var isMail=!m[1];a.href=isMail?'mailto:'+m[0]:'tel:'+m[0].replace(/[^+\d]/g,'');a.textContent=m[0];a.style.color='inherit';a.setAttribute('data-qf-link','1');f.appendChild(a);last=m.index+m[0].length;if(m[0].length===0)re.lastIndex++}if(last<v.length)f.appendChild(document.createTextNode(v.slice(last)));n.parentNode.replaceChild(f,n);done++}}
+        val mail = "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"
+        """try{(function(){var re=new RegExp('($mail)','g');var done=0;
+function walk(){var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,{acceptNode:function(n){if(!n.nodeValue||n.nodeValue.length<5)return NodeFilter.FILTER_REJECT;var p=n.parentElement;if(!p)return NodeFilter.FILTER_REJECT;if(p.closest('a,script,style,textarea,button,input,select,option,noscript,[contenteditable]'))return NodeFilter.FILTER_REJECT;re.lastIndex=0;return re.test(n.nodeValue)?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_REJECT}});var n;while((n=w.nextNode())&&done<60){var v=n.nodeValue,f=document.createDocumentFragment(),m,last=0;re.lastIndex=0;while((m=re.exec(v))){if(m.index>last)f.appendChild(document.createTextNode(v.slice(last,m.index)));var a=document.createElement('a');a.href='mailto:'+m[1];a.textContent=m[1];a.style.color='inherit';a.setAttribute('data-qf-link','1');f.appendChild(a);last=m.index+m[1].length;if(m[1].length===0)re.lastIndex++}if(last<v.length)f.appendChild(document.createTextNode(v.slice(last)));n.parentNode.replaceChild(f,n);done++}}
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',walk)}else{walk()}
-document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[data-qf-link]'):null;if(a){e.preventDefault();window.QF.postMessage(JSON.stringify({type:a.href.indexOf('mailto:')===0?'mailClick':'telClick',data:{href:a.href}}))}},false)})()}catch(e){}"""
+document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[data-qf-link]'):null;if(a){e.preventDefault();window.QF.postMessage(JSON.stringify({type:'mailClick',data:{href:a.href}}))}},false)})()}catch(e){}"""
     }
 
     fun errorPageHtml(kind: String, url: String, detail: String): String {
@@ -709,7 +710,18 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
             }
             return false
         }
-        if (scheme == "tel" || scheme == "mailto" || scheme == "sms" || scheme == "geo") {
+        if (scheme == "tel" || scheme == "sms") {
+            if (!hasGesture) {
+                com.qingfeng.browser.core.Toasts.show(L("已阻止网页自动拨打电话"))
+                return true
+            }
+            val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            if (!com.qingfeng.browser.core.launchExternalIntent(view.context, i, url)) {
+                com.qingfeng.browser.core.Toasts.show(L("没有可打开此链接的应用"))
+            }
+            return true
+        }
+        if (scheme == "mailto" || scheme == "geo") {
             val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
             if (!com.qingfeng.browser.core.launchExternalIntent(view.context, i, url)) {
                 com.qingfeng.browser.core.Toasts.show(L("没有可打开此链接的应用"))
@@ -720,6 +732,11 @@ class PageClient(val tab: Tab, val page: PageState) : WebViewClient() {
         if (scheme == "intent") {
             try {
                 val i = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                // 网页可以用 intent:// 直接构造 ACTION_CALL，绕过 tel: 的用户点击判断。
+                if (i.action == Intent.ACTION_CALL) {
+                    com.qingfeng.browser.core.Toasts.show(L("已阻止网页直接拨号"))
+                    return true
+                }
                 // 不允许网页指定具体组件/选择器，只走系统默认的 BROWSABLE 解析。
                 i.component = null
                 i.selector = null

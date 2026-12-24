@@ -457,11 +457,11 @@ public class ShellActivity extends Activity {
                 WindowInsetsCompat bars = insets;
                 top = bars.getInsets(WindowInsetsCompat.Type.systemBars()).top;
                 bottom = bars.getInsets(WindowInsetsCompat.Type.systemBars()).bottom;
-                if (!"overlay".equals(cfg.keyboardMode)) {
-                    // 键盘弹出时把根布局底边抬到键盘上沿，WebView 才能真正得到
-                    // 变矮后的视口；只有 overlay 模式才让键盘覆盖页面。
-                    bottom = Math.max(bottom, bars.getInsets(WindowInsetsCompat.Type.ime()).bottom);
-                }
+            }
+            // 推起模式必须在“全屏/非全屏”都抬起键盘高度；之前只在非全屏里处理，
+            // 所以同一个推起开关，有的打包 App 生效、有的完全不动。
+            if (!"overlay".equals(cfg.keyboardMode)) {
+                bottom = Math.max(bottom, insets.getInsets(WindowInsetsCompat.Type.ime()).bottom);
             }
             v.setPadding(0, top, 0, bottom);
             return insets;
@@ -825,7 +825,18 @@ public class ShellActivity extends Activity {
                 return true;
             }
             try {
-                Intent i = new Intent(Intent.ACTION_VIEW, uri);
+                Intent i;
+                if (scheme.equals("intent")) {
+                    i = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME);
+                    // 网页可以用 intent:// 直接构造 ACTION_CALL，绕过 tel: 拦截并真正拨号。
+                    // 只允许打开界面/查看，不允许直接呼叫。
+                    if (Intent.ACTION_CALL.equals(i.getAction())) {
+                        Toast.makeText(ShellActivity.this, "已阻止网页直接拨号", Toast.LENGTH_SHORT).show();
+                        return true;
+                    }
+                } else {
+                    i = new Intent(Intent.ACTION_VIEW, uri);
+                }
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(i);
             } catch (Throwable ignored) {

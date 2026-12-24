@@ -429,11 +429,19 @@ object PageCapture {
      * 只在主线程调用。
      */
     fun snapshotStable(wv: WebView): Bitmap? {
-        val first = snapshot(wv)
-        if (first != null && !nearlyBlank(first)) return first
-        first?.recycle()
+        // 标签预览只抓“页面顶部”。滚动后的 WebView 硬件层只提交当前可视区，
+        // 直接 draw 再按 scrollY 裁剪，会随着滚动距离把画面越推越空——这就是
+        // “滑一点上面空一点、滑到底全空”的根因。抓之前临时回到顶部，抓完恢复。
+        val oldScroll = wv.scrollY
         var oldLayer = -1
         return try {
+            if (oldScroll != 0) {
+                wv.scrollTo(0, 0)
+                wv.invalidate()
+            }
+            val first = snapshot(wv)
+            if (first != null && !nearlyBlank(first)) return first
+            first?.recycle()
             oldLayer = wv.layerType
             wv.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
             wv.invalidate()
@@ -450,11 +458,7 @@ object PageCapture {
                     val p = Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.ARGB_8888)
                     val pc = Canvas(p)
                     pc.drawColor(android.graphics.Color.WHITE)
-                    // capturePicture 在不同 WebView 上有的返回整页、有的只返回当前可视区。
-                    // 只有确认它比视口高时才按 scrollY 裁；否则 translate(-scrollY)
-                    // 会把内容整体上移，表现为“滑得越远、上面空白越多”。
-                    val top = if (pic.height > wv.height + 2) wv.scrollY else 0
-                    pc.translate(0f, -top.toFloat())
+                    // 已经回到顶部，直接从页面顶端画，绝不再减 scrollY。
                     pc.drawPicture(pic)
                     p
                 } else null
@@ -464,6 +468,9 @@ object PageCapture {
         } finally {
             if (oldLayer >= 0) {
                 try { wv.setLayerType(oldLayer, null) } catch (_: Exception) { }
+            }
+            if (oldScroll != 0) {
+                try { wv.scrollTo(0, oldScroll) } catch (_: Exception) { }
             }
         }
     }
