@@ -19,7 +19,10 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
@@ -49,7 +52,7 @@ object Listen {
     val pageUrl = MutableStateFlow("")
     val caption = MutableStateFlow("")
     val muted = MutableStateFlow(false)
-    data class QueueItem(val url: String, val title: String, val cover: String, val audio: Boolean)
+    data class QueueItem(val url: String, val title: String, val cover: String, val audio: Boolean, val duration: Double = 0.0)
     /** 页面上的视频队列；DOM 只暴露一个 <video> 时用页面资源/嗅探结果补齐。 */
     val items = MutableStateFlow<List<QueueItem>>(emptyList())
     val queueIndex = MutableStateFlow(0)
@@ -208,6 +211,21 @@ object Listen {
         return JSON.stringify(info());
       };
       window.__qfListenState=function(){return JSON.stringify(info());};
+      // 只把当前页面真实存在的视频/音频交给原生建队列；不再让页面资源嗅探把广告图/广告视频混进来。
+      window.__qfListenItems=function(){
+        try{
+          var v=ensure(); if(!v) return '[]';
+          var out=[];
+          for(var i=0;i<list.length;i++){
+            var x=list[i]; if(!x||x.__qfDead) continue;
+            var u=x.__qfSrc||x.currentSrc||x.src||'';
+            if(!u){try{u=(x.querySelector('source')&&x.querySelector('source').src)||''}catch(e){}}
+            if(!u) continue;
+            out.push({url:u,title:titleOf(x),cover:posterOf(x),audio:(x.tagName==='AUDIO'),dur:(isFinite(x.duration)?x.duration:0)});
+          }
+          return JSON.stringify(out);
+        }catch(e){return '[]'}
+      };
       window.__qfListenReload=function(){
         var old=list[cur];
         var oldSrc=old?(old.currentSrc||old.src||old.__qfSrc||''):'';
@@ -411,30 +429,48 @@ object Listen {
         }
     }
 
-    /** 用页面资源 + 嗅探结果补齐视频队列；页面只暴露一个 <video> 时也能切歌。 */
+    /** 用 DOM 队列 + 页面资源补齐视频队列；广告/0 时长资源不能混进“当音频听”。 */
     private fun buildQueue(tab: Tab, wv: WebView, primary: JSONObject) {
         AppScope.launch {
             val out = LinkedHashMap<String, QueueItem>()
-            fun add(url: String, title: String, cover: String, audio: Boolean) {
+            fun add(url: String, title: String, cover: String, audio: Boolean, duration: Double = 0.0) {
                 val u = url.trim()
                 if (u.isBlank() || u.startsWith("blob:", true) || u.startsWith("data:", true)) return
                 if (!u.startsWith("http", true)) return
                 if (VideoSniffer.kindOf(u) == "segment") return
                 if (out.containsKey(u)) return
-                out[u] = QueueItem(u, title.ifBlank { VideoSniffer.label(u) }, cover, audio)
+                out[u] = QueueItem(u, title.ifBlank { VideoSniffer.label(u) }, cover, audio, duration)
             }
             val direct = primary.optString("url")
-            add(direct, primary.optString("title"), primary.optString("poster"), false)
-            try {
-                val res = PageResources.load(tab.id)
-                res?.videos?.forEach { add(it.url, it.name.ifBlank { it.text }, it.cover, false) }
-                res?.audios?.forEach { add(it.url, it.name.ifBlank { it.text }, it.cover, true) }
-            } catch (_: Exception) { }
-            try {
-                VideoSniffer.merge(emptyList(), tab.page).forEach {
-                    add(it.url, it.name, it.cover, it.kind == "audio")
+            val domCount = primary.optInt("count", 0)
+            if (domCount > 1) {
+                // 页面自己暴露了多个 video：直接按 DOM 顺序建队列，标题/封面都跟 DOM 一致。
+                val raw = evalAwait(wv, "window.__qfListenItems&&window.__qfListenItems()")
+                val arr = parseArray(raw)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val u = o.optString("url")
+                    val dur = o.optDouble("dur", 0.0)
+                    // 0:00、没有时长的通常是广告/占位视频；至少保留当前正在播放的那条。
+                    if (dur > 0.4 || u == direct) {
+                        add(u, o.optString("title"), o.optString("cover"), o.optBoolean("audio"), dur)
+                    }
                 }
-            } catch (_: Exception) { }
+                if (out.isEmpty()) add(direct, primary.optString("title"), primary.optString("poster"), false, primary.optDouble("duration", 0.0))
+            } else {
+                // 只有一块 <video>（视频列表/懒加载）时才用页面资源补齐，且不再信任 0 时长的资源。
+                add(direct, primary.optString("title"), primary.optString("poster"), false, primary.optDouble("duration", 0.0))
+                try {
+                    val res = PageResources.load(tab.id)
+                    res?.videos?.forEach { add(it.url, it.name.ifBlank { it.text }, it.cover, false) }
+                    res?.audios?.forEach { add(it.url, it.name.ifBlank { it.text }, it.cover, true) }
+                } catch (_: Exception) { }
+                try {
+                    VideoSniffer.merge(emptyList(), tab.page).forEach {
+                        add(it.url, it.name, it.cover, it.kind == "audio")
+                    }
+                } catch (_: Exception) { }
+            }
             val list = out.values.take(40)
             if (list.size <= 1) return@launch
             items.value = list
@@ -442,14 +478,41 @@ object Listen {
             val at = list.indexOfFirst { it.url == direct }.takeIf { it >= 0 } ?: 0
             queueIndex.value = at
             count.value = list.size
-            if (direct.isBlank() || list[at].url == direct) {
-                title.value = list[at].title
-                if (list[at].cover.isNotBlank() && cover.value == null) loadCover(list[at].cover)
+            title.value = list[at].title
+            if (list[at].cover.isNotBlank() && cover.value == null) loadCover(list[at].cover)
+            // 当前定位到的是 0:00 广告/占位视频时，自动切到第一个有时长的真实视频，
+            // 不让用户一打开收听模式就听到“什么都播不了”的广告。
+            val currentDur = primary.optDouble("duration", 0.0)
+            val good = list.indexOfFirst { it.duration > 0.4 }
+            if (currentDur <= 0.4 && good >= 0 && good != at) {
+                selectQueue(good)
+                return@launch
             }
             // 打开面板时只预热首屏，避免几十张封面同时请求把网页线程/带宽拖慢。
             list.take(12).forEach { loadThumb(it) }
         }
     }
+
+    private fun parseArray(raw: String?): JSONArray {
+        if (raw.isNullOrBlank() || raw == "null") return JSONArray()
+        return try {
+            val v = JSONTokener(raw).nextValue()
+            when (v) {
+                is JSONArray -> v
+                is String -> JSONArray(v)
+                else -> JSONArray()
+            }
+        } catch (_: Exception) { JSONArray() }
+    }
+
+    private suspend fun evalAwait(wv: WebView, js: String): String? =
+        withContext(Dispatchers.Main) {
+            suspendCoroutine<String?> { c ->
+                try {
+                    wv.evaluateJavascript(js) { r -> c.resume(r) }
+                } catch (_: Exception) { c.resume(null) }
+            }
+        }
 
     fun selectQueue(i: Int) {
         val list = items.value
@@ -642,7 +705,10 @@ object Listen {
     }
 
     private fun apply(o: JSONObject, force: Boolean = false) {
-        title.value = o.optString("title")
+        // 队列模式下标题/站点必须取当前队列项，不能再用网页隐藏播放器的 titleOf；
+        // 否则广告视频会被页面上的另一个视频标题“顶替”，看起来标题和封面不是同一个。
+        val qItem = if (queueMode && items.value.size > 1) items.value.getOrNull(queueIndex.value) else null
+        title.value = qItem?.title?.ifBlank { o.optString("title") } ?: o.optString("title")
         host.value = o.optString("host")
         val now = System.currentTimeMillis()
         val oldIndex = index.value
@@ -657,7 +723,10 @@ object Listen {
         } else if (now >= seekHoldUntil) {
             position.value = o.optDouble("current", 0.0).toFloat()
         }
-        duration.value = o.optDouble("duration", 0.0).toFloat()
+        val newDuration = o.optDouble("duration", 0.0).toFloat()
+        // 切歌/广告占位时网页会短暂报 duration=0；不要用它把正常的总时长清零，
+        // 否则进度条范围变成 0..1，用户就“拖不动”了。
+        if (newDuration > 0.1f) duration.value = newDuration
         paused.value = o.optBoolean("paused", true)
         if (!rateChosen && now >= rateHoldUntil) rate.value = o.optDouble("rate", 1.0).toFloat()
         index.value = contentIndex
@@ -766,7 +835,8 @@ object Listen {
     /** 网页里用户主动点了视频播放：自动退出收听模式，避免和网页视频双重出声。 */
     fun onExternalVideoPlay(tabId: Int) {
         if (!active.value) return
-        if (hostTabId.value != tabId && hostTabId.value != -1) return
+        // 不管用户在哪个标签页点视频，都要让出声道；旧逻辑只处理宿主标签页，
+        // 在另一个标签页播放时会继续双重出声。
         stop()
     }
 

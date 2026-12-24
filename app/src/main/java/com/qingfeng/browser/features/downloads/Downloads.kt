@@ -51,6 +51,8 @@ object Downloads {
     const val ACTION_OPEN_FILE = "com.qingfeng.browser.OPEN_FILE"
     const val ACTION_OPEN_DOWNLOADS = "com.qingfeng.browser.OPEN_DOWNLOADS"
     const val ACTION_INSTALL_APK = "com.qingfeng.browser.INSTALL_APK"
+    const val ACTION_DELETE = "com.qingfeng.browser.DELETE_DOWNLOAD"
+    const val ACTION_CANCEL_ALL = "com.qingfeng.browser.CANCEL_ALL_DOWNLOADS"
     const val NOTIF_PROGRESS = 1001
     const val MAX_CONCURRENT = 3
     private const val TREE_PREFIX = "tree:"
@@ -650,6 +652,7 @@ object Downloads {
         val b = Notifications.builder(ctx, Notifications.CH_DOWNLOAD)
             .setOngoing(true).setAutoCancel(false).setOnlyAlertOnce(true)
             .setContentIntent(Notifications.appIntent(ctx, ACTION_OPEN_DOWNLOADS, null, 7))
+            .addAction(0, L("取消全部"), Notifications.appIntent(ctx, ACTION_CANCEL_ALL, null, 8))
         if (n == 0) {
             b.setContentTitle(L("正在准备下载"))
                 .setContentText(if (waiting > 0) L("等待中 %d").format(waiting) else "")
@@ -669,14 +672,16 @@ object Downloads {
             .setContentTitle(L("下载完成"))
             .setContentText(t.fileName)
             .setContentIntent(open)
-            .addAction(0, L("打开"), open)
         if (t.apk) {
             // 通知栏显示 APK 自己的 launcher 图标；损坏/没有图标时才退回默认小图标。
             try {
                 resolveFile(ctx, t)?.absolutePath?.let { com.qingfeng.browser.features.preview.apkBitmap(it) }?.let { b.setLargeIcon(it) }
             } catch (_: Exception) { }
             b.addAction(0, L("立即安装"), Notifications.appIntent(ctx, ACTION_INSTALL_APK, t.id.toString(), (t.id * 4 + 2).toInt()))
+        } else {
+            b.addAction(0, L("打开"), open)
         }
+        b.addAction(0, L("删除"), Notifications.appIntent(ctx, ACTION_DELETE, t.id.toString(), (t.id * 4 + 1).toInt()))
         Notifications.notify(ctx, (t.id * 4 + 3).toInt(), b.build())
         if (App.foreground.value) _finished.value = t.id
     }
@@ -709,6 +714,19 @@ object Downloads {
             }
             ACTION_OPEN_DOWNLOADS -> {
                 Router.push("downloads")
+                return true
+            }
+            ACTION_DELETE -> {
+                if (id != null) {
+                    deleteRecord(id, deleteFile = true)
+                    Toasts.show(L("已删除下载文件和记录"))
+                }
+                return true
+            }
+            ACTION_CANCEL_ALL -> {
+                _tasks.value.filter { it.running || it.status == DownloadTask.STATUS_WAITING }
+                    .forEach { cancel(it.id, deleteFile = true) }
+                Toasts.show(L("已取消全部下载"))
                 return true
             }
         }

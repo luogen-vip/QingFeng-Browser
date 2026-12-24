@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -470,8 +471,19 @@ fun BrowserToolbar(tab: Tab, top: Boolean, modifier: Modifier = Modifier) {
         if (settings.toolbarEnabled("refresh")) QIconButton(if (page.loading) "close" else "refresh", enabled = !tab.showHome) {
             if (page.loading) Tabs.nav(tab, "stop") else Tabs.nav(tab, "reload")
         }
-        Box {
-            QIconButton("tabs") { BrowserUi.overview.value = true }
+        Box(
+            Modifier.size(40.dp).clip(CircleShape)
+                // 点一下仍然进标签总览；长按直接在当前页面上弹出标签总览，
+                // 松开前就能看到卡片并直接切换，不用先“进入标签页”再点一次。
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { BrowserUi.overview.value = true },
+                        onLongPress = { BrowserUi.overview.value = true },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon("tabs", tint = c.icon, size = 22.dp)
             QText(
                 tabCount.toString(), fontSize = 9.sp, color = c.onPrimary, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 5.dp).clip(CircleShape).background(c.primary).padding(horizontal = 4.dp, vertical = 0.5.dp),

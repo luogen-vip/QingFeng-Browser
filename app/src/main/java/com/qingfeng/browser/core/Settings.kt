@@ -178,7 +178,8 @@ data class Settings(
     val proxyPort: Int = 8080,
     val proxyBypassLocal: Boolean = true,
     // ---- 隐私 ----
-    val thirdPartyCookies: Boolean = false,
+    /** 默认允许第三方 Cookie：图形验证码/登录 SDK 常在跨域 iframe 里跑，禁用会只画出半截。 */
+    val thirdPartyCookies: Boolean = true,
     val clearHistoryOnExit: Boolean = false,
     val clearCacheOnExit: Boolean = false,
     val clearCookiesOnExit: Boolean = false,
@@ -273,6 +274,15 @@ object SettingsStore {
         }
         // 旧版快捷站点/默认引擎迁移只执行一次；绝不能每次启动重算，
         // 更不能把用户主动删除的预设搜索引擎自动加回来。
+        // 1.4.1 兼容迁移：图形验证码/登录 SDK 常在跨域 iframe 中运行，
+        // 旧默认值 false 会让验证码只画出一半；一次性打开，用户之后仍可在设置里关闭。
+        if (!sp.getBoolean("thirdPartyCookiesCompat141", false)) {
+            if (!_settings.value.thirdPartyCookies) {
+                _settings.value = _settings.value.copy(thirdPartyCookies = true)
+                sp.edit().putString("json", json.encodeToString(_settings.value)).commit()
+            }
+            sp.edit().putBoolean("thirdPartyCookiesCompat141", true).apply()
+        }
         if (!sp.getBoolean("settingsMigration107", false)) {
             if (raw != null) {
                 val hasFlags = raw.contains("\"defaultEngineCustomized\"") && raw.contains("\"quickSitesCustomized\"")

@@ -416,10 +416,22 @@ fun EventHosts(tab: Tab) {
         UiEvents.chooser.value?.let { it.cb.onReceiveValue(if (uris.isNullOrEmpty()) null else uris.toTypedArray()) }
         UiEvents.chooser.value = null
     }
+    // 网页 accept 为 */* 时不能再走 OpenDocument：部分 ROM 的 DocumentsUI 会把
+    // apk/压缩包/未知 MIME 全部画成灰色且点不了，必须用 GET_CONTENT 的契约。
+    val anySingle = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        UiEvents.chooser.value?.let { it.cb.onReceiveValue(if (uri == null) null else arrayOf(uri)) }
+        UiEvents.chooser.value = null
+    }
+    val anyMulti = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        UiEvents.chooser.value?.let { it.cb.onReceiveValue(if (uris.isNullOrEmpty()) null else uris.toTypedArray()) }
+        UiEvents.chooser.value = null
+    }
     LaunchedEffect(chooser) {
         val req = chooser ?: return@LaunchedEffect
         val mimes = acceptToMimes(req.acceptTypes)
-        if (req.multiple) multi.launch(mimes) else single.launch(mimes)
+        if (mimes.size == 1 && mimes[0] == "*/*") {
+            if (req.multiple) anyMulti.launch("*/*") else anySingle.launch("*/*")
+        } else if (req.multiple) multi.launch(mimes) else single.launch(mimes)
     }
 
     // 下载确认

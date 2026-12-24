@@ -1156,6 +1156,12 @@ public final class QfBridge {
     }
 
     private void call(String phone, String cb) {
+        // 页面脚本可以在加载时直接调 QF.call()，这同样会突然跳进电话 App；
+        // 和 handleUrl 一样要求最近 1.5 秒内有真实触摸，用户主动点电话链接仍然可用。
+        if (!activity.hasRecentUserGesture(1500L)) {
+            fail(cb, "已阻止页面自动拨号");
+            return;
+        }
         final Uri uri = Uri.parse("tel:" + (phone == null ? "" : phone.trim()));
         activity.askPermissions(new String[]{Manifest.permission.CALL_PHONE}, () -> {
             try {

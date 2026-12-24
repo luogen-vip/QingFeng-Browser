@@ -4,12 +4,20 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.content.Context;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.PackageInfo;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.graphics.Bitmap;
@@ -17,6 +25,8 @@ import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
@@ -26,6 +36,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -83,6 +94,8 @@ import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 
 /** 打包生成的极简原生壳。 */
@@ -98,6 +111,25 @@ public class ShellActivity extends Activity {
     private int current = 0;
     private QfBridge bridge;
     private ValueCallback<Uri[]> fileCallback;
+    /** 最近一次真实触摸时间：网页自动跳 tel:/sms:/intent: 时必须被拦下，只有用户点了链接才放行。 */
+    private long lastUserGestureAt = 0L;
+
+    public boolean hasRecentUserGesture(long windowMs) {
+        return System.currentTimeMillis() - lastUserGestureAt <= windowMs;
+    }
+
+    private static final String ACTION_DELETE_DOWNLOAD = "com.qingfeng.packer.shell.DELETE_DOWNLOAD";
+    private static final String EXTRA_DOWNLOAD_ID = "download_id";
+    private static final String EXTRA_DOWNLOAD_PATH = "download_path";
+    private static final String CH_DOWNLOAD = "qf_downloads";
+    private static final String ACTION_CANCEL_DOC_DOWNLOAD = "com.qingfeng.packer.shell.CANCEL_DOC_DOWNLOAD";
+    private static final String ACTION_DELETE_DOC = "com.qingfeng.packer.shell.DELETE_DOC";
+    private static final int REQ_DL_DOC = 9101;
+    private final Map<Long, String> downloadNames = new HashMap<>();
+    private BroadcastReceiver downloadReceiver;
+    private String pendingDocUrl, pendingDocUa, pendingDocMime, pendingDocName;
+    private volatile boolean docDownloadCanceled;
+    private volatile long docDownloadNotifId = 3001;
     private Runnable pendingPermGrant;
     private Runnable pendingPermDenied;
     private boolean splashDone = false;
@@ -119,6 +151,15 @@ public class ShellActivity extends Activity {
         String url;
         boolean loaded;
         boolean started;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        if (ev != null && (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN
+                || ev.getActionMasked() == android.view.MotionEvent.ACTION_UP)) {
+            lastUserGestureAt = System.currentTimeMillis();
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     @Override
@@ -146,6 +187,11 @@ public class ShellActivity extends Activity {
         } catch (Throwable ignored) {
         }
         buildUi();
+        registerDownloadReceiver();
+        if (Build.VERSION.SDK_INT >= 33 && cfg.downloads
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            try { requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 9001); } catch (Throwable ignored) {}
+        }
         if (cfg.keepScreenOn) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (cfg.pullRefresh) {
             // 让下拉刷新在首屏也能用
@@ -762,6 +808,21 @@ public class ShellActivity extends Activity {
             }
             if (scheme.equals("file") || scheme.equals("about") || scheme.equals("data")
                     || scheme.equals("javascript") || scheme.equals("blob")) return false;
+            // 只允许常见外部协议，并且必须由用户刚刚点击触发。
+            // 页面加载时脚本自动把 location 改成 tel:/sms:/intent: 是打包壳跳进电话 App 的根因，
+            // 这里用“最近 1.5 秒内有没有真实触摸”区分用户点击和页面自动跳转。
+            boolean allowedScheme = scheme.equals("tel") || scheme.equals("sms")
+                    || scheme.equals("mailto") || scheme.equals("geo")
+                    || scheme.equals("market") || scheme.equals("intent")
+                    || scheme.equals("weixin") || scheme.equals("alipays");
+            if (!allowedScheme) {
+                Toast.makeText(ShellActivity.this, "已阻止不安全的链接", Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            if (System.currentTimeMillis() - lastUserGestureAt > 1500L) {
+                Toast.makeText(ShellActivity.this, "已阻止页面自动打开外部应用", Toast.LENGTH_SHORT).show();
+                return true;
+            }
             try {
                 Intent i = new Intent(Intent.ACTION_VIEW, uri);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -873,14 +934,71 @@ public class ShellActivity extends Activity {
      * 无法识别的类型直接放开为全部类型，保证用户至少能选中文件。
      */
     private Intent buildFileChooserIntent(FileChooserParams params) {
+        // 图片/视频专用选择器：网页只允许图片或只允许视频时，优先用系统照片选择器，
+        // 不再把整个 SAF 文件树摊给用户；其它情况仍走全类型 GET_CONTENT。
+        if (params != null) {
+            boolean multiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+            String[] accept = params.getAcceptTypes();
+            if (onlyKind(accept, true)) {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    Intent pick = new Intent(MediaStore.ACTION_PICK_IMAGES);
+                    pick.setType("image/*");
+                    pick.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, multiple ? 50 : 1);
+                    return pick;
+                }
+                if (!multiple) {
+                    return new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+                }
+                Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+                pick.addCategory(Intent.CATEGORY_OPENABLE);
+                pick.setType("image/*");
+                pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                return pick;
+            }
+            if (onlyKind(accept, false)) {
+                if (!multiple) {
+                    return new Intent(Intent.ACTION_PICK, MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
+                }
+                Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+                pick.addCategory(Intent.CATEGORY_OPENABLE);
+                pick.setType("video/*");
+                pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                return pick;
+            }
+        }
         // 不用 ACTION_OPEN_DOCUMENT：部分 ROM 的 DocumentsUI 在收到扩展名/MIME 过滤后
         // 会把所有文件画成灰色且完全点不了（网页 accept 明明允许该格式）。
-        // 这里统一走 ACTION_GET_CONTENT + */*，让系统把全部文件列出来，
-        // 选完后由网页自身的 accept/校验逻辑判断，避免“全都灰掉”的死路。
+        // 统一走 ACTION_GET_CONTENT + */*，让系统把全部文件列出来，
+        // 选完后由网页自身的 accept/校验逻辑判断。
+        // 不加 CATEGORY_OPENABLE：部分 ROM 会把 apk/压缩包/未知 MIME 判成“不可打开”
+        // 并画成灰色，网页 accept 明明允许也点不了。GET_CONTENT + */* 直接列出全部文件。
         Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
         return i;
+    }
+
+    /** 判断 accept 是否只包含图片（images=true）或只包含视频。 */
+    private static boolean onlyKind(String[] accept, boolean images) {
+        if (accept == null || accept.length == 0) return false;
+        boolean any = false;
+        for (String value : accept) {
+            if (TextUtils.isEmpty(value)) continue;
+            for (String part : value.split(",")) {
+                String t = part.trim().toLowerCase(java.util.Locale.US);
+                int semi = t.indexOf(';');
+                if (semi >= 0) t = t.substring(0, semi).trim();
+                if (t.isEmpty()) continue;
+                if (t.equals("*/*")) return false;
+                boolean image = t.startsWith("image/") || t.equals(".jpg") || t.equals(".jpeg")
+                        || t.equals(".png") || t.equals(".gif") || t.equals(".webp")
+                        || t.equals(".heic") || t.equals(".heif");
+                boolean video = t.startsWith("video/") || t.equals(".mp4") || t.equals(".mov")
+                        || t.equals(".m4v") || t.equals(".webm") || t.equals(".mkv");
+                if (images ? !image : !video) return false;
+                any = true;
+            }
+        }
+        return any;
     }
 
     private class Chrome extends WebChromeClient {
@@ -982,6 +1100,221 @@ public class ShellActivity extends Activity {
         }
     }
 
+    private void registerDownloadReceiver() {
+        downloadReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null) return;
+                String action = intent.getAction();
+                if (ACTION_CANCEL_DOC_DOWNLOAD.equals(action)) {
+                    docDownloadCanceled = true;
+                    return;
+                }
+                if (!DownloadManager.ACTION_DOWNLOAD_COMPLETE.equals(action)) return;
+                long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
+                if (id > 0) notifyDownloadDone(id);
+            }
+        };
+        IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+        filter.addAction(ACTION_CANCEL_DOC_DOWNLOAD);
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloadReceiver, filter, Context.RECEIVER_EXPORTED);
+            else registerReceiver(downloadReceiver, filter);
+        } catch (Throwable ignored) {}
+    }
+
+    private void notifyDownloadDone(long id) {
+        DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+        if (dm == null) return;
+        String name = downloadNames.get(id);
+        String local = "";
+        String mime = "";
+        int status = -1;
+        android.database.Cursor c = null;
+        try {
+            c = dm.query(new DownloadManager.Query().setFilterById(id));
+            if (c != null && c.moveToFirst()) {
+                status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                local = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI));
+                mime = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE));
+                String title = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE));
+                if (TextUtils.isEmpty(name)) name = title;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+        }
+        downloadNames.remove(id);
+        if (status != DownloadManager.STATUS_SUCCESSFUL || TextUtils.isEmpty(name)) return;
+        String path = local != null && local.startsWith("file://") ? Uri.parse(local).getPath() : "";
+        boolean apk = (mime != null && mime.contains("android.package-archive"))
+                || name.toLowerCase(java.util.Locale.US).endsWith(".apk");
+        if (!apk) return;
+        Bitmap icon = apkIcon(path);
+        Uri target = TextUtils.isEmpty(path) ? null : apkUri(path);
+        if (target == null) {
+            try { target = dm.getUriForDownloadedFile(id); } catch (Throwable ignored) {}
+        }
+        if (target == null) return;
+        Intent install = new Intent(Intent.ACTION_VIEW);
+        install.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        install.setDataAndType(target, "application/vnd.android.package-archive");
+        PendingIntent installPi = PendingIntent.getActivity(this, (int) (1000 + id), install,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Intent del = new Intent(this, ShellActivity.class)
+                .setAction(ACTION_DELETE_DOWNLOAD)
+                .putExtra(EXTRA_DOWNLOAD_ID, id)
+                .putExtra(EXTRA_DOWNLOAD_PATH, path)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent delPi = PendingIntent.getActivity(this, (int) (2000 + id), del,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        ensureDownloadChannel();
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CH_DOWNLOAD) : new Notification.Builder(this);
+        b.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("下载完成")
+                .setContentText(name)
+                .setAutoCancel(true)
+                .setContentIntent(installPi)
+                .addAction(android.R.drawable.ic_menu_set_as, "立即安装", installPi)
+                .addAction(android.R.drawable.ic_menu_delete, "删除", delPi);
+        if (icon != null) b.setLargeIcon(icon);
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) nm.notify((int) (1000 + id), b.build());
+    }
+
+    private void ensureDownloadChannel() {
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        if (nm.getNotificationChannel(CH_DOWNLOAD) == null) {
+            NotificationChannel ch = new NotificationChannel(CH_DOWNLOAD, "下载通知", NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription("APK 下载完成后的安装与删除");
+            nm.createNotificationChannel(ch);
+        }
+    }
+
+    private Uri apkUri(String path) {
+        File f = TextUtils.isEmpty(path) ? null : new File(path);
+        if (f == null || !f.exists()) return null;
+        try { return FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", f); }
+        catch (Throwable ignored) { return null; }
+    }
+
+    private Bitmap apkIcon(String path) {
+        if (TextUtils.isEmpty(path)) return null;
+        try {
+            PackageManager pm = getPackageManager();
+            PackageInfo pi = pm.getPackageArchiveInfo(path, 0);
+            if (pi == null || pi.applicationInfo == null) return null;
+            ApplicationInfo ai = pi.applicationInfo;
+            ai.sourceDir = path;
+            ai.publicSourceDir = path;
+            Drawable d = ai.loadIcon(pm);
+            if (d instanceof BitmapDrawable) return ((BitmapDrawable) d).getBitmap();
+            int w = Math.max(1, d.getIntrinsicWidth());
+            int h = Math.max(1, d.getIntrinsicHeight());
+            Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            d.setBounds(0, 0, w, h);
+            d.draw(new android.graphics.Canvas(b));
+            return b;
+        } catch (Throwable ignored) { return null; }
+    }
+
+    private void startDocDownload(Uri target, String url, String ua, String mime, String name) {
+        docDownloadCanceled = false;
+        final long nid = ++docDownloadNotifId;
+        ensureDownloadChannel();
+        new Thread(() -> {
+            HttpURLConnection c = null;
+            java.io.OutputStream out = null;
+            try {
+                c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(20000);
+                c.setReadTimeout(30000);
+                c.setInstanceFollowRedirects(true);
+                if (!TextUtils.isEmpty(ua)) c.setRequestProperty("User-Agent", ua);
+                String cookie = CookieManager.getInstance().getCookie(url);
+                if (!TextUtils.isEmpty(cookie)) c.setRequestProperty("Cookie", cookie);
+                c.connect();
+                int total = c.getContentLength();
+                out = getContentResolver().openOutputStream(target, "w");
+                if (out == null) throw new java.io.IOException("无法写入所选位置");
+                InputStream in = c.getInputStream();
+                byte[] buf = new byte[8192];
+                long done = 0;
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    if (docDownloadCanceled) throw new java.io.IOException("已取消");
+                    out.write(buf, 0, n);
+                    done += n;
+                    if (total > 0) showDocProgress(nid, name, (int) (done * 100 / total));
+                }
+                out.flush();
+                showDocDone(nid, target, name, mime);
+                runOnUiThread(() -> Toast.makeText(ShellActivity.this, "下载完成", Toast.LENGTH_SHORT).show());
+            } catch (Throwable t) {
+                try { if (out != null) out.close(); } catch (Throwable ignored) {}
+                if (docDownloadCanceled) {
+                    try { getContentResolver().delete(target, null, null); } catch (Throwable ignored) {}
+                    runOnUiThread(() -> Toast.makeText(ShellActivity.this, "已取消下载", Toast.LENGTH_SHORT).show());
+                } else {
+                    runOnUiThread(() -> Toast.makeText(ShellActivity.this, "下载失败", Toast.LENGTH_SHORT).show());
+                }
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.cancel((int) nid);
+            } finally {
+                try { if (out != null) out.close(); } catch (Throwable ignored) {}
+                if (c != null) c.disconnect();
+            }
+        }, "qf-doc-download").start();
+    }
+
+    private void showDocProgress(long nid, String name, int pct) {
+        runOnUiThread(() -> {
+            try {
+                Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                        ? new Notification.Builder(this, CH_DOWNLOAD) : new Notification.Builder(this);
+                Intent cancel = new Intent(ACTION_CANCEL_DOC_DOWNLOAD).setPackage(getPackageName());
+                PendingIntent cp = PendingIntent.getBroadcast(this, (int) nid, cancel,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                b.setSmallIcon(android.R.drawable.stat_sys_download).setOngoing(true)
+                        .setContentTitle(name).setContentText(pct + "%")
+                        .setProgress(100, Math.max(0, Math.min(100, pct)), false)
+                        .addAction(android.R.drawable.ic_menu_close_clear_cancel, "取消", cp);
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.notify((int) nid, b.build());
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    private void showDocDone(long nid, Uri target, String name, String mime) {
+        runOnUiThread(() -> {
+            try {
+                Intent open = new Intent(Intent.ACTION_VIEW).setDataAndType(target,
+                        TextUtils.isEmpty(mime) ? "*/*" : mime)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                PendingIntent op = PendingIntent.getActivity(this, (int) nid, open,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                Intent del = new Intent(this, ShellActivity.class).setAction(ACTION_DELETE_DOC)
+                        .putExtra("doc_uri", target.toString()).putExtra("doc_id", nid)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                PendingIntent dp = PendingIntent.getActivity(this, (int) nid + 5000, del,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                        ? new Notification.Builder(this, CH_DOWNLOAD) : new Notification.Builder(this);
+                boolean apk = (mime != null && mime.contains("android.package-archive"))
+                        || name.toLowerCase(java.util.Locale.US).endsWith(".apk");
+                b.setSmallIcon(android.R.drawable.stat_sys_download_done).setAutoCancel(true)
+                        .setContentTitle("下载完成").setContentText(name).setContentIntent(op)
+                        .addAction(android.R.drawable.ic_menu_view, apk ? "立即安装" : "打开", op)
+                        .addAction(android.R.drawable.ic_menu_delete, "删除", dp);
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.notify((int) nid, b.build());
+            } catch (Throwable ignored) {}
+        });
+    }
+
     private class Download implements DownloadListener {
         @Override
         public void onDownloadStart(String url, String userAgent, String contentDisposition,
@@ -990,10 +1323,30 @@ public class ShellActivity extends Activity {
                 Toast.makeText(ShellActivity.this, "该应用未开启下载", Toast.LENGTH_SHORT).show();
                 return;
             }
+            String guessed = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimetype);
+            if ("ask".equals(cfg.downloadLocation)) {
+                // “每次选择”：先让用户选保存位置（可落到任意 SAF 目录/网盘/自定义文件夹），
+                // 再自己流式下载到该 URI；DownloadManager 不支持 content:// 目标。
+                pendingDocUrl = url;
+                pendingDocUa = userAgent;
+                pendingDocMime = mimetype;
+                pendingDocName = guessed;
+                try {
+                    Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    create.addCategory(Intent.CATEGORY_OPENABLE);
+                    create.setType(TextUtils.isEmpty(mimetype) ? "*/*" : mimetype);
+                    create.putExtra(Intent.EXTRA_TITLE, guessed);
+                    startActivityForResult(create, REQ_DL_DOC);
+                } catch (Throwable t) {
+                    pendingDocUrl = null;
+                    Toast.makeText(ShellActivity.this, "无法打开保存位置选择器", Toast.LENGTH_SHORT).show();
+                }
+                return;
+            }
             try {
                 DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
                 r.setMimeType(mimetype);
-                String name = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimetype);
+                String name = guessed;
                 r.setTitle(name);
                 r.setDescription("正在下载");
                 r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
@@ -1009,7 +1362,8 @@ public class ShellActivity extends Activity {
                 if (!TextUtils.isEmpty(cookie)) r.addRequestHeader("Cookie", cookie);
                 DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
                 if (dm != null) {
-                    dm.enqueue(r);
+                    long id = dm.enqueue(r);
+                    downloadNames.put(id, name);
                     Toast.makeText(ShellActivity.this, "已开始下载", Toast.LENGTH_SHORT).show();
                 }
             } catch (Throwable t) {
@@ -1098,7 +1452,9 @@ public class ShellActivity extends Activity {
                     + "var old=document.getElementById('qf-fit');if(old)old.remove();"
                     + "var st=document.createElement('style');st.id='qf-fit';"
                     + "st.textContent='html,body{max-width:100vw!important;overflow-x:hidden!important;}"
-                    + "img,canvas,svg,iframe,object,embed{max-width:100%!important;height:auto!important;}"
+                    // 只限制超宽，绝不强制 height:auto：验证码/地图/富文本常用固定高度的
+                    // iframe/canvas，height:auto 会把它们压成一条，验证码就只剩上半截。
+                    + "img,canvas,svg,iframe,object,embed{max-width:100%!important;}"
                     + "video{max-width:100%!important;}"
                     + "table{display:block!important;max-width:100%!important;overflow-x:auto!important;}"
                     + "pre{white-space:pre-wrap!important;word-break:break-word!important;}"
@@ -1123,22 +1479,67 @@ public class ShellActivity extends Activity {
         }
     }
 
+    /** 支持 theme-color 常见的 rgb()/rgba()/hsl() 写法；解析失败回退壳背景。 */
+    private static int parseCssColor(String value, int fallback) {
+        try {
+            String v = value.trim().toLowerCase(java.util.Locale.US);
+            int open = v.indexOf('('), close = v.lastIndexOf(')');
+            if (open < 0 || close <= open) return fallback;
+            String[] parts = v.substring(open + 1, close).split(",");
+            if (v.startsWith("rgb")) {
+                int r = (int) Float.parseFloat(parts[0].trim());
+                int g = (int) Float.parseFloat(parts[1].trim());
+                int b = (int) Float.parseFloat(parts[2].trim());
+                return Color.rgb(Math.max(0, Math.min(255, r)), Math.max(0, Math.min(255, g)), Math.max(0, Math.min(255, b)));
+            }
+            if (v.startsWith("hsl")) {
+                float h = Float.parseFloat(parts[0].trim());
+                float sat = Float.parseFloat(parts[1].replace("%", "").trim()) / 100f;
+                float light = Float.parseFloat(parts[2].replace("%", "").trim()) / 100f;
+                return hslToColor(h, sat, light);
+            }
+        } catch (Throwable ignored) {
+        }
+        return fallback;
+    }
+
+    private static int hslToColor(float h, float s, float l) {
+        float c = (1f - Math.abs(2f * l - 1f)) * s;
+        float x = c * (1f - Math.abs((h / 60f) % 2f - 1f));
+        float m = l - c / 2f;
+        float r, g, b;
+        if (h < 60) { r = c; g = x; b = 0; }
+        else if (h < 120) { r = x; g = c; b = 0; }
+        else if (h < 180) { r = 0; g = c; b = x; }
+        else if (h < 240) { r = 0; g = x; b = c; }
+        else if (h < 300) { r = x; g = 0; b = c; }
+        else { r = c; g = 0; b = x; }
+        return Color.rgb((int) ((r + m) * 255), (int) ((g + m) * 255), (int) ((b + m) * 255));
+    }
+
     private void readThemeColor(WebView w) {
         try {
             w.evaluateJavascript("(function(){var m=document.querySelector('meta[name=\"theme-color\"]');"
                     + "return m?m.content:''})()", value -> {
                 if (value == null) return;
                 String s = value.replace("\"", "").trim();
-                if (s.startsWith("#") && (s.length() == 7 || s.length() == 4)) {
+                if (!cfg.fullScreen) {
                     try {
-                        int c = Color.parseColor(s);
-                        if (!cfg.fullScreen) {
-                            // 状态栏底色保持透明，由壳的白/深色底承担；图标明暗只跟壳的深浅模式走，
-                            // 不能再按网页主题色切换，否则深色壳上可能出现看不见的深色图标。
-                            WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(
-                                    getWindow(), getWindow().getDecorView());
-                            wic.setAppearanceLightStatusBars(!cfg.darkMode);
+                        int color = shellBg;
+                        if (s.startsWith("#") && (s.length() == 7 || s.length() == 4)) {
+                            color = Color.parseColor(s);
+                        } else if (s.startsWith("rgb") || s.startsWith("hsl")) {
+                            color = parseCssColor(s, shellBg);
                         }
+                        // 非沉浸式：状态栏区域由根布局的上内边距露出 root 背景。
+                        // 用网页自己的 theme-color，而不是固定白/黑，页面和状态栏才会连成一体；
+                        // 页面没有 theme-color 时必须回到壳背景，不能残留上一页的配色。
+                        root.setBackgroundColor(color);
+                        getWindow().setStatusBarColor(color);
+                        WindowInsetsControllerCompat wic = WindowCompat.getInsetsController(
+                                getWindow(), getWindow().getDecorView());
+                        wic.setAppearanceLightStatusBars(isLight(color));
+                        wic.setAppearanceLightNavigationBars(isLight(color));
                     } catch (Throwable ignored) {
                     }
                 }
@@ -1331,6 +1732,18 @@ public class ShellActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_DL_DOC) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null && pendingDocUrl != null) {
+                Uri target = data.getData();
+                String url = pendingDocUrl, ua = pendingDocUa, mime = pendingDocMime, name = pendingDocName;
+                pendingDocUrl = null;
+                startDocDownload(target, url, ua, mime, name);
+            } else {
+                pendingDocUrl = null;
+                Toast.makeText(this, "已取消下载", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
         if (requestCode == 4204 && fileCallback != null) {
             Uri[] uris = null;
             if (resultCode == RESULT_OK && data != null) {
@@ -1380,8 +1793,35 @@ public class ShellActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (intent == null || pages.isEmpty()) return;
+        if (intent == null) return;
         String action = intent.getAction() == null ? "" : intent.getAction();
+        if (ACTION_DELETE_DOC.equals(action)) {
+            String uriText = intent.getStringExtra("doc_uri");
+            long nid = intent.getLongExtra("doc_id", -1L);
+            if (!TextUtils.isEmpty(uriText)) {
+                try { getContentResolver().delete(Uri.parse(uriText), null, null); } catch (Throwable ignored) {}
+            }
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && nid > 0) nm.cancel((int) nid);
+            Toast.makeText(this, "已删除文件", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (ACTION_DELETE_DOWNLOAD.equals(action)) {
+            long id = intent.getLongExtra(EXTRA_DOWNLOAD_ID, -1L);
+            String path = intent.getStringExtra(EXTRA_DOWNLOAD_PATH);
+            try {
+                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                if (dm != null && id > 0) dm.remove(id);
+            } catch (Throwable ignored) {}
+            if (!TextUtils.isEmpty(path)) {
+                try { new File(path).delete(); } catch (Throwable ignored) {}
+            }
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && id > 0) nm.cancel((int) (1000 + id));
+            Toast.makeText(this, "已删除下载文件", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (pages.isEmpty()) return;
         // 外部应用可显式拉起壳，但绝不允许把 javascript:/file:/content: 直接塞进
         // 当前已登录页面执行。只接受 http/https；分享文本里提取到的链接也走同一白名单。
         Uri data = intent.getData();
@@ -1423,6 +1863,10 @@ public class ShellActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (downloadReceiver != null) {
+            try { unregisterReceiver(downloadReceiver); } catch (Throwable ignored) {}
+            downloadReceiver = null;
+        }
         for (QfBridge b : bridges) {
             try {
                 b.release();

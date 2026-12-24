@@ -41,7 +41,11 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -184,7 +188,15 @@ fun TabOverview(onDismiss: () -> Unit) {
     }
 
     previewTab?.let { p ->
-        val shot = remember(p.id) { p.page.webView?.let { PageCapture.snapshot(it) } }
+        // 长按预览必须在页面稳定一帧后再抓。原实现是在 Composable 组合时同步 draw，
+        // 页面滚到下半屏时硬件层还没刷新，draw 出来就是整张空白；顶部页面因为已经稳定
+        // 才看起来正常。这里延迟到下一次绘制后再抓，并切到软件层兜底。
+        val shot by produceState<android.graphics.Bitmap?>(null, p.id) {
+            delay(160)
+            value = withContext(Dispatchers.Main) {
+                p.page.webView?.let { PageCapture.snapshotStable(it) }
+            }
+        }
         QDialog(
             onDismiss = { previewTab = null },
             title = L("标签预览"),
@@ -197,9 +209,10 @@ fun TabOverview(onDismiss: () -> Unit) {
                 }, Modifier.weight(1f), style = BtnStyle.Primary)
             },
         ) {
-            if (shot != null) {
+            val preview = shot
+            if (preview != null) {
                 Image(
-                    shot.asImageBitmap(), null,
+                    preview.asImageBitmap(), null,
                     modifier = Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(14.dp)),
                     contentScale = ContentScale.Fit,
                 )

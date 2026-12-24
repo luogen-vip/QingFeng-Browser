@@ -63,6 +63,10 @@ private val deviceProfiles = listOf(
     DeviceProfile("Xperia 1 VII", "Sony Xperia 1 VII", "Xperia 1 VII", 384, 960, 3f),
     DeviceProfile("Nothing Phone (3)", "Nothing Phone (3)", "A024", 420, 920, 2.75f),
     DeviceProfile("Edge 50 Ultra", "motorola Edge 50 Ultra", "motorola Edge 50 Ultra", 440, 1000, 3f),
+    DeviceProfile("Pixel 9 Pro XL", "Google Pixel 9 Pro XL", "Pixel 9 Pro XL", 448, 999, 2.625f),
+    DeviceProfile("iPad Pro 13", "iPad Pro 13-inch (M4)", "iPad16,6", 1032, 1376, 2f),
+    DeviceProfile("MacBook Pro 16", "MacBook Pro 16-inch", "Mac16,1", 1728, 1117, 2f),
+    DeviceProfile("Windows 11 笔记本", "Windows 11 Desktop", "Windows NT 10.0; Win64; x64", 1920, 1080, 1f),
 )
 
 @Composable

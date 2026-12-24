@@ -373,6 +373,8 @@ object PageCapture {
     private fun nearlyBlank(b: Bitmap): Boolean {
         var light = 0
         var total = 0
+        var first = Int.MIN_VALUE
+        var same = true
         var y = 0
         while (y < b.height) {
             var x = 0
@@ -382,12 +384,14 @@ object PageCapture {
                 val g = (p shr 8) and 0xFF
                 val bl = p and 0xFF
                 if (r > 246 && g > 246 && bl > 246) light++
+                if (first == Int.MIN_VALUE) first = p else if (p != first) same = false
                 total++
                 x += 24
             }
             y += 24
         }
-        return total > 0 && light.toFloat() / total > 0.985f
+        // 全白、全黑、全透明或整屏同色都视为“没画出来”；深色页面空白也能被识别。
+        return total > 0 && (light.toFloat() / total > 0.985f || same)
     }
 
     /** 在主线程等待 evaluateJavascript 结果；用于长截图逐屏滚动时确认页面真的滚动了。 */
@@ -418,6 +422,49 @@ object PageCapture {
             b
         }
     } catch (_: Exception) { null }
+
+    /**
+     * 标签预览用：滚动过的页面在硬件层里可能尚未提交最新纹理，直接 draw 会整张空白。
+     * 先按原层抓一次，空白时切软件层重画；仍空白再用 capturePicture 画当前文档。
+     * 只在主线程调用。
+     */
+    fun snapshotStable(wv: WebView): Bitmap? {
+        val first = snapshot(wv)
+        if (first != null && !nearlyBlank(first)) return first
+        first?.recycle()
+        var oldLayer = -1
+        return try {
+            oldLayer = wv.layerType
+            wv.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
+            wv.invalidate()
+            val b = Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(b)
+            canvas.drawColor(android.graphics.Color.WHITE)
+            wv.draw(canvas)
+            if (!nearlyBlank(b)) {
+                b
+            } else {
+                b.recycle()
+                val pic = wv.capturePicture()
+                if (pic != null && pic.width > 0 && pic.height > 0) {
+                    val p = Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.ARGB_8888)
+                    val pc = Canvas(p)
+                    pc.drawColor(android.graphics.Color.WHITE)
+                    // capturePicture 是整页坐标，按当前滚动位置裁出可视区。
+                    val top = wv.scrollY
+                    pc.translate(0f, -top.toFloat())
+                    pc.drawPicture(pic)
+                    p
+                } else null
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            if (oldLayer >= 0) {
+                try { wv.setLayerType(oldLayer, null) } catch (_: Exception) { }
+            }
+        }
+    }
 
     /** 供二维码、涂鸦等复用：把 Bitmap 写入系统相册。 */
     fun saveToGallery(bitmap: Bitmap, name: String): Uri? {
