@@ -237,6 +237,31 @@ fun HomePage(tab: Tab, onSearch: () -> Unit, onOpen: (String) -> Unit) {
             Spacer(Modifier.height(8.dp))
         }
 
+        // 网页打包不是“只有打开网页才能用”的功能：首页也给出固定入口，
+        // 用户可以直接输入网址开始打包，不必先随便打开一个页面再从菜单进入。
+        Row(
+            Modifier.fillMaxWidth()
+                .glassSurface(c, 16.dp, if (c.isDark) 6.dp else 10.dp)
+                .tap { Router.push("app_packer") }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(c.primary.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) { Icon("apk", tint = c.primary, size = 20.dp) }
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                QText(L("网页打包"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(2.dp))
+                QText(L("把网页或网址做成真正的 APK，本地生成、签名与预览"), color = c.sub, fontSize = 11.5.sp, maxLines = 2)
+            }
+            Spacer(Modifier.width(8.dp))
+            QText(L("进入"), color = c.primary, fontSize = 12.sp)
+            Icon("chevron_right", tint = c.primary, size = 15.dp)
+        }
+        Spacer(Modifier.height(10.dp))
+
         // 天气放在快捷网站之前，打开首页就能看到，而不是藏在页面最底部。
         if (settings.showWeather) {
             com.qingfeng.browser.features.weather.WeatherCard(onRefresh = { com.qingfeng.browser.features.weather.Weather.refresh() })

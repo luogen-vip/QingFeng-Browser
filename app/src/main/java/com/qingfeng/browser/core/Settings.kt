@@ -213,6 +213,8 @@ data class Settings(
     val lastFestivalGreeted: String = "",         // 已弹过祝福的节日标识，避免同一天重复弹
     // 标签页总览是否使用宫格（true）或单卡左右滑动（false）
     val tabOverviewGrid: Boolean = false,
+    /** 全局弹窗外观：native_sharp / native_round / glass / compact */
+    val dialogStyle: String = "glass",
 ) {
     /** 未手动指定时，默认搜索引擎跟随设备所在国家/地区。 */
     fun effectiveDefaultEngineKey(): String =

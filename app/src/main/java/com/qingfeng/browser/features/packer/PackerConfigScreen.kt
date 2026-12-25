@@ -54,6 +54,7 @@ import com.qingfeng.browser.core.Router
 import com.qingfeng.browser.core.Toasts
 import com.qingfeng.browser.ui.ActionBar
 import com.qingfeng.browser.ui.BtnStyle
+import com.qingfeng.browser.ui.ChoiceDialog
 import com.qingfeng.browser.ui.ConfirmDialog
 import com.qingfeng.browser.ui.Divider
 import com.qingfeng.browser.ui.ListMenu
@@ -67,6 +68,7 @@ import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.QTextField
 import com.qingfeng.browser.ui.Segmented
 import com.qingfeng.browser.ui.SettingGroup
+import com.qingfeng.browser.ui.SettingRow
 import com.qingfeng.browser.ui.SwitchRow
 import com.qingfeng.browser.ui.glassSurface
 import com.qingfeng.browser.ui.tap
@@ -111,6 +113,8 @@ fun PackerConfigScreen(args: Map<String, String>) {
     var packageTip by remember { mutableStateOf("") }
     var confirmDeleteKey by remember { mutableStateOf(false) }
     var zipName by remember { mutableStateOf(File(cfg.localZipPath).name.takeIf { cfg.localZipPath.isNotBlank() } ?: "") }
+    var previewOpen by remember { mutableStateOf(false) }
+    var dialogStylePicker by remember { mutableStateOf(false) }
 
     fun setUrl(v: String) {
         val old = cfg.url
@@ -343,8 +347,6 @@ fun PackerConfigScreen(args: Map<String, String>) {
             .takeIf { it.isNotBlank() && !it.equals("www", true) && !it.startsWith("www.", true) }.orEmpty()
         val currentLooksAuto = cfg.nameAuto || cfg.appName.isBlank() || cfg.appName == L("网页应用")
         val newName = if (currentLooksAuto) probeName.ifBlank { PackEngine.siteName(cfg.url) } else cfg.appName
-        val newTheme = if (cfg.themeColor.equals("#2F6BFF", true) && probe.themeColor.isNotBlank()) probe.themeColor else cfg.themeColor
-        val newSplash = if (cfg.splashColor.equals("#2F6BFF", true) && probe.themeColor.isNotBlank()) probe.themeColor else cfg.splashColor
         val latest = latestCfg.value
         var newIcon = latest.iconPath
         if (!iconManual && newIcon.isBlank() && latest.iconAuto) {
@@ -368,11 +370,18 @@ fun PackerConfigScreen(args: Map<String, String>) {
         // 网页探测可能比用户选图更慢。如果拿旧 cfg 整体 copy，会把用户刚选的图标路径覆盖掉，
         // 表现就是“上传成功、预览还是自动图标”，但打包后 APK 用的是正确图标。
         val now = latestCfg.value
+        // 用户在探测期间换了网址：旧网址的标题/图标不能写进新网址的配置。
+        if (now.url != cfg.url) return@LaunchedEffect
+        // 应用名、主题色、启动色也要以“写回这一刻”的值为准：探测期间用户可能刚改了名字或颜色，
+        // 用打开页面时的旧 cfg 判断会自动覆盖用户输入，表现和图标被覆盖一样。
+        val autoNameNow = now.nameAuto || now.appName.isBlank() || now.appName == L("网页应用")
+        val themeNow = if (now.themeColor.equals("#2F6BFF", true) && probe.themeColor.isNotBlank()) probe.themeColor else now.themeColor
+        val splashNow = if (now.splashColor.equals("#2F6BFF", true) && probe.themeColor.isNotBlank()) probe.themeColor else now.splashColor
         cfg = now.copy(
-            appName = if (currentLooksAuto) newName.ifBlank { now.appName } else now.appName,
-            nameAuto = if (currentLooksAuto) true else now.nameAuto,
-            themeColor = newTheme,
-            splashColor = newSplash,
+            appName = if (autoNameNow) newName.ifBlank { now.appName } else now.appName,
+            nameAuto = autoNameNow,
+            themeColor = themeNow,
+            splashColor = splashNow,
             iconPath = if (iconManual) now.iconPath else newIcon,
             iconAuto = now.iconAuto,
         )
@@ -410,6 +419,8 @@ fun PackerConfigScreen(args: Map<String, String>) {
                     QText(errorText, color = c.danger, fontSize = 12.sp)
                 }
             }
+
+            PackerPreviewCard(cfg, iconBitmap, splashBitmap) { previewOpen = true }
 
             SettingGroup(title = L("基本信息")) {
                 Column(Modifier.padding(14.dp)) {
@@ -637,6 +648,15 @@ fun PackerConfigScreen(args: Map<String, String>) {
                     SwitchRow(L("保持屏幕常亮"), cfg.keepScreenOn, { cfg = cfg.copy(keepScreenOn = it) })
                     SwitchRow(L("沉浸式全屏"), cfg.fullScreen, { cfg = cfg.copy(fullScreen = it) }, summary = L("隐藏状态栏和导航栏，适合视频、游戏类网页。"))
                     SwitchRow(L("原生弹窗"), cfg.nativeDialogs, { cfg = cfg.copy(nativeDialogs = it) }, summary = L("把网页 alert/confirm/prompt 换成系统风格弹窗。"))
+                    SettingRow(
+                        L("弹窗样式"),
+                        summary = when (cfg.dialogStyle) {
+                            "system_round" -> L("系统圆角：保留原生 AlertDialog，圆角实色背景")
+                            else -> L("系统直角：和当前系统弹窗一致的直角样式")
+                        },
+                        onClick = { dialogStylePicker = true },
+                        leading = { com.qingfeng.browser.ui.Icon("layers", tint = c.primary, size = 22.dp) },
+                    )
                     SwitchRow(L("允许 HTTP 明文"), cfg.allowHttp, { cfg = cfg.copy(allowHttp = it) }, summary = L("部分老网站只有 http，开启后才能打开。"))
                     SwitchRow(L("通知"), cfg.notifications, { cfg = cfg.copy(notifications = it) }, summary = L("网页调用通知时使用系统通知；无服务器时只能是本地通知。"))
                     SwitchRow(L("创建桌面快捷方式"), cfg.autoShortcut, { cfg = cfg.copy(autoShortcut = it) }, summary = L("首次启动时请求系统添加桌面快捷方式，部分桌面不会弹出确认框。"))
@@ -817,18 +837,48 @@ fun PackerConfigScreen(args: Map<String, String>) {
                 QText(progress.detail, fontSize = 11.sp, color = c.sub, maxLines = 1)
                 Spacer(Modifier.height(8.dp))
             }
-            QButton(
-                if (building) L("正在打包…") else L("开始打包 APK"),
-                { startBuild() },
-                Modifier.fillMaxWidth(),
-                style = BtnStyle.Primary,
-                enabled = !building,
-                height = 46.dp,
-                icon = if (building) null else "apk",
-            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                QButton(
+                    L("预览效果"),
+                    { previewOpen = true },
+                    Modifier.weight(0.36f),
+                    style = BtnStyle.Outline,
+                    height = 46.dp,
+                    icon = "eye",
+                )
+                QButton(
+                    if (building) L("正在打包…") else L("开始打包 APK"),
+                    { startBuild() },
+                    Modifier.weight(0.64f),
+                    style = BtnStyle.Primary,
+                    enabled = !building,
+                    height = 46.dp,
+                    icon = if (building) null else "apk",
+                )
+            }
             Spacer(Modifier.height(4.dp))
             QText(L("全部在本机完成：不需要服务器，不上传网页内容。"), color = c.sub, fontSize = 10.5.sp)
         }
+    }
+
+    if (previewOpen) {
+        PackerPreviewDialog(cfg, iconBitmap, splashBitmap) { previewOpen = false }
+    }
+
+    if (dialogStylePicker) {
+        ChoiceDialog(
+            title = L("弹窗样式"),
+            options = listOf(
+                "system_sharp" to L("系统直角"),
+                "system_round" to L("系统圆角"),
+            ),
+            selected = cfg.dialogStyle,
+            onSelect = { v ->
+                cfg = cfg.copy(dialogStyle = v)
+                dialogStylePicker = false
+            },
+            onDismiss = { dialogStylePicker = false },
+        )
     }
 
     if (permissionDialog) {

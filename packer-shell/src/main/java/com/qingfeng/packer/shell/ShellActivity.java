@@ -1095,25 +1095,23 @@ public class ShellActivity extends Activity {
         @Override
         public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
             if (!cfg.nativeDialogs) return false;
-            new AlertDialog.Builder(ShellActivity.this)
+            showQfAlert(new AlertDialog.Builder(ShellActivity.this)
                     .setTitle(view.getTitle())
                     .setMessage(message)
                     .setPositiveButton("确定", (d, w) -> result.confirm())
-                    .setOnCancelListener(d -> result.cancel())
-                    .show();
+                    .setOnCancelListener(d -> result.cancel()));
             return true;
         }
 
         @Override
         public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
             if (!cfg.nativeDialogs) return false;
-            new AlertDialog.Builder(ShellActivity.this)
+            showQfAlert(new AlertDialog.Builder(ShellActivity.this)
                     .setTitle(view.getTitle())
                     .setMessage(message)
                     .setPositiveButton("确定", (d, w) -> result.confirm())
                     .setNegativeButton("取消", (d, w) -> result.cancel())
-                    .setOnCancelListener(d -> result.cancel())
-                    .show();
+                    .setOnCancelListener(d -> result.cancel()));
             return true;
         }
 
@@ -1124,14 +1122,13 @@ public class ShellActivity extends Activity {
             android.widget.EditText input = new android.widget.EditText(ShellActivity.this);
             input.setText(defaultValue == null ? "" : defaultValue);
             input.setSelection(input.getText().length());
-            new AlertDialog.Builder(ShellActivity.this)
+            showQfAlert(new AlertDialog.Builder(ShellActivity.this)
                     .setTitle(view.getTitle())
                     .setMessage(message)
                     .setView(input)
                     .setPositiveButton("确定", (d, w) -> result.confirm(input.getText().toString()))
                     .setNegativeButton("取消", (d, w) -> result.cancel())
-                    .setOnCancelListener(d -> result.cancel())
-                    .show();
+                    .setOnCancelListener(d -> result.cancel()));
             return true;
         }
 
@@ -1834,13 +1831,27 @@ public class ShellActivity extends Activity {
                 finish();
                 break;
             default:
-                new AlertDialog.Builder(this)
+                showQfAlert(new AlertDialog.Builder(this)
                         .setTitle("退出应用")
                         .setMessage("确定要退出吗？")
                         .setPositiveButton("退出", (d, w) -> finish())
-                        .setNegativeButton("取消", null)
-                        .show();
+                        .setNegativeButton("取消", null));
         }
+    }
+
+    /** 系统原生弹窗；圆角模式只改窗口背景，保留系统 AlertDialog 的交互与文案。 */
+    private void showQfAlert(AlertDialog.Builder builder) {
+        AlertDialog dialog = builder.show();
+        if (!"system_round".equals(cfg.dialogStyle)) return;
+        Window w = dialog.getWindow();
+        if (w == null) return;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(cfg.darkMode ? 0xFF1E293B : 0xFFFFFFFF);
+        bg.setCornerRadius(dp(20));
+        w.setBackgroundDrawable(bg);
+        View decor = w.getDecorView();
+        decor.setPadding(dp(4), dp(4), dp(4), dp(4));
+        if (Build.VERSION.SDK_INT >= 21) decor.setClipToOutline(true);
     }
 
     @Override

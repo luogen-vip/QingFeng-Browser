@@ -10,4 +10,5 @@
     <string name="widget_search_hint">搜索或输入网址</string>
     <string name="widget_search_action">搜索</string>
     <string name="widget_search_desc">青枫浏览器搜索框</string>
+    <string name="autofill_service_label">青枫浏览器</string>
 </resources>

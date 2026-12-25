@@ -390,6 +390,7 @@ object PackEngine {
         o.put("downloads", cfg.downloads)
         o.put("externalBrowser", cfg.externalBrowser)
         o.put("nativeDialogs", cfg.nativeDialogs)
+        o.put("dialogStyle", cfg.dialogStyle)
         o.put("offline", offline)
         o.put("autoRefresh", cfg.autoRefresh)
         o.put("hotUpdateUrl", cfg.hotUpdateUrl)

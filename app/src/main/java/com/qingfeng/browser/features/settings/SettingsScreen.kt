@@ -48,6 +48,7 @@ import com.qingfeng.browser.core.Strings
 import com.qingfeng.browser.core.Toasts
 import com.qingfeng.browser.features.ads.AdBlocker
 import com.qingfeng.browser.ui.ActionBar
+import com.qingfeng.browser.ui.ChoiceDialog
 import com.qingfeng.browser.ui.ConfirmDialog
 import com.qingfeng.browser.ui.Divider
 import com.qingfeng.browser.festival.FestivalState
@@ -86,6 +87,7 @@ fun SettingsScreen() {
     var countryPicker by remember { mutableStateOf(false) }
     var regionPicker by remember { mutableStateOf(false) }
     var oneHandDialog by remember { mutableStateOf(false) }
+    var dialogStyleDialog by remember { mutableStateOf(false) }
 
     val bgPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -260,6 +262,18 @@ fun SettingsScreen() {
                 Divider()
                 SegRow(L("外观"), listOf(L("浅色"), L("深色"), L("跟随系统")), listOf("light", "dark", "system").indexOf(s.themeMode).coerceAtLeast(0),
                     { i -> upd { it.copy(themeMode = listOf("light", "dark", "system")[i]) } })
+                Divider()
+                SettingRow(
+                    L("弹窗样式"),
+                    summary = when (s.dialogStyle) {
+                        "native_sharp" -> L("系统直角：接近系统原生弹窗，直角、实色背景")
+                        "native_round" -> L("系统圆角：实色背景、适中圆角")
+                        "compact" -> L("紧凑卡片：小圆角、轻阴影")
+                        else -> L("玻璃卡片：当前默认的悬浮圆角样式")
+                    },
+                    onClick = { dialogStyleDialog = true },
+                    leading = { Icon("layers", tint = c.primary, size = 22.dp) },
+                )
                 Divider()
                 SegRow(L("地址栏位置"), listOf(L("顶部"), L("底部")), if (s.addressBarPosition == "bottom") 1 else 0,
                     { i -> upd { it.copy(addressBarPosition = if (i == 1) "bottom" else "top") } })
@@ -557,6 +571,25 @@ fun SettingsScreen() {
             onDismiss = { resetAsk = false }, danger = true, confirmText = L("恢复默认"),
         )
     }
+    if (dialogStyleDialog) {
+        ChoiceDialog(
+            title = L("弹窗样式"),
+            options = listOf(
+                "native_sharp" to L("系统直角"),
+                "native_round" to L("系统圆角"),
+                "glass" to L("玻璃卡片"),
+                "compact" to L("紧凑卡片"),
+            ),
+            selected = s.dialogStyle,
+            onSelect = { v ->
+                upd { it.copy(dialogStyle = v) }
+                dialogStyleDialog = false
+                Toasts.show(L("弹窗样式已更新"))
+            },
+            onDismiss = { dialogStyleDialog = false },
+        )
+    }
+
     if (downloaderPicker) {
         val ctx = LocalContext.current
         val apps = remember(downloaderPicker) {

@@ -18,6 +18,7 @@ import com.qingfeng.browser.ui.Icons
 object SettingsModule {
     fun init(ctx: Context) {
         Icons.extra["idcard"] = "M3 5h18v14H3z M7 9h4v4H7z M13 9h4 M13 12h4 M7 15.5h10"
+        Icons.extra["layers"] = "M12 3 L21 7.5 L12 12 L3 7.5 Z M3 12 L12 16.5 L21 12 M3 16.5 L12 21 L21 16.5"
         Strings.register(enSettings)
         Strings.register(enPasswords)
 

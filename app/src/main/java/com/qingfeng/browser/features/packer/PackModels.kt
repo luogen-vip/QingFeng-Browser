@@ -103,6 +103,8 @@ data class PackConfig(
     var allowHttp: Boolean = true,
     var externalBrowser: Boolean = false,
     var nativeDialogs: Boolean = true,
+    /** system_sharp=系统直角原生；system_round=圆角原生；保留 system_sharp 兼容旧配置 */
+    var dialogStyle: String = "system_sharp",
     var notifications: Boolean = true,
     var downloads: Boolean = true,
     var offline: Boolean = false,

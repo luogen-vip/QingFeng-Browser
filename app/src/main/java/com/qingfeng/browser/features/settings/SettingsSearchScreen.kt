@@ -72,6 +72,7 @@ fun SettingsSearchScreen() {
         open(L("高级 UA 预设"), L("搜索与浏览"), "ua_presets", "浏览器标识 User-Agent 电脑 手机")
         toggle(L("网页深色模式"), L("搜索与浏览"), s.webDarkMode, "夜间 深色") { upd { it.copy(webDarkMode = !s.webDarkMode) } }
         open(L("网页字体"), L("外观"), "fonts", "字体 字号")
+        backToSettings(L("弹窗样式"), L("外观"), "弹窗 直角 圆角 原生 玻璃")
         open(L("工具栏自定义"), L("外观"), "toolbar_edit", "工具栏 按钮 图标")
 
         // 隐私与安全

@@ -88,6 +88,7 @@ public final class QfConfig {
     public boolean downloads = true;
     public boolean externalBrowser = false;
     public boolean nativeDialogs = true;
+    public String dialogStyle = "system_sharp";
     public boolean offline = false;
     public boolean autoRefresh = false;
     public String hotUpdateUrl = "";
@@ -161,6 +162,7 @@ public final class QfConfig {
             c.downloads = o.optBoolean("downloads", true);
             c.externalBrowser = o.optBoolean("externalBrowser", false);
             c.nativeDialogs = o.optBoolean("nativeDialogs", true);
+            c.dialogStyle = o.optString("dialogStyle", "system_sharp");
             c.offline = o.optBoolean("offline", false);
             c.autoRefresh = o.optBoolean("autoRefresh", false);
             c.hotUpdateUrl = str(o, "hotUpdateUrl", "");

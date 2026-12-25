@@ -1,5 +1,10 @@
 package com.qingfeng.browser.features.passwords
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -18,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -28,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -52,7 +59,10 @@ import com.qingfeng.browser.ui.QIconButton
 import com.qingfeng.browser.ui.QText
 import com.qingfeng.browser.ui.QTextField
 import com.qingfeng.browser.ui.SettingGroup
+import com.qingfeng.browser.ui.SettingRow
 import com.qingfeng.browser.ui.theme.colors
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,6 +82,15 @@ fun PasswordsScreen() {
     var revealTarget by remember { mutableStateOf<Long?>(null) }
     var copyTarget by remember { mutableStateOf<String?>(null) }
     val ctx = LocalContext.current
+    var autofillEnabled by remember { mutableStateOf(systemAutofillEnabled(ctx)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) autofillEnabled = systemAutofillEnabled(ctx)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(changed) {
         items = withContext(Dispatchers.IO) { try { PasswordStore.list() } catch (_: Exception) { emptyList() } }
@@ -101,6 +120,18 @@ fun PasswordsScreen() {
     Column(Modifier.fillMaxSize()) {
         ActionBar(L("密码管理"), { Router.pop() }) {
             QIconButton("trash", { if (!filtered.isEmpty()) confirmClear = true }, tint = c.danger)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            SettingGroup(title = L("系统自动填充")) {
+                SettingRow(
+                    L("青枫浏览器自动填充"),
+                    summary = if (autofillEnabled) L("已在系统自动填充服务中启用，可按网站域名填充已保存账号")
+                    else L("未启用；点这里去系统设置里选择“青枫浏览器”"),
+                    onClick = { openAutofillSettings(ctx) },
+                    leading = { Icon("key", tint = c.primary, size = 22.dp) },
+                    trailing = { QText(if (autofillEnabled) L("已启用") else L("去开启"), color = if (autofillEnabled) c.primary else c.sub, fontSize = 12.sp) },
+                )
+            }
         }
         if (all == null) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { com.qingfeng.browser.ui.Loading() }
@@ -187,6 +218,33 @@ fun PasswordsScreen() {
             onDismiss = { confirmClear = false }, danger = true, confirmText = L("清除"),
         )
     }
+}
+
+private fun systemAutofillEnabled(ctx: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+    // hasEnabledAutofillServices() 只能说明系统里有自动填充服务，无法区分是不是青枫；
+    // 直接读系统当前选中的组件，避免明明选的是 Edge 却显示“青枫已启用”。
+    val selected = Settings.Secure.getString(ctx.contentResolver, "autofill_service").orEmpty()
+    val component = ComponentName.unflattenFromString(selected) ?: return false
+    val cls = if (component.className.startsWith(".")) component.packageName + component.className else component.className
+    return component.packageName == ctx.packageName && cls == QfAutofillService::class.java.name
+}
+
+private fun openAutofillSettings(ctx: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val intent = Intent("android.settings.REQUEST_SET_AUTOFILL_SERVICE").apply {
+            putExtra(
+                "android.provider.extra.AUTOFILL_SERVICE_COMPONENT_NAME",
+                ComponentName(ctx, QfAutofillService::class.java),
+            )
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            ctx.startActivity(intent)
+            return
+        } catch (_: Exception) { }
+    }
+    try { ctx.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { }
 }
 
 private fun copyPassword(ctx: android.content.Context, pwd: String) {

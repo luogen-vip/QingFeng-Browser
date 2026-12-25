@@ -63,10 +63,37 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.qingfeng.browser.core.App
 import com.qingfeng.browser.core.L
 import com.qingfeng.browser.browser.SiteIcon
+import com.qingfeng.browser.ui.theme.C
 import com.qingfeng.browser.ui.theme.colors
 import kotlin.math.roundToInt
+
+private fun dialogRadius(style: String): androidx.compose.ui.unit.Dp = when (style) {
+    "native_sharp" -> 2.dp
+    "native_round" -> 18.dp
+    "compact" -> 14.dp
+    else -> DIALOG_RADIUS
+}
+
+/** 全局弹窗外观。系统直角/圆角使用实色不透明表面，玻璃卡片保留原来的悬浮玻璃质感。 */
+@Composable
+private fun Modifier.qDialogSurface(c: C, style: String, elevation: androidx.compose.ui.unit.Dp): Modifier {
+    if (style == "glass") return glassSurface(c, dialogRadius(style), elevation)
+    val shape = RoundedCornerShape(dialogRadius(style))
+    val card = if (c.isDark) c.card else Color.White
+    return this
+        .shadow(
+            if (style == "native_sharp") 4.dp else elevation,
+            shape,
+            ambientColor = Color.Black.copy(alpha = if (c.isDark) 0.24f else 0.08f),
+            spotColor = Color.Black.copy(alpha = 0.12f),
+        )
+        .clip(shape)
+        .background(card)
+        .border(1.dp, if (c.isDark) Color.White.copy(alpha = 0.10f) else c.stroke.copy(alpha = 0.8f), shape)
+}
 
 /** 居中弹窗（替代系统/浏览器默认弹窗） */
 @Composable
@@ -79,6 +106,7 @@ fun QDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = colors()
+    val dialogStyle = App.settings.value.dialogStyle
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnClickOutside = dismissOnClickOutside, usePlatformDefaultWidth = false),
@@ -100,7 +128,7 @@ fun QDialog(
                     .padding(horizontal = 32.dp)
                     .heightIn(max = maxContent)
                     .graphicsLayer { scaleX = dialogScale; scaleY = dialogScale; alpha = dialogAlpha }
-                    .glassSurface(c, DIALOG_RADIUS, 30.dp)
+                    .qDialogSurface(c, dialogStyle, 30.dp)
                     .padding(top = 22.dp, bottom = 14.dp, start = 22.dp, end = 22.dp),
             ) {
                 QText(
@@ -341,13 +369,14 @@ data class MenuEntry(
 @Composable
 fun ListMenu(items: List<MenuEntry>, onDismiss: () -> Unit, title: String? = null) {
     val c = colors()
+    val dialogStyle = App.settings.value.dialogStyle
     val list = items.filter { it.show }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier
                 .padding(horizontal = 32.dp)
                 .heightIn(max = 560.dp)
-                .glassSurface(c, DIALOG_RADIUS, 28.dp)
+                .qDialogSurface(c, dialogStyle, 28.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
             if (title != null) {
