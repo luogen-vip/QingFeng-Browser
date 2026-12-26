@@ -3,6 +3,7 @@ package com.qingfeng.packer.shell;
 import android.Manifest;
 import android.app.Activity;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.content.ClipData;
@@ -23,22 +24,29 @@ import android.location.Location;
 import android.location.LocationManager;
 import android.media.MediaRecorder;
 import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import android.media.AudioManager;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.text.TextUtils;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.speech.tts.TextToSpeech;
 import android.provider.MediaStore;
 import android.provider.ContactsContract;
 import android.provider.CalendarContract;
 import android.provider.Telephony;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.nfc.NfcAdapter;
 import android.telephony.SmsManager;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import android.widget.Toast;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
@@ -82,6 +90,7 @@ public final class QfBridge {
     private MediaRecorder recorder;
     private File recordFile;
     private long recordStartedAt;
+    private TextToSpeech tts;
 
     public QfBridge(ShellActivity activity, WebView web) {
         this.activity = activity;
@@ -133,6 +142,71 @@ public final class QfBridge {
             case "notify":
                 notifyWeb(p.optString("title", activity.getTitle().toString()), p.optString("body", ""),
                         p.optString("tag", ""), callbackId);
+                break;
+            case "sendAgentNotification":
+                notifyAdvanced(p, callbackId);
+                break;
+            case "updateNotification":
+                notifyAdvanced(p, callbackId);
+                break;
+            case "cancelNotification":
+                cancelNotification(p.optString("tag", ""));
+                ok(callbackId, "true");
+                break;
+            case "setBadge":
+                activity.setBadge(p.optInt("count", 0));
+                ok(callbackId, "true");
+                break;
+            case "requestNotificationPermission":
+                requestNotificationPermission(callbackId);
+                break;
+            case "tts":
+                speak(p.optString("text", ""), (float) p.optDouble("rate", 1.0),
+                        (float) p.optDouble("pitch", 1.0), callbackId);
+                break;
+            case "stopTts":
+                stopTts();
+                ok(callbackId, "true");
+                break;
+            case "copyCurrentUrl":
+                copyCurrentUrl(callbackId);
+                break;
+            case "getSharedContent":
+                ok(callbackId, activity.getSharedContentJson());
+                break;
+            case "network":
+                network(callbackId);
+                break;
+            case "systemInfo":
+                systemInfo(callbackId);
+                break;
+            case "mediaState":
+                activity.updateMediaSession(p);
+                ok(callbackId, "true");
+                break;
+            case "mediaStop":
+                activity.clearMediaSession();
+                ok(callbackId, "true");
+                break;
+            case "biometricAuth":
+                activity.biometricAuth(p.optString("reason", "验证身份"), callbackId);
+                break;
+            case "screenshot":
+                activity.captureScreenshot(callbackId);
+                break;
+            case "setPageStyle":
+                setPageStyle(p);
+                ok(callbackId, "true");
+                break;
+            case "setKeepScreenOn": {
+                final boolean keepOn = p.optBoolean("on", false);
+                ui(() -> activity.setKeepScreenOnFlag(keepOn));
+                ok(callbackId, "true");
+                break;
+            }
+            case "openBatterySettings":
+                openBatterySettings();
+                ok(callbackId, "true");
                 break;
             case "getLocation":
                 location(callbackId);
@@ -354,35 +428,257 @@ public final class QfBridge {
     }
 
     private void notifyWeb(String title, String body, String tag, String cb) {
+        JSONObject p = new JSONObject();
+        try {
+            p.put("title", title);
+            p.put("body", body);
+            p.put("tag", tag);
+            p.put("channel", "web");
+        } catch (Throwable ignored) {
+        }
+        notifyAdvanced(p, cb);
+    }
+
+    /** 高级通知：支持通道、优先级、进度、操作按钮、点击回到页面、角标。 */
+    private void notifyAdvanced(JSONObject p, String cb) {
         Runnable show = () -> {
             try {
+                String title = p.optString("title", activity.getTitle().toString());
+                String body = p.optString("body", "");
+                String tag = p.optString("tag", "");
+                if (tag.isEmpty()) tag = "web-" + System.currentTimeMillis();
+                String priority = p.optString("priority", "default").toLowerCase(java.util.Locale.US);
+                String channel = p.optString("channel", "web").toLowerCase(java.util.Locale.US);
+                String clickUrl = p.optString("clickUrl", p.optString("click_url", ""));
+                int progress = p.optInt("progress", -1);
+                boolean ongoing = p.optBoolean("ongoing", progress >= 0 && progress < 100);
+                boolean autoCancel = p.optBoolean("autoCancel", progress < 0 || progress >= 100);
+                int number = p.optInt("badge", p.optInt("number", 0));
+                String chId;
+                switch (channel) {
+                    case "agent": chId = ShellApp.CHANNEL_AGENT; break;
+                    case "task": chId = ShellApp.CHANNEL_TASK; break;
+                    case "message": chId = ShellApp.CHANNEL_MESSAGE; break;
+                    case "media": chId = ShellApp.CHANNEL_MEDIA; break;
+                    default: chId = ShellApp.CHANNEL_WEB; break;
+                }
+                int nid = notificationId(tag);
                 Intent open = new Intent(activity, ShellActivity.class)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                android.app.PendingIntent pi = android.app.PendingIntent.getActivity(activity, 0, open,
-                        android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
-                NotificationCompat.Builder b = new NotificationCompat.Builder(activity, ShellApp.CHANNEL_WEB)
-                        .setSmallIcon(android.R.drawable.ic_dialog_info)
-                        .setContentTitle(title == null ? activity.getTitle().toString() : title)
+                        .setAction(ShellActivity.ACTION_NOTIFY_OPEN)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        .putExtra(ShellActivity.EXTRA_NOTIFY_URL, clickUrl)
+                        .putExtra(ShellActivity.EXTRA_NOTIFY_TAG, tag);
+                PendingIntent pi = PendingIntent.getActivity(activity, nid, open,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+                NotificationCompat.Builder b = new NotificationCompat.Builder(activity, chId)
+                        .setSmallIcon(activity.getApplicationInfo().icon)
+                        .setContentTitle(title == null ? "" : title)
                         .setContentText(body == null ? "" : body)
                         .setStyle(new NotificationCompat.BigTextStyle().bigText(body == null ? "" : body))
                         .setContentIntent(pi)
-                        .setAutoCancel(true);
+                        .setAutoCancel(autoCancel)
+                        .setOngoing(ongoing)
+                        .setOnlyAlertOnce(progress >= 0)
+                        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                        .setNumber(number)
+                        .setPriority("high".equals(priority)
+                                ? NotificationCompat.PRIORITY_HIGH
+                                : ("low".equals(priority) ? NotificationCompat.PRIORITY_LOW : NotificationCompat.PRIORITY_DEFAULT));
+                if (progress >= 0) {
+                    b.setProgress(100, Math.max(0, Math.min(100, progress)), false);
+                    b.setSubText(progress + "%");
+                }
+                JSONArray actions = p.optJSONArray("actions");
+                int actionCount = 0;
+                if (actions != null) {
+                    for (int i = 0; i < actions.length() && actionCount < 3; i++) {
+                        JSONObject a = actions.optJSONObject(i);
+                        if (a == null) continue;
+                        String label = a.optString("title", a.optString("label", ""));
+                        String action = a.optString("action", "open");
+                        String url = a.optString("url", clickUrl);
+                        if (label.isEmpty()) continue;
+                        Intent ai = new Intent(activity, ShellActivity.class)
+                                .setAction(ShellActivity.ACTION_NOTIFY_ACTION)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                .putExtra(ShellActivity.EXTRA_NOTIFY_TAG, tag)
+                                .putExtra(ShellActivity.EXTRA_NOTIFY_ACTION, action)
+                                .putExtra(ShellActivity.EXTRA_NOTIFY_URL, url);
+                        PendingIntent api = PendingIntent.getActivity(activity, nid * 10 + i, ai,
+                                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                        b.addAction(0, label, api);
+                        actionCount++;
+                    }
+                }
                 NotificationManager nm = (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
-                int nid = TextUtils.isEmpty(tag) ? (int) (System.currentTimeMillis() & 0x7fffffff)
-                        : Math.abs(tag.hashCode() % 100000) + 800000;
                 if (nm != null) nm.notify(nid, b.build());
                 ok(cb, "true");
             } catch (Throwable t) {
                 fail(cb, "发送通知失败");
             }
         };
+        // 应用内提示不依赖系统通知权限：权限被拒时仍然要让用户在 App 内看到。
+        try {
+            activity.showInAppNotice(p.optString("title", activity.getTitle().toString()),
+                    p.optString("body", ""), p.optString("clickUrl", p.optString("click_url", "")),
+                    p.optString("tag", ""), p.optInt("progress", -1));
+        } catch (Throwable ignored) {
+        }
         if (Build.VERSION.SDK_INT >= 33
                 && ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             activity.askPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, show,
-                    () -> fail(cb, "通知权限被拒绝"));
+                    () -> ok(cb, "true"));
         } else {
             show.run();
         }
+    }
+
+    private static int notificationId(String tag) {
+        return 900000 + Math.abs((tag == null ? "" : tag).hashCode() % 90000);
+    }
+
+    private void cancelNotification(String tag) {
+        try {
+            NotificationManager nm = (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(notificationId(tag));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void requestNotificationPermission(String cb) {
+        if (Build.VERSION.SDK_INT < 33) {
+            ok(cb, "true");
+            return;
+        }
+        activity.askPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                () -> ok(cb, "true"), () -> fail(cb, "通知权限被拒绝"));
+    }
+
+    private void speak(String text, float rate, float pitch, String cb) {
+        if (text == null || text.trim().isEmpty()) {
+            fail(cb, "朗读内容为空");
+            return;
+        }
+        ui(() -> {
+            try {
+                if (tts == null) {
+                    tts = new TextToSpeech(activity, status -> {
+                        if (status == TextToSpeech.SUCCESS && tts != null) {
+                            tts.setSpeechRate(Math.max(0.4f, Math.min(2.5f, rate)));
+                            tts.setPitch(Math.max(0.4f, Math.min(2.5f, pitch)));
+                            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "qf-tts");
+                        }
+                    });
+                } else {
+                    tts.setSpeechRate(Math.max(0.4f, Math.min(2.5f, rate)));
+                    tts.setPitch(Math.max(0.4f, Math.min(2.5f, pitch)));
+                    tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "qf-tts");
+                }
+                ok(cb, "true");
+            } catch (Throwable t) {
+                fail(cb, "系统朗读不可用");
+            }
+        });
+    }
+
+    private void stopTts() {
+        try {
+            if (tts != null) tts.stop();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void copyCurrentUrl(String cb) {
+        try {
+            String url = web == null ? "" : web.getUrl();
+            ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("网页链接", url == null ? "" : url));
+            ok(cb, url == null ? "" : url);
+        } catch (Throwable t) {
+            fail(cb, "复制失败");
+        }
+    }
+
+    private void network(String cb) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) activity.getSystemService(Context.CONNECTIVITY_SERVICE);
+            JSONObject o = new JSONObject();
+            o.put("connected", false);
+            o.put("type", "none");
+            o.put("metered", false);
+            if (cm != null) {
+                android.net.Network n = cm.getActiveNetwork();
+                NetworkCapabilities cap = n == null ? null : cm.getNetworkCapabilities(n);
+                if (cap != null) {
+                    o.put("connected", true);
+                    if (cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) o.put("type", "wifi");
+                    else if (cap.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) o.put("type", "cellular");
+                    else if (cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) o.put("type", "ethernet");
+                    else o.put("type", "other");
+                    o.put("metered", !cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
+                }
+            }
+            ok(cb, o.toString());
+        } catch (Throwable t) {
+            fail(cb, "读取网络状态失败");
+        }
+    }
+
+    private void systemInfo(String cb) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("sdk", Build.VERSION.SDK_INT);
+            o.put("release", Build.VERSION.RELEASE);
+            o.put("brand", Build.BRAND);
+            o.put("manufacturer", Build.MANUFACTURER);
+            o.put("model", Build.MODEL);
+            o.put("package", activity.getPackageName());
+            o.put("versionName", activity.getPackageManager()
+                    .getPackageInfo(activity.getPackageName(), 0).versionName);
+            PowerManager pm = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+            o.put("powerSave", pm != null && pm.isPowerSaveMode());
+            ok(cb, o.toString());
+        } catch (Throwable t) {
+            fail(cb, "读取系统信息失败");
+        }
+    }
+
+    private void setPageStyle(JSONObject p) {
+        try {
+            int margin = Math.max(0, Math.min(64, p.optInt("margin", 0)));
+            String font = p.optString("fontFamily", "");
+            boolean contrast = p.optBoolean("contrast", false);
+            String css = "html{--qf-margin:" + margin + "px;}"
+                    + "body{padding-left:var(--qf-margin)!important;padding-right:var(--qf-margin)!important;}";
+            if (!font.isEmpty()) {
+                String safe = font.replace("\\", "").replace("'", "").replace("\"", "")
+                        .replace("<", "").replace(">", "").replace(";", "").replace("{", "").replace("}", "");
+                css += "body,body *{font-family:'" + safe + "',system-ui,sans-serif!important;}";
+            }
+            if (contrast) {
+                css += "html{filter:contrast(1.18) saturate(1.04)!important;}";
+            }
+            web.evaluateJavascript("(function(){try{var s=document.getElementById('qf-page-style');"
+                    + "if(s)s.remove();s=document.createElement('style');s.id='qf-page-style';"
+                    + "s.textContent=" + JSONObject.quote(css) + ";"
+                    + "(document.head||document.documentElement).appendChild(s);}catch(e){}})()", null);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void openBatterySettings() {
+        ui(() -> {
+            try {
+                Intent i = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                activity.startActivity(i);
+            } catch (Throwable t) {
+                try {
+                    activity.startActivity(new Intent(Settings.ACTION_SETTINGS));
+                } catch (Throwable ignored) {
+                }
+            }
+        });
     }
 
     private void location(String cb) {
@@ -1339,6 +1635,8 @@ public final class QfBridge {
         activity.askPermissions(perms, () -> ok(cb, "true"), () -> fail(cb, "权限被拒绝"));
     }
 
+    void resolve(String cb, boolean success, String data) { post(cb, success, data); }
+
     private void ok(String cb, String data) {
         post(cb, true, data);
     }
@@ -1360,6 +1658,7 @@ public final class QfBridge {
     }
 
     void release() {
+        try { if (tts != null) { tts.stop(); tts.shutdown(); tts = null; } } catch (Throwable ignored) {}
         try {
             if (recorder != null) recorder.release();
         } catch (Throwable ignored) {

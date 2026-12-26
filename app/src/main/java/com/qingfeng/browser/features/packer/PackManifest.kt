@@ -67,6 +67,9 @@ internal object PackManifest {
         if (config.downloads) perms += "android.permission.REQUEST_INSTALL_PACKAGES"
         // FileProvider / WebView 必需项
         perms += "android.permission.WAKE_LOCK"
+        // 通知震动、生物识别属于普通权限，不弹运行时授权；缺失会导致桥接口存在但不生效。
+        perms += "android.permission.VIBRATE"
+        perms += "android.permission.USE_BIOMETRIC"
 
         val children = mutableListOf<Element>()
         children += Element(

@@ -49,6 +49,31 @@
     openSettings: function () { return call('openSettings', {}); },
     openUrl: function (url) { return call('openUrl', { url: String(url || '') }); },
     notify: function (title, body, tag) { return call('notify', { title: String(title || ''), body: String(body || ''), tag: String(tag || '') }); },
+    sendAgentNotification: function (opts) {
+      opts = opts || {};
+      return call('sendAgentNotification', opts);
+    },
+    updateNotification: function (opts) {
+      opts = opts || {};
+      return call('updateNotification', opts);
+    },
+    cancelNotification: function (tag) { return call('cancelNotification', { tag: String(tag || '') }); },
+    setBadge: function (count) { return call('setBadge', { count: Number(count) || 0 }); },
+    requestNotificationPermission: function () { return call('requestNotificationPermission', {}); },
+    tts: function (text, opts) { return call('tts', { text: String(text == null ? '' : text), rate: (opts && opts.rate) || 1, pitch: (opts && opts.pitch) || 1 }); },
+    stopTts: function () { return call('stopTts', {}); },
+    copyText: function (text) { return call('clipboardSet', { text: String(text == null ? '' : text) }); },
+    copyCurrentUrl: function () { return call('copyCurrentUrl', {}); },
+    getSharedContent: function () { return call('getSharedContent', {}); },
+    network: function () { return call('network', {}); },
+    mediaState: function (state) { return call('mediaState', state || {}); },
+    mediaStop: function () { return call('mediaStop', {}); },
+    biometricAuth: function (reason) { return call('biometricAuth', { reason: String(reason || '验证身份') }); },
+    screenshot: function () { return call('screenshot', {}); },
+    setPageStyle: function (style) { return call('setPageStyle', style || {}); },
+    setKeepScreenOn: function (on) { return call('setKeepScreenOn', { on: !!on }); },
+    openBatterySettings: function () { return call('openBatterySettings', {}); },
+    systemInfo: function () { return call('systemInfo', {}); },
     getLocation: function () { return call('getLocation', {}); },
     pickImage: function () { return call('pickImage', {}); },
     takePhoto: function () { return call('takePhoto', {}); },
@@ -219,5 +244,6 @@
   window.QfBridge = Qf;
   window.CatNative = Qf;
   window.QfNativeBridge = Qf;
+  if (!window.androidBridge) window.androidBridge = Qf;
   window.dispatchEvent(new Event('qfbridge'));
 })();

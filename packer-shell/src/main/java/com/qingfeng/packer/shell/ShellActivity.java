@@ -6,8 +6,19 @@ import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.hardware.biometrics.BiometricPrompt;
+import android.os.CancellationSignal;
+import android.telephony.PhoneStateListener;
+import android.telephony.TelephonyManager;
 import android.appwidget.AppWidgetManager;
 import android.content.Context;
 import android.content.ComponentName;
@@ -52,6 +63,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.IOException;
+import java.security.MessageDigest;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.zip.ZipEntry;
@@ -77,6 +89,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.core.view.ViewCompat;
@@ -91,6 +104,7 @@ import org.json.JSONTokener;
 import java.io.File;
 import java.io.InputStream;
 import java.io.IOException;
+import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -128,6 +142,16 @@ public class ShellActivity extends Activity {
     private static final String ACTION_CANCEL_DOC_DOWNLOAD = "com.qingfeng.packer.shell.CANCEL_DOC_DOWNLOAD";
     private static final String ACTION_DELETE_DOC = "com.qingfeng.packer.shell.DELETE_DOC";
     private static final int REQ_DL_DOC = 9101;
+    static final String ACTION_NOTIFY_OPEN = "com.qingfeng.packer.shell.NOTIFY_OPEN";
+    static final String ACTION_NOTIFY_ACTION = "com.qingfeng.packer.shell.NOTIFY_ACTION";
+    static final String ACTION_MEDIA_TOGGLE = "com.qingfeng.packer.shell.MEDIA_TOGGLE";
+    static final String ACTION_MEDIA_PREV = "com.qingfeng.packer.shell.MEDIA_PREV";
+    static final String ACTION_MEDIA_NEXT = "com.qingfeng.packer.shell.MEDIA_NEXT";
+    static final String EXTRA_NOTIFY_URL = "qf_notify_url";
+    static final String EXTRA_NOTIFY_TAG = "qf_notify_tag";
+    static final String EXTRA_NOTIFY_ACTION = "qf_notify_action";
+    private static final int NOTIFY_BADGE_ID = 999999;
+    private static final int REQ_BIOMETRIC = 9401;
     private final Map<Long, String> downloadNames = new HashMap<>();
     private BroadcastReceiver downloadReceiver;
     private LinearLayout dlPanel;
@@ -151,6 +175,17 @@ public class ShellActivity extends Activity {
     private final List<QfBridge> bridges = new ArrayList<>();
     private final Set<WebView> erroredPages = Collections.newSetFromMap(new WeakHashMap<>());
     private final Set<WebView> offlineFallbackDone = Collections.newSetFromMap(new WeakHashMap<>());
+    private View inAppNotice;
+    private Runnable inAppNoticeHide;
+    private int badgeCount;
+    private String sharedContent = "";
+    private MediaSession mediaSession;
+    private boolean mediaPlaying;
+    private String pendingBiometricCallback;
+    private AudioManager audioManager;
+    private AudioFocusRequest audioFocusRequest;
+    private PhoneStateListener phoneListener;
+    private boolean pausedForCall;
 
     /** 下拉刷新只允许“从页面顶部区域往下拉”；页面中部上下滑交给 WebView。
      *  原生 SwipeRefreshLayout 只问 canChildScrollUp，部分 WebView 对内部滚动返回 false，
@@ -213,6 +248,14 @@ public class ShellActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         cfg = QfConfig.load(getApplicationContext());
+        try {
+            Intent launch = getIntent();
+            if (launch != null && Intent.ACTION_SEND.equals(launch.getAction())) {
+                String text = launch.getStringExtra(Intent.EXTRA_TEXT);
+                if (!TextUtils.isEmpty(text)) sharedContent = text;
+            }
+        } catch (Throwable ignored) {
+        }
         shellPrefs = getSharedPreferences("qf_shell", MODE_PRIVATE);
         // 上一次离线内容为空已经自动降级到在线页面，之后启动直接走在线，
         // 不再每次都先加载空离线页再弹一次同样的提示。
@@ -237,6 +280,7 @@ public class ShellActivity extends Activity {
         buildUi();
         registerDownloadReceiver();
         ensureDownloadChannel();
+        registerPhoneListener();
         if (Build.VERSION.SDK_INT >= 33 && (cfg.downloads || cfg.notifications)
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             try { requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 9001); } catch (Throwable ignored) {}
@@ -318,6 +362,446 @@ public class ShellActivity extends Activity {
                 } catch (Throwable ignored) {}
             }, 320);
         } catch (Throwable ignored) {}
+    }
+
+    void showInAppNotice(String title, String body, String clickUrl, String tag, int progress) {
+        if (isFinishing() || root == null) return;
+        runOnUiThread(() -> {
+            try {
+                hideInAppNotice();
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setPadding(dp(16), dp(11), dp(10), dp(11));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(cfg.darkMode ? 0xFF1E293B : 0xFFFFFFFF);
+                bg.setCornerRadius(dp(16));
+                bg.setStroke(dp(1), cfg.themeColor);
+                card.setBackground(bg);
+                card.setElevation(dp(10));
+                TextView t = new TextView(this);
+                t.setText(title == null ? "" : title);
+                t.setTextColor(cfg.darkMode ? 0xFFF1F5F9 : 0xFF111827);
+                t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                t.setTypeface(Typeface.DEFAULT_BOLD);
+                t.setMaxLines(2);
+                card.addView(t, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                if (body != null && !body.trim().isEmpty()) {
+                    TextView b = new TextView(this);
+                    b.setText(body);
+                    b.setTextColor(cfg.darkMode ? 0xFFCBD5E1 : 0xFF475569);
+                    b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                    b.setMaxLines(3);
+                    b.setPadding(0, dp(3), 0, 0);
+                    card.addView(b, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                }
+                if (progress >= 0) {
+                    ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                    pb.setMax(100);
+                    pb.setProgress(Math.max(0, Math.min(100, progress)));
+                    pb.setProgressTintList(android.content.res.ColorStateList.valueOf(cfg.themeColor));
+                    LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(3));
+                    plp.topMargin = dp(7);
+                    card.addView(pb, plp);
+                }
+                TextView close = new TextView(this);
+                close.setText("关闭");
+                close.setTextColor(cfg.themeColor);
+                close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                close.setPadding(dp(10), dp(8), dp(8), dp(8));
+                close.setOnClickListener(v -> hideInAppNotice());
+                FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                clp.gravity = Gravity.END | Gravity.TOP;
+                card.addView(close, clp);
+                card.setOnClickListener(v -> {
+                    hideInAppNotice();
+                    if (clickUrl != null && !clickUrl.trim().isEmpty()) openNotificationUrl(clickUrl, tag);
+                });
+                inAppNotice = card;
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.gravity = Gravity.TOP;
+                lp.leftMargin = dp(10);
+                lp.rightMargin = dp(10);
+                lp.topMargin = dp(cfg.showProgress ? 8 : 8);
+                root.addView(card, lp);
+                inAppNoticeHide = () -> {
+                    if (inAppNotice == card) hideInAppNotice();
+                };
+                dlUiHandler.postDelayed(inAppNoticeHide, progress >= 0 && progress < 100 ? 15000 : 5000);
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    private void hideInAppNotice() {
+        try {
+            if (inAppNoticeHide != null) dlUiHandler.removeCallbacks(inAppNoticeHide);
+            inAppNoticeHide = null;
+            if (inAppNotice != null && inAppNotice.getParent() instanceof ViewGroup) {
+                ((ViewGroup) inAppNotice.getParent()).removeView(inAppNotice);
+            }
+            inAppNotice = null;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    void setBadge(int count) {
+        badgeCount = Math.max(0, count);
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (badgeCount == 0) {
+                nm.cancel(NOTIFY_BADGE_ID);
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+            Intent open = new Intent(this, ShellActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent pi = PendingIntent.getActivity(this, NOTIFY_BADGE_ID, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            NotificationCompat.Builder b = new NotificationCompat.Builder(this, ShellApp.CHANNEL_MESSAGE)
+                    .setSmallIcon(getApplicationInfo().icon)
+                    .setContentTitle(badgeCount + " 条未读消息")
+                    .setContentText(cfg.appName)
+                    .setNumber(badgeCount)
+                    .setSilent(true)
+                    .setOngoing(true)
+                    .setAutoCancel(false)
+                    .setContentIntent(pi);
+            nm.notify(NOTIFY_BADGE_ID, b.build());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    String getSharedContentJson() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("text", sharedContent == null ? "" : sharedContent);
+            o.put("hasText", sharedContent != null && !sharedContent.isEmpty());
+        } catch (Throwable ignored) {
+        }
+        return o.toString();
+    }
+
+    void updateMediaSession(JSONObject source) {
+        final JSONObject payload = source == null ? new JSONObject() : source;
+        runOnUiThread(() -> {
+            try {
+                JSONObject p = payload;
+                if (mediaSession == null) {
+                    mediaSession = new MediaSession(this, "QingFengMedia");
+                    mediaSession.setCallback(new MediaSession.Callback() {
+                        @Override public void onPlay() { sendMediaCommand("play"); }
+                        @Override public void onPause() { sendMediaCommand("pause"); }
+                        @Override public void onStop() { sendMediaCommand("stop"); }
+                        @Override public void onSeekTo(long pos) { sendMediaCommand("seek:" + pos); }
+                        @Override public void onSkipToNext() { sendMediaCommand("next"); }
+                        @Override public void onSkipToPrevious() { sendMediaCommand("prev"); }
+                    });
+                    mediaSession.setActive(true);
+                }
+                String title = p.optString("title", cfg.appName);
+                String artist = p.optString("artist", "");
+                String album = p.optString("album", "");
+                long duration = p.optLong("duration", 0L);
+                long position = p.optLong("position", 0L);
+                boolean playing = p.optBoolean("playing", false);
+                mediaPlaying = playing;
+                MediaMetadata.Builder md = new MediaMetadata.Builder()
+                        .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                        .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                        .putString(MediaMetadata.METADATA_KEY_ALBUM, album);
+                if (duration > 0) md.putLong(MediaMetadata.METADATA_KEY_DURATION, duration);
+                mediaSession.setMetadata(md.build());
+                int state = playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
+                mediaSession.setPlaybackState(new PlaybackState.Builder()
+                        .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                                | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP
+                                | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_SKIP_TO_NEXT
+                                | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+                        .setState(state, Math.max(0, position), playing ? 1.0f : 0f)
+                        .build());
+                showMediaNotification(title, artist, playing);
+                if (playing) requestAudioFocus(); else abandonAudioFocus();
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    private void showMediaNotification(String title, String artist, boolean playing) {
+        try {
+            Intent open = new Intent(this, ShellActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent pi = PendingIntent.getActivity(this, 770001, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Intent toggle = new Intent(this, ShellActivity.class)
+                    .setAction(ACTION_MEDIA_TOGGLE)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent tpi = PendingIntent.getActivity(this, 770002, toggle,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification.Builder b;
+            if (Build.VERSION.SDK_INT >= 26) b = new Notification.Builder(this, ShellApp.CHANNEL_MEDIA);
+            else b = new Notification.Builder(this);
+            b.setSmallIcon(getApplicationInfo().icon)
+                    .setContentTitle(title == null ? cfg.appName : title)
+                    .setContentText(artist == null ? "" : artist)
+                    .setContentIntent(pi)
+                    .setOnlyAlertOnce(true)
+                    .setOngoing(playing)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .addAction(new Notification.Action.Builder(
+                            Icon.createWithResource(this, playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play),
+                            playing ? "暂停" : "播放", tpi).build());
+            if (mediaSession != null) {
+                b.setStyle(new Notification.MediaStyle()
+                        .setMediaSession(mediaSession.getSessionToken())
+                        .setShowActionsInCompactView(0));
+            }
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(770001, b.build());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void sendMediaCommand(String command) {
+        try {
+            Page p = pages.get(current);
+            if (p != null && p.web != null) {
+                p.web.evaluateJavascript("(function(){try{if(window.__qfMediaCommand)window.__qfMediaCommand("
+                        + JSONObject.quote(command) + ");}catch(e){}})()", null);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void requestAudioFocus() {
+        try {
+            if (audioManager == null) audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (audioManager == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (audioFocusRequest == null) {
+                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                            .setAudioAttributes(new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                            .setOnAudioFocusChangeListener(change -> {
+                                if (change == AudioManager.AUDIOFOCUS_LOSS
+                                        || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                                    pausedForCall = mediaPlaying;
+                                    sendMediaCommand("pause");
+                                } else if (change == AudioManager.AUDIOFOCUS_GAIN && pausedForCall) {
+                                    pausedForCall = false;
+                                    sendMediaCommand("play");
+                                }
+                            }).build();
+                }
+                audioManager.requestAudioFocus(audioFocusRequest);
+            } else {
+                audioManager.requestAudioFocus(change -> {
+                    if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                        sendMediaCommand("pause");
+                    }
+                }, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void abandonAudioFocus() {
+        try {
+            if (audioManager == null) return;
+            if (Build.VERSION.SDK_INT >= 26 && audioFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest(audioFocusRequest);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    void clearMediaSession() {
+        runOnUiThread(() -> {
+            try {
+                if (mediaSession != null) {
+                    mediaSession.setActive(false);
+                    mediaSession.release();
+                    mediaSession = null;
+                }
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.cancel(770001);
+                abandonAudioFocus();
+                mediaPlaying = false;
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    void biometricAuth(String reason, String callbackId) {
+        pendingBiometricCallback = callbackId;
+        if (Build.VERSION.SDK_INT >= 28) {
+            try {
+                CancellationSignal cs = new CancellationSignal();
+                BiometricPrompt bp = new BiometricPrompt.Builder(this)
+                        .setTitle("青枫安全验证")
+                        .setSubtitle(reason == null ? "验证身份" : reason)
+                        .setNegativeButton("取消", getMainExecutor(), (d, w) -> resolveBiometric(false, "用户取消"))
+                        .build();
+                bp.authenticate(cs, getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+                    @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        resolveBiometric(true, "ok");
+                    }
+                    @Override public void onAuthenticationError(int code, CharSequence msg) {
+                        resolveBiometric(false, msg == null ? "验证失败" : msg.toString());
+                    }
+                    @Override public void onAuthenticationFailed() {
+                        // 保留对话框，等待用户重试；不立即回调失败。
+                    }
+                });
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            Intent i = km == null ? null : km.createConfirmDeviceCredentialIntent("青枫安全验证", reason);
+            if (i != null) {
+                startActivityForResult(i, REQ_BIOMETRIC);
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        resolveBiometric(false, "设备不支持生物识别");
+    }
+
+    private void resolveBiometric(boolean success, String message) {
+        String cb = pendingBiometricCallback;
+        pendingBiometricCallback = null;
+        if (bridge != null) bridge.resolve(cb, success, success ? "true" : JSONObject.quote(message));
+    }
+
+    void captureScreenshot(String callbackId) {
+        runOnUiThread(() -> {
+            try {
+                Page p = pages.get(current);
+                if (p == null || p.web == null) throw new RuntimeException("没有页面");
+                final WebView w = p.web;
+                if (Build.VERSION.SDK_INT >= 26) {
+                    // PixelCopy 不能直接抓 WebView；先抓整个窗口，再按 WebView 在窗口中的位置裁剪。
+                    Window win = getWindow();
+                    View decor = win.getDecorView();
+                    int ww = Math.max(1, decor.getWidth());
+                    int wh = Math.max(1, decor.getHeight());
+                    Bitmap full = Bitmap.createBitmap(ww, wh, Bitmap.Config.ARGB_8888);
+                    int[] loc = new int[2];
+                    w.getLocationInWindow(loc);
+                    android.view.PixelCopy.request(win, full, copyResult -> {
+                        if (copyResult != android.view.PixelCopy.SUCCESS) {
+                            resolveShot(callbackId, false, "截图失败");
+                            return;
+                        }
+                        try {
+                            int x = Math.max(0, loc[0]);
+                            int y = Math.max(0, loc[1]);
+                            int cw = Math.min(full.getWidth() - x, w.getWidth());
+                            int ch = Math.min(full.getHeight() - y, w.getHeight());
+                            if (cw <= 0 || ch <= 0) throw new RuntimeException("bad crop");
+                            Bitmap crop = Bitmap.createBitmap(full, x, y, cw, ch);
+                            saveScreenshot(crop, callbackId);
+                        } catch (Throwable t) {
+                            saveScreenshot(full, callbackId);
+                        }
+                    }, new Handler(Looper.getMainLooper()));
+                } else {
+                    Bitmap bmp = Bitmap.createBitmap(Math.max(1, w.getWidth()), Math.max(1, w.getHeight()), Bitmap.Config.ARGB_8888);
+                    android.graphics.Canvas c = new android.graphics.Canvas(bmp);
+                    w.draw(c);
+                    saveScreenshot(bmp, callbackId);
+                }
+            } catch (Throwable t) {
+                resolveShot(callbackId, false, "截图失败");
+            }
+        });
+    }
+
+    private void saveScreenshot(Bitmap bmp, String callbackId) {
+        try {
+            File dir = new File(getCacheDir(), "shots");
+            if (!dir.exists()) dir.mkdirs();
+            File f = new File(dir, "qf-shot-" + System.currentTimeMillis() + ".png");
+            FileOutputStream out = new FileOutputStream(f);
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out);
+            out.close();
+            resolveShot(callbackId, true, f.getAbsolutePath());
+        } catch (Throwable t) {
+            resolveShot(callbackId, false, "保存截图失败");
+        }
+    }
+
+    private void resolveShot(String cb, boolean ok, String data) {
+        if (bridge != null) bridge.resolve(cb, ok, ok ? JSONObject.quote(data) : JSONObject.quote(data));
+    }
+
+    void setKeepScreenOnFlag(boolean on) {
+        try {
+            if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void registerPhoneListener() {
+        try {
+            if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return;
+            TelephonyManager tm = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
+            if (tm == null) return;
+            phoneListener = new PhoneStateListener() {
+                @Override public void onCallStateChanged(int state, String number) {
+                    if (state == TelephonyManager.CALL_STATE_RINGING || state == TelephonyManager.CALL_STATE_OFFHOOK) {
+                        if (mediaPlaying) {
+                            pausedForCall = true;
+                            sendMediaCommand("pause");
+                        }
+                    } else if (state == TelephonyManager.CALL_STATE_IDLE && pausedForCall) {
+                        pausedForCall = false;
+                        sendMediaCommand("play");
+                    }
+                }
+            };
+            tm.listen(phoneListener, PhoneStateListener.LISTEN_CALL_STATE);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    void openNotificationUrl(String url, String tag) {
+        if (url == null || url.trim().isEmpty()) return;
+        try {
+            Uri u = Uri.parse(url);
+            String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase();
+            if (scheme.isEmpty()) {
+                Page p = pages.get(current);
+                if (p != null && p.web != null) p.web.loadUrl(url);
+                return;
+            }
+            if ("http".equals(scheme) || "https".equals(scheme)) {
+                Page p = pages.get(current);
+                if (p != null && p.web != null) {
+                    p.url = url;
+                    p.web.loadUrl(url);
+                }
+            } else if (scheme.equals("intent")) {
+                Intent i = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            } else {
+                startActivity(new Intent(Intent.ACTION_VIEW, u));
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private void applyWindow() {
@@ -458,6 +942,16 @@ public class ShellActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
         applyContentInsets();
+        if (cfg.backState && !cfg.offline && !pages.isEmpty() && shellPrefs != null) {
+            String last = shellPrefs.getString("last_url", "");
+            if (!TextUtils.isEmpty(last)) {
+                Uri u = Uri.parse(last);
+                String sc = u.getScheme() == null ? "" : u.getScheme().toLowerCase();
+                if ("http".equals(sc) || "https".equals(sc)) {
+                    pages.get(0).url = last;
+                }
+            }
+        }
         // Activity 还未 attach 时部分机型会忽略 hide()，布局完成后再应用一次系统栏状态。
         getWindow().getDecorView().post(this::applyWindow);
         select(0, true);
@@ -865,6 +1359,11 @@ public class ShellActivity extends Activity {
                 Toast.makeText(ShellActivity.this, "已阻止跳转电话/短信", Toast.LENGTH_SHORT).show();
                 return true;
             }
+            // 页面内部的轻量协议：myapp://open?url=...、myapp://close、myapp://share?text=...
+            // 不注册系统 scheme，避免多个打包应用抢同一个 myapp://。
+            if (scheme.equals("myapp") || scheme.equals("qfapp")) {
+                if (handleQfScheme(uri)) return true;
+            }
             // 其它外部 App（taobao://、weixin://、alipays://、market://、自定义 scheme 等）
             // 只要确实是用户刚点的，就允许唤起；自动跳转仍然拦截。
             if (System.currentTimeMillis() - lastUserGestureAt > 1500L) {
@@ -896,6 +1395,56 @@ public class ShellActivity extends Activity {
             return true;
         }
 
+        private boolean handleQfScheme(Uri uri) {
+            try {
+                String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(java.util.Locale.US);
+                String path = uri.getPath() == null ? "" : uri.getPath();
+                String action = host.isEmpty() ? path.replace("/", "") : host;
+                if ("open".equals(action) || "webview".equals(action) || "route".equals(action)) {
+                    String target = uri.getQueryParameter("url");
+                    if (TextUtils.isEmpty(target)) target = uri.getQueryParameter("path");
+                    if (!TextUtils.isEmpty(target)) {
+                        Uri u = Uri.parse(target);
+                        String sc = u.getScheme() == null ? "" : u.getScheme().toLowerCase();
+                        if ("http".equals(sc) || "https".equals(sc)) {
+                            Page p = pages.get(current);
+                            if (p != null && p.web != null) {
+                                p.url = target;
+                                p.web.loadUrl(target);
+                            }
+                            return true;
+                        }
+                    }
+                    Toast.makeText(ShellActivity.this, "链接无效", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                if ("close".equals(action) || "exit".equals(action)) { finish(); return true; }
+                if ("back".equals(action)) { onBackPressed(); return true; }
+                if ("toast".equals(action)) {
+                    String text = uri.getQueryParameter("text");
+                    Toast.makeText(ShellActivity.this, text == null ? "" : text, Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                if ("share".equals(action)) {
+                    String text = uri.getQueryParameter("text");
+                    if (TextUtils.isEmpty(text)) text = uri.getQueryParameter("url");
+                    Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_TEXT, text == null ? "" : text);
+                    startActivity(Intent.createChooser(send, "分享"));
+                    return true;
+                }
+                if ("browser".equals(action)) {
+                    String target = uri.getQueryParameter("url");
+                    if (!TextUtils.isEmpty(target)) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(target)));
+                    return true;
+                }
+                Toast.makeText(ShellActivity.this, "未知的 myapp:// 动作", Toast.LENGTH_SHORT).show();
+                return true;
+            } catch (Throwable t) {
+                return false;
+            }
+        }
+
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             Page p = pageOf(view);
@@ -924,6 +1473,12 @@ public class ShellActivity extends Activity {
             if (view == pages.get(current).web) dismissSplash();
             if (pages.get(current).refresh.isRefreshing()) pages.get(current).refresh.setRefreshing(false);
             readThemeColor(view);
+            try {
+                if (cfg.backState && !cfg.offline && url != null && !url.startsWith("file:")) {
+                    shellPrefs.edit().putString("last_url", url).apply();
+                }
+            } catch (Throwable ignored) {
+            }
             restoreScroll(finishedPage);
             if (cfg.offline && view == pages.get(current).web && view.getUrl() != null
                     && view.getUrl().startsWith("file:") && offlineFallbackDone.add(view)) {
@@ -1288,10 +1843,14 @@ public class ShellActivity extends Activity {
         if (TextUtils.isEmpty(name)) name = "下载文件";
         if (status != DownloadManager.STATUS_SUCCESSFUL) {
             finishDownloadPanel("下载失败  " + name);
+            postFailedNotification(name);
             return;
         }
         finishDownloadPanel("下载完成  " + name);
         String path = pathFromUri(TextUtils.isEmpty(local) ? null : Uri.parse(local));
+        Uri checksumUri = null;
+        try { checksumUri = dm.getUriForDownloadedFile(id); } catch (Throwable ignored) {}
+        if (checksumUri != null || !TextUtils.isEmpty(path)) showChecksum(name, checksumUri, path);
         Uri target = null;
         try { target = dm.getUriForDownloadedFile(id); } catch (Throwable ignored) {}
         if (target == null && !TextUtils.isEmpty(path)) target = apkUri(path);
@@ -1424,11 +1983,62 @@ public class ShellActivity extends Activity {
 
     private void showDocDone(long nid, Uri target, String name, String mime, String path) {
         finishDownloadPanel("下载完成  " + name);
+        showChecksum(name, target, path);
         Intent del = new Intent(this, ShellActivity.class).setAction(ACTION_DELETE_DOC)
                 .putExtra("doc_uri", target == null ? "" : target.toString()).putExtra("doc_id", nid)
                 .putExtra("doc_path", path == null ? "" : path)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         runOnUiThread(() -> postDownloadDone(nid, name, target, mime, path, del));
+    }
+
+    private void postFailedNotification(String name) {
+        try {
+            if (!canPostNotifications()) return;
+            ensureDownloadChannel();
+            Intent open = new Intent(this, ShellActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent pi = PendingIntent.getActivity(this, 880001, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(this, CH_DOWNLOAD_DONE) : new Notification.Builder(this);
+            b.setSmallIcon(android.R.drawable.stat_notify_error)
+                    .setContentTitle("下载失败")
+                    .setContentText(name == null ? "文件未能下载" : name)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi);
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(880001, b.build());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void showChecksum(String name, Uri uri, String path) {
+        new Thread(() -> {
+            String md5 = null;
+            InputStream in = null;
+            try {
+                if (uri != null) in = getContentResolver().openInputStream(uri);
+                else if (!TextUtils.isEmpty(path)) in = new java.io.FileInputStream(path);
+                if (in == null) return;
+                MessageDigest md = MessageDigest.getInstance("MD5");
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+                byte[] d = md.digest();
+                StringBuilder sb = new StringBuilder();
+                for (byte x : d) sb.append(String.format(java.util.Locale.US, "%02x", x));
+                md5 = sb.toString();
+            } catch (Throwable ignored) {
+            } finally {
+                try { if (in != null) in.close(); } catch (Throwable ignored) {}
+            }
+            if (md5 == null) return;
+            final String value = md5;
+            runOnUiThread(() -> {
+                finishDownloadPanel("下载完成  " + name + "\nMD5  " + value);
+                Toast.makeText(this, "MD5 " + value, Toast.LENGTH_LONG).show();
+            });
+        }, "qf-md5").start();
     }
 
     /**
@@ -1658,8 +2268,103 @@ public class ShellActivity extends Activity {
                 downloadBlobInPage(url, contentDisposition, mimetype);
                 return;
             }
-            ensureNotificationPermission(() ->
-                    startDownloadUrl(url, userAgent, contentDisposition, mimetype));
+            ensureNotificationPermission(() -> {
+                if (contentLength < 0 || contentLength > 3L * 1024 * 1024) {
+                    confirmMeteredDownload(() -> startDownloadUrl(url, userAgent, contentDisposition, mimetype));
+                } else {
+                    startDownloadUrl(url, userAgent, contentDisposition, mimetype);
+                }
+            });
+        }
+    }
+
+    /** 服务器经常返回 text/html 或 octet-stream，导致 APK/压缩包被当成网页。
+     *  这里只修正在下载场景下明显错误的 MIME，正常类型保持原样。 */
+    private String fixedMime(String url, String disposition, String mime, String name) {
+        String m = mime == null ? "" : mime.trim().toLowerCase(java.util.Locale.US);
+        boolean weak = m.isEmpty() || m.equals("application/octet-stream")
+                || m.equals("text/html") || m.equals("text/plain") || m.equals("binary/octet-stream");
+        if (!weak) return mime;
+        String lower = (name == null ? "" : name).toLowerCase(java.util.Locale.US);
+        int cut = lower.indexOf('?');
+        if (cut >= 0) lower = lower.substring(0, cut);
+        int hash = lower.indexOf('#');
+        if (hash >= 0) lower = lower.substring(0, hash);
+        String ext = "";
+        int dot = lower.lastIndexOf('.');
+        if (dot >= 0 && dot < lower.length() - 1) ext = lower.substring(dot + 1);
+        if (ext.isEmpty()) {
+            try {
+                String p = Uri.parse(url).getLastPathSegment();
+                if (p != null) {
+                    int d = p.lastIndexOf('.');
+                    if (d >= 0) ext = p.substring(d + 1).toLowerCase(java.util.Locale.US);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        switch (ext) {
+            case "apk": return "application/vnd.android.package-archive";
+            case "zip": return "application/zip";
+            case "rar": return "application/x-rar-compressed";
+            case "7z": return "application/x-7z-compressed";
+            case "pdf": return "application/pdf";
+            case "mp4": return "video/mp4";
+            case "m4v": return "video/mp4";
+            case "webm": return "video/webm";
+            case "mkv": return "video/x-matroska";
+            case "mp3": return "audio/mpeg";
+            case "m4a": return "audio/mp4";
+            case "wav": return "audio/wav";
+            case "ogg": return "audio/ogg";
+            case "jpg": case "jpeg": return "image/jpeg";
+            case "png": return "image/png";
+            case "gif": return "image/gif";
+            case "webp": return "image/webp";
+            case "svg": return "image/svg+xml";
+            case "txt": return "text/plain";
+            case "json": return "application/json";
+            case "csv": return "text/csv";
+            case "doc": return "application/msword";
+            case "docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            case "xls": return "application/vnd.ms-excel";
+            case "xlsx": return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            case "ppt": return "application/vnd.ms-powerpoint";
+            case "pptx": return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+            case "epub": return "application/epub+zip";
+            default:
+                String byName = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+                return byName == null ? "application/octet-stream" : byName;
+        }
+    }
+
+    private boolean isMeteredNetwork() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            android.net.Network n = cm.getActiveNetwork();
+            android.net.NetworkCapabilities cap = cm.getNetworkCapabilities(n);
+            return cap != null && !cap.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void confirmMeteredDownload(Runnable proceed) {
+        if (!isMeteredNetwork()) {
+            proceed.run();
+            return;
+        }
+        try {
+            new AlertDialog.Builder(this)
+                    .setTitle("正在使用移动数据")
+                    .setMessage("当前下载可能消耗较多流量，是否继续？")
+                    .setPositiveButton("继续下载", (d, w) -> proceed.run())
+                    .setNegativeButton("取消", null)
+                    .show();
+        } catch (Throwable ignored) {
+            proceed.run();
         }
     }
 
@@ -1683,6 +2388,7 @@ public class ShellActivity extends Activity {
 
     private void startDownloadUrl(String url, String userAgent, String contentDisposition, String mimetype) {
         String guessed = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimetype);
+        mimetype = fixedMime(url, contentDisposition, mimetype, guessed);
         if ("ask".equals(cfg.downloadLocation)) {
             // “每次选择”：先让用户选保存位置（可落到任意 SAF 目录/网盘/自定义文件夹），
             // 再自己流式下载到该 URI；DownloadManager 不支持 content:// 目标。
@@ -1782,13 +2488,18 @@ public class ShellActivity extends Activity {
             env.put("scrollMemory", cfg.scrollMemory);
             String prefix = "window.QF_CONFIG=" + env + ";";
             w.evaluateJavascript(prefix + "\n" + js, null);
+            try {
+                String enhance = QfConfig.readAsset(this, "qf/qf-enhance.js");
+                if (!TextUtils.isEmpty(enhance)) w.evaluateJavascript(enhance, null);
+            } catch (Throwable ignored) {
+            }
             if (cfg.notifications && cfg.notificationBridge) {
                 // 把网页 Notification / PWA showNotification 接到本地系统通知。
                 // 注意：只覆盖页面上下文；Service Worker 内部由浏览器直接处理的推送通知
                 // 需要网页自己触发或推送服务，纯 WebView 无服务器无法代理远端 push。
                 w.evaluateJavascript("(function(){if(window.__qfNotifyShim)return;window.__qfNotifyShim=1;"
                         + "function qfShow(title,opts){opts=opts||{};"
-                        + "try{window.Qf.notify(String(title||''),String(opts.body||''),String(opts.tag||''));}catch(e){}}"
+                        + "try{window.Qf.sendAgentNotification({title:String(title||''),body:String(opts.body||''),tag:String(opts.tag||''),channel:'web',clickUrl:String((opts.data&&(opts.data.url||opts.data.clickUrl))||''),priority:'default'});}catch(e){}}"
                         + "function QfNotification(title,opts){opts=opts||{};this.title=String(title||'');"
                         + "this.body=String(opts.body||'');this.tag=String(opts.tag||'');this.close=function(){};qfShow(title,opts);}"
                         + "QfNotification.permission='granted';"
@@ -2105,6 +2816,10 @@ public class ShellActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_BIOMETRIC) {
+            resolveBiometric(resultCode == RESULT_OK, resultCode == RESULT_OK ? "ok" : "用户取消");
+            return;
+        }
         if (requestCode == REQ_DL_DOC) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null && pendingDocUrl != null) {
                 Uri target = data.getData();
@@ -2183,6 +2898,38 @@ public class ShellActivity extends Activity {
         super.onNewIntent(intent);
         if (intent == null) return;
         String action = intent.getAction() == null ? "" : intent.getAction();
+        if (ACTION_NOTIFY_OPEN.equals(action)) {
+            openNotificationUrl(intent.getStringExtra(EXTRA_NOTIFY_URL), intent.getStringExtra(EXTRA_NOTIFY_TAG));
+            return;
+        }
+        if (ACTION_NOTIFY_ACTION.equals(action)) {
+            String tag = intent.getStringExtra(EXTRA_NOTIFY_TAG);
+            String act = intent.getStringExtra(EXTRA_NOTIFY_ACTION);
+            if ("close".equals(act) || "delete".equals(act)) {
+                try {
+                    NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                    if (nm != null && tag != null) {
+                        nm.cancel(900000 + Math.abs(tag.hashCode() % 90000));
+                    }
+                } catch (Throwable ignored) {
+                }
+                return;
+            }
+            openNotificationUrl(intent.getStringExtra(EXTRA_NOTIFY_URL), tag);
+            return;
+        }
+        if (ACTION_MEDIA_TOGGLE.equals(action)) {
+            sendMediaCommand(mediaPlaying ? "pause" : "play");
+            return;
+        }
+        if (ACTION_MEDIA_PREV.equals(action)) {
+            sendMediaCommand("prev");
+            return;
+        }
+        if (ACTION_MEDIA_NEXT.equals(action)) {
+            sendMediaCommand("next");
+            return;
+        }
         if (ACTION_DELETE_DOC.equals(action)) {
             String uriText = intent.getStringExtra("doc_uri");
             String docPath = intent.getStringExtra("doc_path");
@@ -2228,6 +2975,7 @@ public class ShellActivity extends Activity {
             if (!cfg.receiveShare) return;
             String text = intent.getStringExtra(Intent.EXTRA_TEXT);
             if (!TextUtils.isEmpty(text)) {
+                sharedContent = text;
                 java.util.regex.Matcher m = java.util.regex.Pattern.compile("https?://[^\\s]+")
                         .matcher(text);
                 if (m.find()) target = m.group();
@@ -2261,6 +3009,12 @@ public class ShellActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        clearMediaSession();
+        try {
+            TelephonyManager tm = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
+            if (tm != null && phoneListener != null) tm.listen(phoneListener, PhoneStateListener.LISTEN_NONE);
+        } catch (Throwable ignored) {
+        }
         if (downloadReceiver != null) {
             try { unregisterReceiver(downloadReceiver); } catch (Throwable ignored) {}
             downloadReceiver = null;
