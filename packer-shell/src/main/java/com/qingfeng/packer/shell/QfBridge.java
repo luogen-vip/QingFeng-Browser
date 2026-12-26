@@ -131,7 +131,8 @@ public final class QfBridge {
                 ok(callbackId, "true");
                 break;
             case "notify":
-                notifyWeb(p.optString("title", activity.getTitle().toString()), p.optString("body", ""), callbackId);
+                notifyWeb(p.optString("title", activity.getTitle().toString()), p.optString("body", ""),
+                        p.optString("tag", ""), callbackId);
                 break;
             case "getLocation":
                 location(callbackId);
@@ -352,7 +353,7 @@ public final class QfBridge {
         });
     }
 
-    private void notifyWeb(String title, String body, String cb) {
+    private void notifyWeb(String title, String body, String tag, String cb) {
         Runnable show = () -> {
             try {
                 Intent open = new Intent(activity, ShellActivity.class)
@@ -367,7 +368,9 @@ public final class QfBridge {
                         .setContentIntent(pi)
                         .setAutoCancel(true);
                 NotificationManager nm = (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
-                if (nm != null) nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), b.build());
+                int nid = TextUtils.isEmpty(tag) ? (int) (System.currentTimeMillis() & 0x7fffffff)
+                        : Math.abs(tag.hashCode() % 100000) + 800000;
+                if (nm != null) nm.notify(nid, b.build());
                 ok(cb, "true");
             } catch (Throwable t) {
                 fail(cb, "发送通知失败");
@@ -528,9 +531,12 @@ public final class QfBridge {
             if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null
                     || pendingSaveBytes == null) {
                 pendingSaveBytes = null;
+                activity.finishDownloadPanel("已取消保存");
                 fail(cb, "已取消保存");
                 return;
             }
+            String savedName = pendingSaveName == null ? "" : pendingSaveName;
+            String savedMime = pendingSaveMime == null ? "" : pendingSaveMime;
             try (OutputStream os = activity.getContentResolver().openOutputStream(data.getData())) {
                 if (os == null) throw new IOException("无法写入");
                 os.write(pendingSaveBytes);
@@ -543,8 +549,9 @@ public final class QfBridge {
             try {
                 JSONObject o = new JSONObject();
                 o.put("uri", data.getData().toString());
-                o.put("name", pendingSaveName == null ? "" : pendingSaveName);
-                o.put("mime", pendingSaveMime == null ? "" : pendingSaveMime);
+                o.put("name", savedName);
+                o.put("mime", savedMime);
+                activity.notifySavedFile(savedName, data.getData(), savedMime, "");
                 ok(cb, o.toString());
             } catch (Throwable t) {
                 fail(cb, "保存成功但返回信息失败");
@@ -661,6 +668,7 @@ public final class QfBridge {
                 ? "QF_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".bin"
                 : name.trim().replace('/', '_').replace('\\', '_');
         String type = TextUtils.isEmpty(mime) ? "application/octet-stream" : mime;
+        activity.showDownloadPanel("正在保存  " + fileName);
         if ("ask".equals(activity.downloadLocation())) {
             pendingSaveBytes = bytes;
             pendingSaveName = fileName;
@@ -673,6 +681,7 @@ public final class QfBridge {
             return;
         }
         Runnable save = () -> {
+            String fPath = "";
             try {
                 Uri out;
                 if ("app".equals(activity.downloadLocation())) {
@@ -681,6 +690,7 @@ public final class QfBridge {
                     File f = new File(dir, fileName);
                     try (FileOutputStream os = new FileOutputStream(f)) { os.write(bytes); }
                     out = Uri.fromFile(f);
+                    fPath = f.getAbsolutePath();
                 } else if (Build.VERSION.SDK_INT >= 29) {
                     ContentValues v = new ContentValues();
                     v.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
@@ -693,12 +703,14 @@ public final class QfBridge {
                     v.clear();
                     v.put(MediaStore.Downloads.IS_PENDING, 0);
                     cr.update(out, v, null, null);
+                    fPath = activity.pathFromUri(out);
                 } else {
                     File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "QingFeng");
                     if (!dir.exists()) dir.mkdirs();
                     File f = new File(dir, fileName);
                     try (FileOutputStream os = new FileOutputStream(f)) { os.write(bytes); }
                     out = Uri.fromFile(f);
+                    fPath = f.getAbsolutePath();
                     activity.sendBroadcast(new Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, out));
                 }
                 JSONObject o = new JSONObject();
@@ -706,6 +718,8 @@ public final class QfBridge {
                 o.put("name", fileName);
                 o.put("size", bytes.length);
                 o.put("mime", type);
+                // 先发完成通知，再回 JS；避免网页在 saveFile 回调里跳转导致通知被跳过。
+                activity.notifySavedFile(fileName, out, type, fPath);
                 ok(cb, o.toString());
             } catch (Throwable t) {
                 fail(cb, "保存文件失败");

@@ -61,7 +61,9 @@ internal object PackManifest {
         perms += "android.permission.ACCESS_NETWORK_STATE"
         perms += config.permissions
         perms += config.customPermissions.filter { Regex("^[a-zA-Z0-9_.]+$").matches(it) }
-        if (config.notifications) perms += "android.permission.POST_NOTIFICATIONS"
+        // 下载进度、下载完成、网页通知都依赖系统通知权限；即使用户关掉“网页通知”，
+        // 只要下载开着也必须声明，否则 Android 13+ 无法请求通知权限。
+        if (config.notifications || config.downloads) perms += "android.permission.POST_NOTIFICATIONS"
         if (config.downloads) perms += "android.permission.REQUEST_INSTALL_PACKAGES"
         // FileProvider / WebView 必需项
         perms += "android.permission.WAKE_LOCK"

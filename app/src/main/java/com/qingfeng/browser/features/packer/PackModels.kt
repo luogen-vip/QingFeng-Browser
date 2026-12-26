@@ -107,6 +107,8 @@ data class PackConfig(
     var dialogStyle: String = "system_sharp",
     var notifications: Boolean = true,
     var downloads: Boolean = true,
+    /** 下载完成后在应用内弹出完成弹窗（默认开）；即使系统通知权限被关也能安装/打开/删除。 */
+    var downloadDoneDialog: Boolean = true,
     var offline: Boolean = false,
     var injectCss: String = "",
     var injectJs: String = "",

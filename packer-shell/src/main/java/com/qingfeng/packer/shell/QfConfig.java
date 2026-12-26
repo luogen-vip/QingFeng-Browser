@@ -86,6 +86,7 @@ public final class QfConfig {
     public String errorHtml = "";
     public boolean notifications = true;
     public boolean downloads = true;
+    public boolean downloadDoneDialog = true;
     public boolean externalBrowser = false;
     public boolean nativeDialogs = true;
     public String dialogStyle = "system_sharp";
@@ -160,6 +161,7 @@ public final class QfConfig {
             c.errorHtml = str(o, "errorHtml", "");
             c.notifications = o.optBoolean("notifications", true);
             c.downloads = o.optBoolean("downloads", true);
+            c.downloadDoneDialog = o.optBoolean("downloadDoneDialog", true);
             c.externalBrowser = o.optBoolean("externalBrowser", false);
             c.nativeDialogs = o.optBoolean("nativeDialogs", true);
             c.dialogStyle = o.optString("dialogStyle", "system_sharp");

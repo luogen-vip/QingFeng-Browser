@@ -662,6 +662,7 @@ fun PackerConfigScreen(args: Map<String, String>) {
                     SwitchRow(L("创建桌面快捷方式"), cfg.autoShortcut, { cfg = cfg.copy(autoShortcut = it) }, summary = L("首次启动时请求系统添加桌面快捷方式，部分桌面不会弹出确认框。"))
                     SwitchRow(L("桌面小组件"), cfg.widget, { cfg = cfg.copy(widget = it) }, summary = L("在桌面添加 4x2 小组件，显示应用图标和名称，点击直接打开。"))
                     SwitchRow(L("下载管理"), cfg.downloads, { cfg = cfg.copy(downloads = it) }, summary = L("支持网页下载文件并打开系统安装器。"))
+                    SwitchRow(L("下载完成应用内弹窗"), cfg.downloadDoneDialog, { cfg = cfg.copy(downloadDoneDialog = it) }, summary = L("下载完成后在应用内直接弹出安装/打开/删除；系统通知权限被关也能操作。"))
                     SwitchRow(L("外部链接用系统浏览器"), cfg.externalBrowser, { cfg = cfg.copy(externalBrowser = it) })
                     Divider(Modifier.padding(vertical = 8.dp))
                     QText(L("返回键行为"), color = c.sub, fontSize = 12.sp)

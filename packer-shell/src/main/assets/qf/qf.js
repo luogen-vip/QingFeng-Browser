@@ -48,7 +48,7 @@
     share: function (text, title) { return call('share', { text: String(text == null ? '' : text), title: title || '' }); },
     openSettings: function () { return call('openSettings', {}); },
     openUrl: function (url) { return call('openUrl', { url: String(url || '') }); },
-    notify: function (title, body) { return call('notify', { title: String(title || ''), body: String(body || '') }); },
+    notify: function (title, body, tag) { return call('notify', { title: String(title || ''), body: String(body || ''), tag: String(tag || '') }); },
     getLocation: function () { return call('getLocation', {}); },
     pickImage: function () { return call('pickImage', {}); },
     takePhoto: function () { return call('takePhoto', {}); },

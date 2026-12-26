@@ -388,6 +388,7 @@ object PackEngine {
         o.put("errorHtml", cfg.errorHtml)
         o.put("notifications", cfg.notifications)
         o.put("downloads", cfg.downloads)
+        o.put("downloadDoneDialog", cfg.downloadDoneDialog)
         o.put("externalBrowser", cfg.externalBrowser)
         o.put("nativeDialogs", cfg.nativeDialogs)
         o.put("dialogStyle", cfg.dialogStyle)
