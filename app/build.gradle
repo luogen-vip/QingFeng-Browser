@@ -6,15 +6,15 @@ plugins {
 
 android {
     namespace 'com.qingfeng.browser'
-    compileSdk 34
+    compileSdk 35
 
     defaultConfig {
-        applicationId "com.qingfeng.browser"
-        minSdk 24
-        targetSdk 34
-        versionCode 41
-        versionName "1.4.8"
-        ndk { abiFilters "arm64-v8a", "armeabi-v7a" }
+        applicationId "com.qingfeng.browser.kernel"
+        minSdk 26
+        targetSdk 35
+        versionCode 42
+        versionName "1.4.8-kernel-test"
+        ndk { abiFilters "arm64-v8a" }
     }
 
     signingConfigs {
@@ -59,7 +59,10 @@ android {
     buildFeatures { compose true }
     testOptions { unitTests { includeAndroidResources = true; all { it.jvmArgs("-Xmx2g") } } }
     composeOptions { kotlinCompilerExtensionVersion "1.5.15" }
-    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        jniLibs { useLegacyPackaging = true }
+    }
 }
 
 dependencies {
@@ -69,6 +72,8 @@ dependencies {
     implementation "com.google.zxing:core:3.5.3"
     implementation "com.android.tools.build:apksig:8.5.2"
     implementation "org.bouncycastle:bcprov-jdk18on:1.78.1"
+    implementation "org.yaml:snakeyaml:2.2"
+    implementation files("libs/geckoview-release.aar")
 
     implementation "androidx.core:core-ktx:1.13.1"
     implementation "androidx.media:media:1.7.0"

@@ -105,6 +105,8 @@ data class Settings(
     /** 启用自定义语言包前使用的内置语言，停用语言包时恢复 */
     val languageBeforePack: String = "zh",
     val themeMode: String = "system",            // light | dark | system
+    /** 浏览器内核：webview 系统内核 | gecko 满天星（实验） */
+    val browserEngine: String = "gecko",
     val addressBarPosition: String = "bottom",   // top | bottom
     /** 单手模式：off | left | right，整体内容向一侧收窄 */
     val oneHandMode: String = "off",

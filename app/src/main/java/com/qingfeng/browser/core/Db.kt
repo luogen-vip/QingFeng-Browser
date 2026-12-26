@@ -53,7 +53,16 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "qf_browser.db", null, VERSION) {
     fun delete(table: String, where: String, args: Array<String>? = null): Int =
         writableDatabase.delete(table, where, args)
 
-    fun exec(sql: String, args: Array<Any?>? = null) = writableDatabase.execSQL(sql, args)
+    private val execSqlWithArgs by lazy {
+        android.database.sqlite.SQLiteDatabase::class.java.getMethod(
+            "execSQL", String::class.java, Array<Any>::class.java,
+        )
+    }
+
+    /** SQLiteDatabase.execSQL 的 Object[] 在 compileSdk 35 下 Kotlin 空类型推断会打架，走反射保持原行为。 */
+    fun exec(sql: String, args: Array<Any?>? = null) {
+        if (args == null) writableDatabase.execSQL(sql) else execSqlWithArgs.invoke(writableDatabase, sql, args)
+    }
 
     fun <T> tx(block: () -> T): T {
         val db = writableDatabase

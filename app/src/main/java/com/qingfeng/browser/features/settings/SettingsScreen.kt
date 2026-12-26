@@ -189,6 +189,18 @@ fun SettingsScreen() {
                 Divider()
                 SwitchRow(L("启用 JavaScript"), s.javaScript, { v -> upd { it.copy(javaScript = v) } })
                 Divider()
+                SegRow(
+                    L("浏览器内核"), listOf(L("系统 WebView"), L("满天星（实验）")),
+                    if (s.browserEngine == "gecko") 1 else 0,
+                    { i ->
+                        val target = if (i == 1) "gecko" else "webview"
+                        if (s.browserEngine != target) {
+                            upd { it.copy(browserEngine = target) }
+                            Toasts.show(if (target == "gecko") L("已切换到满天星内测内核，关闭旧标签后新开标签生效") else L("已切回系统 WebView，关闭旧标签后新开标签生效"))
+                        }
+                    },
+                )
+                Divider()
                 SwitchRow(L("加载图片（省流量模式关闭时加载）"), s.loadImages, { v -> upd { it.copy(loadImages = v) } }, summary = L("关闭后不加载图片以节省流量"))
                 Divider()
                 SwitchRow(L("下拉刷新"), s.pullToRefresh, { v -> upd { it.copy(pullToRefresh = v) } })

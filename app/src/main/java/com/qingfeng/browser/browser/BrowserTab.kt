@@ -446,9 +446,13 @@ object Engine {
 
     fun newWebView(tab: Tab, page: PageState): WebView {
         val ctx: Context = Tabs.activity.get() ?: App.ctx
-        val wv = WebView(ctx)
+        val gecko = App.settings.value.browserEngine == "gecko"
+        val wv: WebView = if (gecko) {
+            GeckoWebView(ctx, tab, page)
+        } else {
+            WebView(ctx).also { configure(it, tab, page) }
+        }
         page.webView = wv
-        configure(wv, tab, page)
         wv.webViewClient = PageClient(tab, page)
         wv.webChromeClient = PageChrome(tab, page)
         wv.addJavascriptInterface(WebBridgeHost(tab.id, page), WebMessages.BRIDGE_NAME)
@@ -537,6 +541,9 @@ object Engine {
         for (t in Tabs.all()) for (p in t.allPages()) {
             if (p.reloadKey.isEmpty()) p.reloadKey = runtimeKey
             if (p.webView == null) continue
+            // 满天星内核的会话设置走 GeckoRuntimeSettings/GeckoSessionSettings，
+            // 不能把系统 WebSettings 的缩放/UA 写进去再触发 reload。
+            if (p.webView is GeckoWebView) continue
             p.webView!!.settings.textZoom = s.textZoom
             p.webView!!.settings.loadsImagesAutomatically = s.loadImages
             p.webView!!.settings.blockNetworkImage = !s.loadImages
@@ -554,9 +561,15 @@ object Engine {
             CookieManager.getInstance().setAcceptThirdPartyCookies(p.webView!!, s.thirdPartyCookies)
             if (p.reloadKey != runtimeKey) { p.reloadKey = runtimeKey; p.webView!!.reload() }
         }
+        // Gecko 的图片拦截走 WebExtension webRequest；设置变化时同步给扩展。
+        GeckoBridge.updateConfig()
     }
 
     fun startScripts(page: PageState): String {
+        // GeckoView 对根元素 CSS filter 的合成支持和 WebView 不一致：把整页 filter 挂在 html
+        // 上会导致页面先空白、随后整块变黑（标题已加载但内容不可见）。深色/护眼滤镜
+        // 在满天星内核下先关掉，避免一开搜索页就把渲染层弄坏。
+        val gecko = page.webView is GeckoWebView
         val sb = StringBuilder(WebMessages.BRIDGE_JS)
         sb.append(NOTIFICATION_JS)
         sb.append(VideoControls.KEEP_SCREEN_JS)
@@ -566,12 +579,12 @@ object Engine {
         sb.append(ClipboardGuard.JS)
         if (Tabs.byId(page.tabId)?.muted == true) sb.append(TabAudio.js(true))
         val filter = App.settings.value.webFilter
-        if (filter != "none") sb.append(PageFilter.js(filter))
-        if (App.settings.value.fingerprintProtect) sb.append(FINGERPRINT_JS)
-        if (App.settings.value.forceZoom) sb.append(FORCE_ZOOM_JS)
+        if (filter != "none" && !gecko) sb.append(PageFilter.js(filter))
+        if (App.settings.value.fingerprintProtect && !gecko) sb.append(FINGERPRINT_JS)
+        if (App.settings.value.forceZoom && !gecko) sb.append(FORCE_ZOOM_JS)
         val font = App.settings.value.webFont
-        if (font.isNotBlank()) sb.append(fontCss(font))
-        if (App.settings.value.webDarkMode) sb.append(DARK_JS)
+        if (font.isNotBlank() && !gecko) sb.append(fontCss(font))
+        if (App.settings.value.webDarkMode && !gecko) sb.append(DARK_JS)
         for (f in PageScripts.start) {
             try { f(page.url)?.let { sb.append(it).append('\n') } } catch (_: Exception) { }
         }
@@ -579,9 +592,10 @@ object Engine {
     }
 
     fun endScripts(page: PageState): String {
+        val gecko = page.webView is GeckoWebView
         val sb = StringBuilder()
-        if (App.settings.value.telMailLinkify) sb.append(LINKIFY_JS)
-        if (App.settings.value.webDarkMode) sb.append(DARK_JS)
+        if (App.settings.value.telMailLinkify && !gecko) sb.append(LINKIFY_JS)
+        if (App.settings.value.webDarkMode && !gecko) sb.append(DARK_JS)
         sb.append(NOTIFICATION_JS)
         sb.append(VideoControls.KEEP_SCREEN_JS)
         sb.append(VideoControls.LONG_PRESS_JS)
