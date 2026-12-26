@@ -48,8 +48,9 @@ jobs:
       - name: Rename APK
         run: |
           V=$(grep -o 'versionName "[^"]*"' app/build.gradle | head -1 | cut -d'"' -f2)
+          SAFE_REF=$(printf '%s' "${GITHUB_REF_NAME#v}" | tr '/' '_')
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/qingfeng-browser-${GITHUB_REF_NAME#v}-release.apk"
+          cp app/build/outputs/apk/release/app-release.apk "dist/qingfeng-browser-${SAFE_REF}-release.apk"
 
       - uses: actions/upload-artifact@v4
         with:
