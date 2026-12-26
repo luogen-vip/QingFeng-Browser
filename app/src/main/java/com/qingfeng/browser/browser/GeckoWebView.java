@@ -1,6 +1,8 @@
 package com.qingfeng.browser.browser;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -19,14 +21,19 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.WebChromeClient.FileChooserParams;
 
+import androidx.core.content.ContextCompat;
+
 import com.qingfeng.browser.core.App;
+import com.qingfeng.browser.core.Http;
 import com.qingfeng.browser.core.Settings;
+import com.qingfeng.browser.features.permissions.SitePermissions;
 
 import org.mozilla.geckoview.AllowOrDeny;
 import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoSession;
 import org.mozilla.geckoview.GeckoSessionSettings;
+import org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission;
 import org.mozilla.geckoview.GeckoRuntimeSettings;
 import org.mozilla.geckoview.GeckoView;
 import org.mozilla.geckoview.WebNotification;
@@ -34,7 +41,10 @@ import org.mozilla.geckoview.WebNotificationDelegate;
 import org.mozilla.geckoview.WebRequestError;
 import org.mozilla.geckoview.WebResponse;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.net.URL;
 import java.util.ArrayDeque;
 import java.util.Collections;
@@ -42,6 +52,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * 青枫主界面的 GeckoView 适配器。
@@ -63,6 +74,9 @@ public class GeckoWebView extends WebView {
     private WebChromeClient chrome;
     private DownloadListener downloadListener;
     private OnLongClickListener longClickListener;
+    private WebView.FindListener findListener;
+    private String lastFindQuery = "";
+    private String lastSettingsKey = "";
     private boolean destroyed;
     private String bridgeToken;
     private boolean nativePortReady;
@@ -109,6 +123,7 @@ public class GeckoWebView extends WebView {
 
         session = new GeckoSession(settings);
         session.open(runtime);
+        try { session.getFinder().setDisplayFlags(GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL); } catch (Throwable ignored) { }
         geckoView.setSession(session);
         installDelegates();
         GeckoBridge.ensure(runtime);
@@ -124,7 +139,25 @@ public class GeckoWebView extends WebView {
 
     private static synchronized GeckoRuntime runtime(Context context) {
         if (sRuntime == null) {
-            sRuntime = GeckoRuntime.getDefault(context.getApplicationContext());
+            GeckoRuntimeSettings.Builder builder = new GeckoRuntimeSettings.Builder();
+            try {
+                builder.configFilePath(writeConfig(context));
+            } catch (Throwable ignored) { }
+            try {
+                Settings s = App.INSTANCE.getSettings().getValue();
+                builder.javaScriptEnabled(s.getJavaScript());
+                builder.webFontsEnabled(!s.getWebFont().isEmpty());
+                builder.loginAutofillEnabled(true);
+                builder.preferredColorScheme(s.getWebDarkMode()
+                        ? GeckoRuntimeSettings.COLOR_SCHEME_DARK : GeckoRuntimeSettings.COLOR_SCHEME_LIGHT);
+                builder.fontSizeFactor(Math.max(0.5f, Math.min(3.0f, s.getTextZoom() / 100.0f)));
+            } catch (Throwable ignored) { }
+            try {
+                sRuntime = GeckoRuntime.create(context.getApplicationContext(), builder.build());
+            } catch (Throwable t) {
+                // 配置 YAML 写坏时不能让整个浏览器起不来；退回默认配置，至少能打开页面。
+                sRuntime = GeckoRuntime.create(context.getApplicationContext());
+            }
             sRuntime.setWebNotificationDelegate(new WebNotificationDelegate() {
                 @Override
                 public void onShowNotification(WebNotification notification) {
@@ -152,6 +185,35 @@ public class GeckoWebView extends WebView {
             } catch (Throwable ignored) { }
         }
         return sRuntime;
+    }
+
+    /**
+     * GeckoView 的普通 RuntimeSettings 没有覆盖扩展、进程数、HTTP3/RCWN 等开关。
+     * 这些只能通过 configFilePath 的 YAML 在 runtime 启动前交给 Gecko 读取。
+     */
+    private static String writeConfig(Context context) throws Exception {
+        File dir = context.getFilesDir();
+        if (!dir.exists()) dir.mkdirs();
+        File file = new File(dir, "gypsophila-runtime.yaml");
+        String body = "prefs:\n" +
+                "  xpinstall.signatures.required: false\n" +
+                "  extensions.autoDisableScopes: 0\n" +
+                "  extensions.enabledScopes: 15\n" +
+                "  extensions.installDistroAddons: true\n" +
+                "  dom.webgpu.enabled: true\n" +
+                "  dom.payments.request.enabled: true\n" +
+                "  dom.payments.request.supportedRegions: \"US,CA,GB,AU,CN,DE,FR,JP,KR,SG\"\n" +
+                "  dom.ipc.processCount: 8\n" +
+                "  network.http.http3.enable: true\n" +
+                "  network.http.rcwn.enabled: true\n" +
+                "  network.http.max-persistent-connections-per-server: 10\n" +
+                "  network.http.speculative-parallel-limit: 10\n" +
+                "  network.predictor.enabled: true\n" +
+                "  browser.cache.memory.capacity: 262144\n";
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write(body.getBytes(StandardCharsets.UTF_8));
+        }
+        return file.getAbsolutePath();
     }
 
     private void installDelegates() {
@@ -328,31 +390,130 @@ public class GeckoWebView extends WebView {
             public void onCrash(GeckoSession s) {
                 try { if (page.getUrl() != null && !page.getUrl().isEmpty()) session.loadUri(page.getUrl()); } catch (Throwable ignored) { }
             }
+
+            @Override
+            public void onContextMenu(GeckoSession s, int x, int y, GeckoSession.ContentDelegate.ContextElement element) {
+                if (element == null) return;
+                String kind = "link";
+                if (element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE) {
+                    kind = element.linkUri == null || element.linkUri.isEmpty() ? "image" : "imagelink";
+                } else if (element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO ||
+                        element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_AUDIO) {
+                    kind = "image";
+                }
+                String url = element.linkUri == null ? "" : element.linkUri;
+                if (url.isEmpty()) url = page.getUrl();
+                String src = element.srcUri == null ? "" : element.srcUri;
+                String title = element.title == null ? "" : element.title;
+                UiEvents.INSTANCE.getContextMenu().setValue(
+                        new UiEvents.ContextReq(tab.getId(), kind, url, src, title, title));
+            }
         });
 
         session.setPermissionDelegate(new GeckoSession.PermissionDelegate() {
             @Override
             public GeckoResult<Integer> onContentPermissionRequest(GeckoSession s, ContentPermission perm) {
                 if (perm == null) return GeckoResult.fromValue(ContentPermission.VALUE_DENY);
-                if (perm.permission == PERMISSION_DESKTOP_NOTIFICATION ||
-                        perm.permission == PERMISSION_PERSISTENT_STORAGE) {
+                if (perm.permission == PERMISSION_AUTOPLAY_INAUDIBLE ||
+                        perm.permission == PERMISSION_AUTOPLAY_AUDIBLE) {
+                    // 青枫允许脚本播放；视频全屏按钮属于 Compose 点击，不能让 Gecko 再按“无手势”拒绝。
                     return GeckoResult.fromValue(ContentPermission.VALUE_ALLOW);
                 }
-                // 摄像头/麦克风/定位等隐私权限仍由青枫设置控制；没有做原生弹窗前先拒绝，
-                // 避免 Gecko 默认行为静默放行。
+                if (perm.permission == PERMISSION_PERSISTENT_STORAGE) {
+                    return GeckoResult.fromValue(ContentPermission.VALUE_ALLOW);
+                }
+                String host = Uri.parse(perm.uri == null ? page.getUrl() : perm.uri).getHost();
+                if (host == null) host = "";
+                if (perm.permission == PERMISSION_GEOLOCATION) {
+                    return askContentPermission(perm, host, SitePermissions.KIND_LOCATION, "location");
+                }
+                if (perm.permission == PERMISSION_DESKTOP_NOTIFICATION) {
+                    return askContentPermission(perm, host, SitePermissions.KIND_NOTIFICATIONS, "notifications");
+                }
                 return GeckoResult.fromValue(ContentPermission.VALUE_DENY);
+            }
+
+            @Override
+            public void onMediaPermissionRequest(GeckoSession s, String origin,
+                                                 MediaSource[] video, MediaSource[] audio,
+                                                 MediaCallback callback) {
+                if (callback == null) return;
+                Settings settings = App.INSTANCE.getSettings().getValue();
+                String host = Uri.parse(origin == null ? page.getUrl() : origin).getHost();
+                if (host == null) host = "";
+                if (!settings.getWebrtcEnabled()) {
+                    callback.reject();
+                    com.qingfeng.browser.core.Toasts.INSTANCE.show(
+                            "网页摄像头/麦克风已在设置中关闭");
+                    return;
+                }
+                MediaSource videoSource = video != null && video.length > 0 ? video[0] : null;
+                MediaSource audioSource = audio != null && audio.length > 0 ? audio[0] : null;
+                String kind = videoSource != null && audioSource != null ? "camera_mic"
+                        : (videoSource != null ? "camera" : "microphone");
+                boolean anyDenied = false;
+                boolean allAllowed = true;
+                if (videoSource != null) {
+                    String site = SitePermissions.INSTANCE.get(host, SitePermissions.KIND_CAMERA);
+                    if (site.equals(SitePermissions.DENY)) anyDenied = true;
+                    if (!site.equals(SitePermissions.ALLOW)) allAllowed = false;
+                }
+                if (audioSource != null) {
+                    String site = SitePermissions.INSTANCE.get(host, SitePermissions.KIND_MIC);
+                    if (site.equals(SitePermissions.DENY)) anyDenied = true;
+                    if (!site.equals(SitePermissions.ALLOW)) allAllowed = false;
+                }
+                if (anyDenied) {
+                    callback.reject();
+                    return;
+                }
+                boolean runtime = hasRuntimePermission(videoSource != null, audioSource != null);
+                if (allAllowed && runtime) {
+                    callback.grant(videoSource, audioSource);
+                    return;
+                }
+                if (UiEvents.INSTANCE.getPermission().getValue() != null) {
+                    callback.reject();
+                    return;
+                }
+                UiEvents.INSTANCE.getPermission().setValue(new UiEvents.PermReq(
+                        tab.getId(), kind, host, origin == null ? page.getUrl() : origin,
+                        null, null, null, value -> {
+                    if ("allow".equals(value) && hasRuntimePermission(videoSource != null, audioSource != null)) {
+                        callback.grant(videoSource, audioSource);
+                    } else {
+                        callback.reject();
+                    }
+                }));
+            }
+
+            @Override
+            public void onAndroidPermissionsRequest(GeckoSession s, String[] permissions, Callback callback) {
+                if (callback == null) return;
+                boolean granted = true;
+                if (permissions != null) {
+                    for (String p : permissions) {
+                        if (ContextCompat.checkSelfPermission(getContext(), p) != PackageManager.PERMISSION_GRANTED) {
+                            granted = false;
+                            break;
+                        }
+                    }
+                }
+                if (granted) callback.grant(); else callback.reject();
             }
         });
 
         session.setPromptDelegate(new GeckoSession.PromptDelegate() {
             @Override
             public GeckoResult<GeckoSession.PromptDelegate.PromptResponse> onTextPrompt(GeckoSession s, GeckoSession.PromptDelegate.TextPrompt prompt) {
-                String message = prompt.message == null ? "" : prompt.message;
-                if (message.startsWith("__QF_BRIDGE__")) {
-                    // 目前没有可注入的 JS 桥；这里保留协议入口，后续接 WebExtension 时复用。
-                    return GeckoResult.fromValue(prompt.confirm(""));
-                }
-                return GeckoResult.fromValue(prompt.confirm(prompt.defaultValue == null ? "" : prompt.defaultValue));
+                GeckoResult<GeckoSession.PromptDelegate.PromptResponse> result = new GeckoResult<>();
+                UiEvents.INSTANCE.postJs(new UiEvents.JsDialogReq(
+                        tab.getId(), "prompt", prompt.title == null ? "" : prompt.title,
+                        prompt.message == null ? "" : prompt.message,
+                        prompt.defaultValue, null, null,
+                        (ok, text) -> result.complete(ok
+                                ? prompt.confirm(text == null ? "" : text) : prompt.dismiss())));
+                return result;
             }
 
             @Override
@@ -397,9 +558,67 @@ public class GeckoWebView extends WebView {
 
             @Override
             public GeckoResult<GeckoSession.PromptDelegate.PromptResponse> onAlertPrompt(GeckoSession s, GeckoSession.PromptDelegate.AlertPrompt prompt) {
-                return GeckoResult.fromValue(prompt.dismiss());
+                GeckoResult<GeckoSession.PromptDelegate.PromptResponse> result = new GeckoResult<>();
+                UiEvents.INSTANCE.postJs(new UiEvents.JsDialogReq(
+                        tab.getId(), "confirm", "",
+                        prompt.message == null ? "" : prompt.message,
+                        null, null, null,
+                        (ok, text) -> result.complete(ok ? confirmAlert(prompt) : prompt.dismiss())));
+                return result;
             }
         });
+    }
+
+    /** AlertPrompt 的 confirm() 在 GeckoView 里是 protected，只能反射调用；失败时至少关闭。 */
+    private static GeckoSession.PromptDelegate.PromptResponse confirmAlert(
+            GeckoSession.PromptDelegate.AlertPrompt prompt) {
+        try {
+            java.lang.reflect.Method m = GeckoSession.PromptDelegate.BasePrompt.class
+                    .getDeclaredMethod("confirm");
+            m.setAccessible(true);
+            return (GeckoSession.PromptDelegate.PromptResponse) m.invoke(prompt);
+        } catch (Throwable t) {
+            return prompt.dismiss();
+        }
+    }
+
+    private GeckoResult<Integer> askContentPermission(ContentPermission perm, String host,
+                                                     String siteKind, String uiKind) {
+        String site = SitePermissions.INSTANCE.get(host, siteKind);
+        if (site.equals(SitePermissions.DENY)) {
+            return GeckoResult.fromValue(ContentPermission.VALUE_DENY);
+        }
+        boolean runtime = true;
+        if (uiKind.equals("location")) {
+            runtime = ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_FINE_LOCATION)
+                    == PackageManager.PERMISSION_GRANTED ||
+                    ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_COARSE_LOCATION)
+                            == PackageManager.PERMISSION_GRANTED;
+        } else if (uiKind.equals("notifications")) {
+            runtime = android.os.Build.VERSION.SDK_INT < 33 ||
+                    ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS)
+                            == PackageManager.PERMISSION_GRANTED;
+        }
+        if (site.equals(SitePermissions.ALLOW) && runtime) {
+            return GeckoResult.fromValue(ContentPermission.VALUE_ALLOW);
+        }
+        if (UiEvents.INSTANCE.getPermission().getValue() != null) {
+            return GeckoResult.fromValue(ContentPermission.VALUE_DENY);
+        }
+        GeckoResult<Integer> result = new GeckoResult<>();
+        UiEvents.INSTANCE.getPermission().setValue(new UiEvents.PermReq(
+                tab.getId(), uiKind, host, page.getUrl(), null, null, null,
+                value -> result.complete("allow".equals(value)
+                        ? ContentPermission.VALUE_ALLOW : ContentPermission.VALUE_DENY)));
+        return result;
+    }
+
+    private boolean hasRuntimePermission(boolean camera, boolean microphone) {
+        if (camera && ContextCompat.checkSelfPermission(getContext(), Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) return false;
+        if (microphone && ContextCompat.checkSelfPermission(getContext(), Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) return false;
+        return true;
     }
 
     private WebResourceRequest request(String url, boolean mainFrame) {
@@ -539,6 +758,98 @@ public class GeckoWebView extends WebView {
             this.code = code;
             this.callback = callback;
         }
+    }
+
+    @Override public void setFindListener(WebView.FindListener listener) { this.findListener = listener; }
+
+    @Override public void findAllAsync(String query) {
+        lastFindQuery = query == null ? "" : query;
+        if (lastFindQuery.isEmpty()) {
+            clearMatches();
+            return;
+        }
+        try {
+            session.getFinder().find(lastFindQuery, GeckoSession.FINDER_FIND_FORWARD)
+                    .accept(this::dispatchFindResult, err -> dispatchFindResult(null));
+        } catch (Throwable t) {
+            dispatchFindResult(null);
+        }
+    }
+
+    @Override public void findNext(boolean forward) {
+        if (lastFindQuery.isEmpty()) return;
+        try {
+            session.getFinder().find(lastFindQuery, forward
+                            ? GeckoSession.FINDER_FIND_FORWARD : GeckoSession.FINDER_FIND_BACKWARDS)
+                    .accept(this::dispatchFindResult, err -> dispatchFindResult(null));
+        } catch (Throwable t) {
+            dispatchFindResult(null);
+        }
+    }
+
+    @Override public void clearMatches() {
+        try { session.getFinder().clear(); } catch (Throwable ignored) { }
+        dispatchFindResult(null);
+    }
+
+    private void dispatchFindResult(GeckoSession.FinderResult result) {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (findListener == null) return;
+            try {
+                int total = result == null ? 0 : result.total;
+                int active = result == null || !result.found ? -1 : result.current - 1;
+                findListener.onFindResultReceived(active, total, true);
+            } catch (Throwable ignored) { }
+        });
+    }
+
+    /** Gecko 自带 saveAsPdf，比 WebView 的 capturePicture 更适合长页面。 */
+    public void savePdf(File target, Consumer<File> callback) {
+        try {
+            session.saveAsPdf().accept(in -> new Thread(() -> {
+                File out = null;
+                try (InputStream input = in; FileOutputStream output = new FileOutputStream(target)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = input.read(buf)) > 0) output.write(buf, 0, n);
+                    out = target;
+                } catch (Throwable ignored) { }
+                callback.accept(out);
+            }).start(), err -> callback.accept(null));
+        } catch (Throwable t) {
+            callback.accept(null);
+        }
+    }
+
+    /** 设置页改变后同步到 GeckoSession，不再只改青枫界面状态。 */
+    public void applySettings(Settings s) {
+        if (s == null) return;
+        String key = s.getJavaScript() + "|" + s.getTextZoom() + "|" + s.getDesktopMode() + "|"
+                + s.getUserAgentMode() + "|" + s.getCustomUA() + "|" + s.getWebDarkMode() + "|"
+                + s.getWebrtcEnabled() + "|" + s.getLoadImages() + "|" + s.getThirdPartyCookies();
+        if (key.equals(lastSettingsKey)) return;
+        lastSettingsKey = key;
+        try {
+            GeckoSessionSettings ss = session.getSettings();
+            ss.setAllowJavascript(s.getJavaScript());
+            ss.setViewportMode(s.getDesktopMode() || s.getUserAgentMode().equals("desktop")
+                    ? GeckoSessionSettings.VIEWPORT_MODE_DESKTOP : GeckoSessionSettings.VIEWPORT_MODE_MOBILE);
+            ss.setUserAgentMode(s.getDesktopMode() || s.getUserAgentMode().equals("desktop")
+                    ? GeckoSessionSettings.USER_AGENT_MODE_DESKTOP : GeckoSessionSettings.USER_AGENT_MODE_MOBILE);
+            ss.setUserAgentOverride(Http.INSTANCE.ua());
+            ss.setSuspendMediaWhenInactive(false);
+            ss.setUseTrackingProtection(true);
+        } catch (Throwable ignored) { }
+        if (sRuntime != null) {
+            try {
+                GeckoRuntimeSettings rs = sRuntime.getSettings();
+                rs.setJavaScriptEnabled(s.getJavaScript());
+                rs.setFontSizeFactor(Math.max(0.5f, Math.min(3.0f, s.getTextZoom() / 100.0f)));
+                rs.setPreferredColorScheme(s.getWebDarkMode()
+                        ? GeckoRuntimeSettings.COLOR_SCHEME_DARK : GeckoRuntimeSettings.COLOR_SCHEME_LIGHT);
+            } catch (Throwable ignored) { }
+        }
+        try { session.reload(); } catch (Throwable ignored) { }
     }
 
     @Override public void loadDataWithBaseURL(String baseUrl, String data, String mimeType, String encoding, String historyUrl) {

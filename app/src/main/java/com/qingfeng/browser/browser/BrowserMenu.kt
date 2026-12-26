@@ -49,8 +49,10 @@ import com.qingfeng.browser.ui.ToolSheet
 import com.qingfeng.browser.ui.theme.colors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.coroutines.resume
 
 /** “更多”面板与网页操作 */
 @Composable
@@ -689,6 +691,10 @@ fun BrowserMenuSheet(tab: Tab) {
 private fun saveMhtml(tab: Tab) {
     val page = tab.page
     if ((page.webView == null)) return
+    if (page.webView is GeckoWebView) {
+        Toasts.show(L("满天星内核暂不支持 MHTML；可改用“导出 PDF”或“离线保存网页”"))
+        return
+    }
     val dir = File(com.qingfeng.browser.core.Files.tmp(App.ctx), "mhtml").apply { mkdirs() }
     val base = (page.title.ifBlank { page.host() }).replace(Regex("[\\\\/:*?\"<>|]"), "_").take(60).ifBlank { "page" }
     val target = File(dir, "$base.mhtml")
@@ -724,6 +730,10 @@ private fun exportPdf(tab: Tab) {
         return
     }
     val title = page.title.ifBlank { page.host() }.replace(Regex("[\\/:*?\"<>|]"), "_").take(60).ifBlank { "page" }
+    if (wv is GeckoWebView) {
+        exportGeckoPdf(tab, wv, title)
+        return
+    }
     Toasts.show(L("正在生成 PDF…"))
     // 直接使用系统 PrintManager 在部分设备上会把宿主 Activity 一起结束；
     // 这里改为把网页内容绘制成本地 PDF，生成后直接进入下载管理，可立即打开。
@@ -786,6 +796,29 @@ private fun exportPdf(tab: Tab) {
         } catch (e: Exception) {
             target.delete()
             withContext(Dispatchers.Main) { Toasts.show(L("无法导出 PDF") + ": " + (e.message ?: "")) }
+        }
+    }
+}
+
+private fun exportGeckoPdf(tab: Tab, wv: GeckoWebView, title: String) {
+    Toasts.show(L("正在生成 PDF…"))
+    AppScope.launch(Dispatchers.IO) {
+        val dir = File(com.qingfeng.browser.core.Files.tmp(App.ctx), "pdf").apply { mkdirs() }
+        val target = File(dir, "$title-${System.currentTimeMillis()}.pdf")
+        val generated = suspendCancellableCoroutine<File?> { cont ->
+            wv.savePdf(target) { file ->
+                if (cont.isActive) cont.resume(file)
+            }
+        }
+        withContext(Dispatchers.Main) {
+            if (generated != null && generated.length() > 0) {
+                val id = Downloads.saveLocalFile(generated, generated.name, "application/pdf")
+                val saved = (if (id > 0) Downloads.task(id)?.filePath else null) ?: generated.absolutePath
+                Toasts.show(if (id > 0) L("PDF 已保存") else L("PDF 已生成，但下载记录写入失败"))
+                Router.push("preview", mapOf("path" to saved))
+            } else {
+                Toasts.show(L("当前页面暂时无法生成 PDF"))
+            }
         }
     }
 }

@@ -543,7 +543,11 @@ object Engine {
             if (p.webView == null) continue
             // 满天星内核的会话设置走 GeckoRuntimeSettings/GeckoSessionSettings，
             // 不能把系统 WebSettings 的缩放/UA 写进去再触发 reload。
-            if (p.webView is GeckoWebView) continue
+            if (p.webView is GeckoWebView) {
+                (p.webView as GeckoWebView).applySettings(s)
+                p.reloadKey = runtimeKey
+                continue
+            }
             p.webView!!.settings.textZoom = s.textZoom
             p.webView!!.settings.loadsImagesAutomatically = s.loadImages
             p.webView!!.settings.blockNetworkImage = !s.loadImages
@@ -580,8 +584,8 @@ object Engine {
         if (Tabs.byId(page.tabId)?.muted == true) sb.append(TabAudio.js(true))
         val filter = App.settings.value.webFilter
         if (filter != "none" && !gecko) sb.append(PageFilter.js(filter))
-        if (App.settings.value.fingerprintProtect && !gecko) sb.append(FINGERPRINT_JS)
-        if (App.settings.value.forceZoom && !gecko) sb.append(FORCE_ZOOM_JS)
+        if (App.settings.value.fingerprintProtect) sb.append(FINGERPRINT_JS)
+        if (App.settings.value.forceZoom) sb.append(FORCE_ZOOM_JS)
         val font = App.settings.value.webFont
         if (font.isNotBlank() && !gecko) sb.append(fontCss(font))
         if (App.settings.value.webDarkMode && !gecko) sb.append(DARK_JS)
@@ -594,7 +598,7 @@ object Engine {
     fun endScripts(page: PageState): String {
         val gecko = page.webView is GeckoWebView
         val sb = StringBuilder()
-        if (App.settings.value.telMailLinkify && !gecko) sb.append(LINKIFY_JS)
+        if (App.settings.value.telMailLinkify) sb.append(LINKIFY_JS)
         if (App.settings.value.webDarkMode && !gecko) sb.append(DARK_JS)
         sb.append(NOTIFICATION_JS)
         sb.append(VideoControls.KEEP_SCREEN_JS)
@@ -604,7 +608,7 @@ object Engine {
         sb.append(ClipboardGuard.JS)
         if (Tabs.byId(page.tabId)?.muted == true) sb.append(TabAudio.js(true))
         val filter = App.settings.value.webFilter
-        if (filter != "none") sb.append(PageFilter.js(filter))
+        if (filter != "none" && !gecko) sb.append(PageFilter.js(filter))
         if (App.settings.value.fingerprintProtect) sb.append(FINGERPRINT_JS)
         for (f in PageScripts.end) {
             try { f(page.url)?.let { sb.append(it).append('\n') } } catch (_: Exception) { }

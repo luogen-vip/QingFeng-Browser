@@ -55,9 +55,19 @@ object PageCapture {
             }
             try {
                 val bitmap = if (!full) {
-                    val b = Bitmap.createBitmap(width, viewH, Bitmap.Config.ARGB_8888)
-                    wv.draw(Canvas(b))
-                    b
+                    // GeckoView 是 WebView 的子 View，父 WebView.onDraw 被刻意空实现，
+                    // 直接 wv.draw 只会得到空白。可见区域必须抓窗口中真实像素。
+                    if (wv is GeckoWebView) {
+                        captureVisible(wv) ?: run {
+                            val b = Bitmap.createBitmap(width, viewH, Bitmap.Config.ARGB_8888)
+                            wv.draw(Canvas(b))
+                            b
+                        }
+                    } else {
+                        val b = Bitmap.createBitmap(width, viewH, Bitmap.Config.ARGB_8888)
+                        wv.draw(Canvas(b))
+                        b
+                    }
                 } else {
                     fullShot(wv, width, viewH)
                 }
@@ -132,6 +142,9 @@ object PageCapture {
         val startScroll = scrollSnapshot(wv)
         var contentCss = maxOf(reported.toDouble(), cssViewH).coerceAtMost(maxCss.toDouble())
         if (contentCss <= cssViewH + 8) {
+            if (wv is GeckoWebView) {
+                captureVisible(wv)?.let { return it }
+            }
             val b = Bitmap.createBitmap(width, viewH, Bitmap.Config.ARGB_8888)
             withContext(Dispatchers.Main) { wv.draw(Canvas(b)) }
             return b
@@ -185,8 +198,9 @@ object PageCapture {
                             try { wv.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null) } catch (_: Exception) { }
                         }
                     }
-                    val b = Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.ARGB_8888)
-                    withContext(Dispatchers.Main) { wv.draw(Canvas(b)) }
+                    val fallback = if (wv is GeckoWebView) captureVisible(wv) else null
+                    val b = fallback ?: Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.ARGB_8888)
+                    if (fallback == null) withContext(Dispatchers.Main) { wv.draw(Canvas(b)) }
                     tile = b
                 }
                 val finalTile = tile ?: break
@@ -416,7 +430,10 @@ object PageCapture {
     fun snapshot(wv: WebView): Bitmap? = try {
         val w = wv.width
         val h = wv.height
-        if (w <= 0 || h <= 0) null else {
+        if (w <= 0 || h <= 0) null else if (wv is GeckoWebView) {
+            // 没有窗口 Activity 时无法 PixelCopy；返回 null 让调用方走 snapshotStable。
+            null
+        } else {
             val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             wv.draw(Canvas(b))
             b
@@ -437,6 +454,9 @@ object PageCapture {
         val w = wv.width
         val h = wv.height
         if (w <= 0 || h <= 0) return null
+        if (wv is GeckoWebView) {
+            captureVisible(wv)?.let { return it }
+        }
         var oldLayer = -1
         return try {
             oldLayer = wv.layerType

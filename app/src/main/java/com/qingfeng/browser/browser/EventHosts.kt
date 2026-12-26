@@ -495,12 +495,13 @@ private fun resolvePerm(p: UiEvents.PermReq, value: String, remember: Boolean) {
     when (p.kind) {
         "location" -> {
             if (remember) SitePermissions.set(p.host, p.kind, value)
-            // 必须把结果回给 WebView；否则网页的定位请求永远悬挂，天气/地图页面会一直转圈。
-            p.geo?.invoke(p.url, value == "allow", remember)
+            // 必须把结果回给内核；否则网页的定位请求永远悬挂，天气/地图页面会一直转圈。
+            if (p.gecko != null) p.gecko.accept(value)
+            else p.geo?.invoke(p.url, value == "allow", remember)
         }
         "notifications" -> {
             if (remember) SitePermissions.set(p.host, p.kind, value)
-            p.onNotifResult?.invoke(value)
+            if (p.gecko != null) p.gecko.accept(value) else p.onNotifResult?.invoke(value)
         }
         else -> {
             if (remember) {
@@ -508,6 +509,10 @@ private fun resolvePerm(p: UiEvents.PermReq, value: String, remember: Boolean) {
                     SitePermissions.set(p.host, SitePermissions.KIND_CAMERA, value)
                     SitePermissions.set(p.host, SitePermissions.KIND_MIC, value)
                 } else SitePermissions.set(p.host, p.kind, value)
+            }
+            if (p.gecko != null) {
+                p.gecko.accept(value)
+                return
             }
             val req = p.request ?: return
             if (value == "allow") {

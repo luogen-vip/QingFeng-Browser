@@ -10,6 +10,8 @@ import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.ArrayDeque
+import java.util.function.BiConsumer
+import java.util.function.Consumer
 
 /**
  * 网页运行过程中需要用户决定的事件。内核只负责发布，界面层（BrowserScreen）负责展示。
@@ -24,6 +26,8 @@ object UiEvents {
         val defaultValue: String?,
         val result: JsResult?,
         val prompt: JsPromptResult?,
+        /** 满天星内核：弹窗结果直接回填 Gecko 的 PromptResponse */
+        val gecko: BiConsumer<Boolean, String>? = null,
     )
 
     class PermReq(
@@ -35,6 +39,8 @@ object UiEvents {
         val request: PermissionRequest?,
         /** 返回给页面的通知权限结果 */
         val onNotifResult: ((String) -> Unit)? = null,
+        /** 满天星内核权限结果（allow / deny），由 Gecko 的异步回调消费 */
+        val gecko: Consumer<String>? = null,
     )
 
     /**
@@ -123,6 +129,7 @@ object UiEvents {
             r.geo?.invoke(r.url, false, false)
             r.request?.deny()
             r.onNotifResult?.invoke("deny")
+            r.gecko?.accept("deny")
         }
         permission.value = null
         external.value = null
@@ -147,6 +154,7 @@ object UiEvents {
             "confirm" -> if (ok) d.result?.confirm() else d.result?.cancel()
             "prompt" -> if (ok) d.prompt?.confirm(text ?: "") else d.prompt?.cancel()
         }
+        d.gecko?.accept(ok, text ?: "")
         nextJs()
     }
 }
