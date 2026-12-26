@@ -1541,17 +1541,43 @@ public class ShellActivity extends Activity {
                         try { startActivity(deleteIntent); } catch (Throwable ignored) {}
                     });
                 }
+
+                // 不用 AlertDialog.setItems：部分 ROM/主题下列表项文字会和弹窗背景同色，屏幕上看只剩“关闭”。
+                // 这里自绘每一行操作，显式设置文字颜色，保证安装/打开/删除一定可见可点。
+                LinearLayout rows = new LinearLayout(this);
+                rows.setOrientation(LinearLayout.VERTICAL);
+                rows.setPadding(dp(4), dp(4), dp(4), dp(4));
+                java.util.List<TextView> rowViews = new ArrayList<>();
+                int textColor = cfg.darkMode ? 0xFFFFFFFF : 0xFF1B2430;
+                for (String label : labels) {
+                    TextView row = new TextView(this);
+                    row.setText(label);
+                    row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+                    row.setTextColor(textColor);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(20), 0, dp(20), 0);
+                    row.setClickable(true);
+                    row.setFocusable(true);
+                    row.setBackgroundColor(0x00000000);
+                    rows.addView(row, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+                    rowViews.add(row);
+                }
+
                 AlertDialog.Builder b = new AlertDialog.Builder(this)
                         .setTitle(apk ? "APK 下载完成" : "下载完成")
                         .setMessage(name)
                         .setNegativeButton("关闭", null);
-                if (!labels.isEmpty()) {
-                    b.setItems(labels.toArray(new String[0]), (d, which) -> {
-                        if (which >= 0 && which < actions.size()) actions.get(which).run();
-                    });
-                }
+                if (!rowViews.isEmpty()) b.setView(rows);
                 AlertDialog dialog = showQfAlert(b);
                 if (dialog != null) {
+                    for (int i = 0; i < rowViews.size(); i++) {
+                        final int index = i;
+                        rowViews.get(i).setOnClickListener(v -> {
+                            dialog.dismiss();
+                            if (index < actions.size()) actions.get(index).run();
+                        });
+                    }
                     dialog.setOnDismissListener(d -> {
                         downloadDialogShowing = false;
                         Runnable next = downloadDialogs.poll();
